@@ -27,7 +27,7 @@ test.after(async () => {
   app?.stop();
 });
 
-test('dashboard login, protected diagnostics, reports download, and knowledge navigation', async () => {
+test('dashboard login, protected diagnostics, reports download, knowledge, and AI prompts navigation', async () => {
   await page.locator('#login-username').fill('admin');
   await page.locator('#login-password').fill('E2EAdminPass1!');
   await page.locator('#login-form button[type="submit"]').click();
@@ -51,4 +51,14 @@ test('dashboard login, protected diagnostics, reports download, and knowledge na
   await page.locator('[data-view="knowledge"]').click();
   await page.locator('#view-title').waitFor();
   assert.equal(await page.locator('#view-title').textContent(), 'معرفة المتجر');
+
+  const prompts = await page.evaluate(async () => {
+    const response = await fetch('/api/ai/prompts', { headers: { Authorization: `Bearer ${localStorage.getItem('alalamia_token')}` } });
+    return { status: response.status, body: await response.json() };
+  });
+  assert.equal(prompts.status, 200);
+  assert.ok(Array.isArray(prompts.body.data.versions));
+  await page.locator('[data-view="ai"]').click();
+  await page.locator('#new-prompt').waitFor();
+  assert.match(await page.locator('#view-title').textContent(), /الذكاء الاصطناعي/);
 });

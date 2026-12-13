@@ -495,7 +495,7 @@ function renderCampaigns() {
 /* ----------------------------- AI ----------------------------- */
 
 async function renderAI() {
-  const [providers, settings] = await Promise.all([api('/api/ai/providers'), api('/api/settings/general')]);
+  const [providers, settings, prompts] = await Promise.all([api('/api/ai/providers'), api('/api/settings/general'), api('/api/ai/prompts')]);
   $('#content').innerHTML = `<div class="two-col">
     <div class="card"><div class="toolbar"><h3>مزودات النماذج</h3><button class="btn primary" id="add-provider">إضافة مزود</button></div>
       <div class="list">${providers.items.map((p) => `<div class="list-item"><div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.type)} · ${esc(p.model || 'بدون نموذج')} · أولوية ${p.priority}</div></div>
@@ -506,6 +506,10 @@ async function renderAI() {
       <label class="field" style="margin-top:10px">رسالة العميل<textarea id="preview-text">أبحث عن هاتف بسعر مناسب</textarea></label>
       <button class="btn primary" id="preview-btn" style="margin-top:10px">توليد رد</button>
       <div id="preview-result" class="note" style="margin-top:12px;display:none"></div>
+    </div>
+    <div class="card"><div class="toolbar"><h3>إصدارات تعليمات AI</h3><button class="btn primary" id="new-prompt">إصدار جديد</button></div>
+      <p class="muted small">الإصدار النشط: <strong>${prompts.active ? `v${prompts.active}` : 'لا يوجد'}</strong>. يمكن الاحتفاظ بآخر 20 إصدارًا والرجوع إلى أي إصدار محفوظ.</p>
+      <div class="list">${prompts.versions.map((item) => `<div class="list-item"><div><strong>v${item.version}</strong><div class="small muted">${fmt(item.updatedAt)}</div><div class="small" style="white-space:pre-wrap;margin-top:5px">${esc(item.content.slice(0, 220))}${item.content.length > 220 ? '…' : ''}</div></div><div class="actions"><span class="badge ${item.version === prompts.active ? 'active' : 'inactive'}">${item.version === prompts.active ? 'نشط' : 'محفوظ'}</span><button class="btn sm" data-edit-prompt="${item.version}">تعديل</button>${item.version === prompts.active ? '' : `<button class="btn sm" data-activate-prompt="${item.version}">تفعيل</button>`}</div></div>`).join('') || '<div class="empty">لا توجد تعليمات محفوظة بعد</div>'}</div>
     </div>
   </div>`;
   $('#add-provider').onclick = () => providerModal();
@@ -529,6 +533,26 @@ async function renderAI() {
       box.innerHTML = `<strong>المزود: ${esc(res.provider || '—')}</strong><br>${esc(res.text)}`;
     } catch (error) { box.textContent = error.message; }
   };
+  $('#new-prompt').onclick = () => promptModal();
+  $$('[data-edit-prompt]').forEach((button) => {
+    button.onclick = () => promptModal(prompts.versions.find((item) => item.version === Number(button.dataset.editPrompt)));
+  });
+  $$('[data-activate-prompt]').forEach((button) => {
+    button.onclick = async () => {
+      try {
+        await api(`/api/ai/prompts/${button.dataset.activatePrompt}/activate`, { method: 'POST' });
+        toast('تم تفعيل إصدار تعليمات AI', 'ok'); renderAI();
+      } catch (error) { toast(error.message, 'error'); }
+    };
+  });
+}
+
+function promptModal(promptVersion) {
+  modal(promptVersion ? `تعديل تعليمات AI v${promptVersion.version}` : 'إصدار تعليمات AI جديد', `
+    <label class="field">التعليمات<textarea name="content" required minlength="20" rows="14">${esc(promptVersion?.content || '')}</textarea></label>`, async (data) => {
+    await api('/api/ai/prompts', { method: 'POST', body: { content: data.content, version: promptVersion?.version } });
+    toast('تم حفظ إصدار تعليمات AI', 'ok'); renderAI();
+  }, { wide: true });
 }
 
 function providerModal(provider) {
