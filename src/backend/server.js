@@ -57,6 +57,8 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body }) => services.devices.register(body));
   route('POST', /^\/api\/v1\/android\/devices\/authenticate$/, null, ({ body }) => services.deviceAuth.authenticate(body.deviceUuid || body.device_uuid, body.credential));
   route('POST', /^\/api\/v1\/android\/devices\/heartbeat$/, null, ({ body, token }) => services.deviceAuth.heartbeat(token, body));
+  route('POST', /^\/api\/v1\/android\/devices\/push-token$/, null, ({ body, deviceSession }) => services.pushTokens.register(deviceSession.deviceId, body.token));
+  route('DELETE', /^\/api\/v1\/android\/devices\/push-token$/, null, ({ body, deviceSession }) => services.pushTokens.remove(deviceSession.deviceId, body.token));
   route('GET', /^\/api\/v1\/android\/sync$/, null, ({ query, deviceSession }) => services.sync.pull(deviceSession.deviceId, query.get('cursor'), query.get('limit')));
   route('POST', /^\/api\/v1\/android\/sync\/ack$/, null, ({ body, deviceSession }) => services.sync.ack(deviceSession.deviceId, body.cursor));
   route('POST', /^\/api\/v1\/android\/conversations\/(\d+)\/messages$/, null, ({ params, body, deviceSession }) => services.androidMessages.send(deviceSession, Number(params[0]), body));
@@ -285,6 +287,7 @@ function createApiServer({ config, db, services, logs, events }) {
         let token = null;
         const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname === '/api/v1/android/devices/authenticate' || url.pathname.startsWith('/webhooks/');
         const isDeviceSessionRoute = url.pathname === '/api/v1/android/devices/heartbeat'
+          || url.pathname === '/api/v1/android/devices/push-token'
           || url.pathname === '/api/v1/android/sync'
           || url.pathname === '/api/v1/android/sync/ack'
           || /^\/api\/v1\/android\/conversations\/\d+\/messages$/.test(url.pathname)

@@ -14,6 +14,7 @@ const { createBackupService, createTaskService } = require('./services/backup');
 const { createStoreService } = require('./services/store');
 const { createDeviceService } = require('./services/devices');
 const { createDeviceAuthService } = require('./services/device-auth');
+const { createAndroidPushTokenService } = require('./services/android-push-tokens');
 const { createSyncService } = require('./services/sync');
 const { createAndroidMessagesService } = require('./services/android-messages');
 const { BridgeClient } = require('../store-integration/bridge-client');
@@ -47,6 +48,7 @@ async function start({ dataDir, port } = {}) {
   const channels = createChannelsService({ db, key, logs, events });
   const backup = createBackupService({ db, dataDir: resolvedDataDir, logs, keep: config.maintenance.backupKeep });
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });
+  const pushTokens = createAndroidPushTokenService({ db, logs, events });
 
   const bridge = new BridgeClient({
     getConfig: () => {
@@ -56,13 +58,13 @@ async function start({ dataDir, port } = {}) {
     logs
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
-  const devices = createDeviceService({ db, logs, events, deviceAuth });
+  const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens });
   const agent = createAgent({ admin, messaging, store, logs, config });
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
 
   const services = {
-    db, config, logs, events, tasks, auth, deviceAuth, sync, androidMessages, admin, messaging, channels, backup, bridge, store, devices, agent,
+    db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, admin, messaging, channels, backup, bridge, store, devices, agent,
     channelManager,
     bridgeStatus() {
       const connection = admin.getConnectionSettings();

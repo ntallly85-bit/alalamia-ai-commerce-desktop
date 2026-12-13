@@ -152,4 +152,11 @@ Authorization: Bearer <session-token>
 - تعطيل الجهاز ومنع وصوله.
 - عدم وجود أسرار في المستودعين أو APK.
 
+## 10.1 FCM اختياري وآمن — المرحلة العاشرة
+
+- `POST /api/v1/android/devices/push-token` و`DELETE /api/v1/android/devices/push-token` متاحان لجلسة جهاز Android المعتمدة فقط.
+- يسجل Windows hash لـ FCM Token فقط، ويستبدل Token السابق للجهاز ويحذفه عند إبطال الجهاز.
+- لا توجد مفاتيح Firebase أو `google-services.json`، ولا يوجد إرسال إشعارات أو استدعاء FCM Admin API.
+- اختبارات القبول المركزة للمرحلة 11 موجودة في `tests/stage-11-acceptance.test.js`.
+
 **آخر تحديث:** 2026-12-13

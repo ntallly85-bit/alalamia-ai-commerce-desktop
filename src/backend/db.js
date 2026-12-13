@@ -220,6 +220,18 @@ const MIGRATIONS = [
       FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_android_write_idempotency_device ON android_write_idempotency(device_id);
+  ` },
+  { version: 7, name: 'android-device-push-token-hashes', sql: `
+    CREATE TABLE IF NOT EXISTS android_device_push_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL UNIQUE,
+      provider TEXT NOT NULL DEFAULT 'fcm',
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_device_push_tokens_device ON android_device_push_tokens(device_id);
   ` }
 ];
 

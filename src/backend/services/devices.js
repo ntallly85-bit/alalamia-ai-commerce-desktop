@@ -6,7 +6,7 @@ const { badRequest, notFound, conflict } = require('../../shared/errors');
 
 const UUID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 
-function createDeviceService({ db, logs, events, deviceAuth }) {
+function createDeviceService({ db, logs, events, deviceAuth, pushTokens }) {
   function publicDevice(row) {
     return {
       id: row.id,
@@ -111,6 +111,7 @@ function createDeviceService({ db, logs, events, deviceAuth }) {
     db.run('UPDATE android_devices SET status=?, approval_status=?, credential_hash=NULL, revoked_at=?, updated_at=? WHERE id=?',
       ['revoked', 'revoked', updatedAt, updatedAt, row.id]);
     deviceAuth?.revokeSessions(row.id);
+    pushTokens?.removeForDevice(row.id);
     const updated = getRow(row.id);
     logs.info('android_devices', 'إبطال اعتماد جهاز Android', { id: row.id, by: actor?.id });
     events.emit('android.device.updated', publicDevice(updated));
