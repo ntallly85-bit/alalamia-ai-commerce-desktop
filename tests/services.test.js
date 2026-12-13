@@ -13,6 +13,7 @@ const { createAdminService } = require('../src/backend/services/admin');
 const { createMessagingService } = require('../src/backend/services/messaging');
 const { createBackupService } = require('../src/backend/services/backup');
 const { createStoreService } = require('../src/backend/services/store');
+const { validateAttachment } = require('../src/shared/attachments');
 
 const config = { server: { sessionHours: 12 } };
 
@@ -172,5 +173,22 @@ test('report summary exports Arabic-safe CSV', async () => {
   const csv = admin.reportCsv(1);
   assert.ok(csv.startsWith('\uFEFFالتاريخ,المحادثات,الرسائل'));
   assert.match(csv, /\r\n/);
+  db.close();
+});
+
+test('attachment validation rejects mismatched and oversized files', () => {
+  assert.equal(validateAttachment({ name: 'photo.png', mimeType: 'image/png', size: 100 }).valid, true);
+  assert.equal(validateAttachment({ name: 'photo.jpg', mimeType: 'image/png', size: 100 }).valid, false);
+  assert.equal(validateAttachment({ name: 'file.pdf', mimeType: 'application/pdf', size: 11 * 1024 * 1024 }).valid, false);
+});
+
+test('AI prompt versions can be saved and activated', async () => {
+  const { db, logs, events } = await setup();
+  const admin = createAdminService({ db, config: { store: {}, server: {} }, key: Buffer.alloc(32, 4), logs, events });
+  admin.saveAiPrompt({ content: 'تعليمات الإصدار الأول للمساعد والمتجر.' });
+  admin.saveAiPrompt({ content: 'تعليمات الإصدار الثاني للمساعد والمتجر.' });
+  assert.equal(admin.listAiPrompts().versions.length, 2);
+  admin.activateAiPrompt(1);
+  assert.match(admin.getActiveAiPrompt(), /الأول/);
   db.close();
 });

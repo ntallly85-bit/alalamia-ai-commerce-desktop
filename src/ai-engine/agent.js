@@ -50,7 +50,7 @@ function createAgent({ admin, messaging, store, logs, config }) {
       ? `\nمعلومات موثوقة من قاعدة معرفة المتجر، استخدمها عند انطباقها ولا تضف عليها:\n${localKnowledge.map((doc) => `### ${doc.title}\n${doc.content}`).join('\n').slice(0, 12000)}`
       : '';
     const messages = [
-      { role: 'system', content: `${SYSTEM_PROMPT}\n${customerLine}${knowledgeLine}` },
+      { role: 'system', content: `${admin.getActiveAiPrompt?.() || SYSTEM_PROMPT}\n${customerLine}${knowledgeLine}` },
       ...history,
       { role: 'user', content: userText }
     ];

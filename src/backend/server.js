@@ -8,6 +8,7 @@ const { WebSocketServer } = require('ws');
 const { PERMISSIONS } = require('../shared/permissions');
 const { AppError, ERROR_CODES, badRequest, unauthorized, notFound } = require('../shared/errors');
 const { APP_VERSION } = require('../shared/constants');
+const { validateAttachment } = require('../shared/attachments');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -71,6 +72,7 @@ function createApiServer({ config, db, services, logs, events }) {
       name: body.name || 'عميل محلي', text: body.text, autoReply: body.autoReply !== false
     });
   });
+  route('POST', /^\/api\/attachments\/validate$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ body }) => validateAttachment(body));
   route('GET', /^\/api\/conversations\/(\d+)$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ params }) => services.messaging.getConversation(Number(params[0])));
   route('POST', /^\/api\/conversations\/(\d+)\/messages$/, PERMISSIONS.CONVERSATIONS_REPLY, async ({ params, body, employee }) => {
     return services.channelManager.sendFromEmployee(Number(params[0]), employee, body.text);
@@ -107,6 +109,9 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/channels\/(\d+)\/accounts$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.addAccount(Number(params[0]), body));
 
   route('GET', /^\/api\/ai\/providers$/, PERMISSIONS.AI_VIEW, () => ({ items: services.admin.listAiProviders() }));
+  route('GET', /^\/api\/ai\/prompts$/, PERMISSIONS.AI_VIEW, () => services.admin.listAiPrompts());
+  route('POST', /^\/api\/ai\/prompts$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.admin.saveAiPrompt(body));
+  route('POST', /^\/api\/ai\/prompts\/(\d+)\/activate$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.admin.activateAiPrompt(Number(params[0])));
   route('POST', /^\/api\/ai\/providers$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.admin.saveAiProvider(body));
   route('DELETE', /^\/api\/ai\/providers\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => { services.admin.deleteAiProvider(Number(params[0])); return { ok: true }; });
   route('POST', /^\/api\/ai\/test$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.agent.testProvider(body.providerId));

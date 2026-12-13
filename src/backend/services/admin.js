@@ -228,6 +228,35 @@ function createAdminService({ db, config, key, logs, events }) {
     return `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
   }
 
+  function listAiPrompts() {
+    const config = readJsonSetting('ai.prompts') || { active: 1, versions: [] };
+    return { active: config.active || null, versions: config.versions || [] };
+  }
+
+  function saveAiPrompt({ content, version }) {
+    if (!content || String(content).trim().length < 20) throw badRequest('تعليمات AI قصيرة جدًا');
+    const current = listAiPrompts();
+    const nextVersion = Number(version) || (current.versions.reduce((max, row) => Math.max(max, Number(row.version) || 0), 0) + 1);
+    const item = { version: nextVersion, content: String(content).trim().slice(0, 20000), updatedAt: now() };
+    const versions = [...current.versions.filter((row) => row.version !== nextVersion), item].sort((a, b) => b.version - a.version).slice(0, 20);
+    db.setSetting('ai.prompts', JSON.stringify({ active: current.active || nextVersion, versions }));
+    logs.info('ai', 'حفظ إصدار تعليمات AI', { version: nextVersion });
+    return listAiPrompts();
+  }
+
+  function activateAiPrompt(version) {
+    const current = listAiPrompts();
+    if (!current.versions.some((row) => row.version === Number(version))) throw notFound('إصدار التعليمات غير موجود');
+    db.setSetting('ai.prompts', JSON.stringify({ active: Number(version), versions: current.versions }));
+    logs.info('ai', 'تفعيل إصدار تعليمات AI', { version: Number(version) });
+    return listAiPrompts();
+  }
+
+  function getActiveAiPrompt() {
+    const current = listAiPrompts();
+    return current.versions.find((row) => row.version === current.active)?.content || null;
+  }
+
   function readJsonSetting(key) {
     const raw = db.getSetting(key);
     if (!raw) return null;
@@ -242,7 +271,7 @@ function createAdminService({ db, config, key, logs, events }) {
     listEmployees, getEmployee, createEmployee, updateEmployee, resetPassword, roles,
     getGeneralSettings, updateGeneralSettings, getConnectionSettings, updateConnectionSettings,
     getStoreSecret, listAiProviders, saveAiProvider, deleteAiProvider,
-    listLogs, reportSummary, reportCsv
+    listLogs, reportSummary, reportCsv, listAiPrompts, saveAiPrompt, activateAiPrompt, getActiveAiPrompt
   };
 }
 
