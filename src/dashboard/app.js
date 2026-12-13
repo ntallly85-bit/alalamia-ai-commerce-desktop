@@ -549,16 +549,43 @@ function providerModal(provider) {
 /* ----------------------------- knowledge ----------------------------- */
 
 async function renderKnowledge() {
-  const status = await api('/api/knowledge/status');
+  const [status, documents] = await Promise.all([api('/api/knowledge/status'), api('/api/knowledge/documents')]);
   $('#content').innerHTML = `<div class="grid cards">
     <div class="card stat"><div><div class="num">${status.counts.category || 0}</div><div class="lbl">تصنيفات</div></div></div>
     <div class="card stat"><div><div class="num">${status.counts.brand || 0}</div><div class="lbl">علامات تجارية</div></div></div>
     <div class="card stat"><div><div class="num">${status.counts.vendor || 0}</div><div class="lbl">بائعون</div></div></div>
-    <div class="card stat"><div><div class="num">${status.total}</div><div class="lbl">إجمالي عناصر المعرفة</div></div></div>
+    <div class="card stat"><div><div class="num">${status.total + (status.documents || 0)}</div><div class="lbl">إجمالي عناصر المعرفة</div></div></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="toolbar"><h3>مزامنة معرفة المتجر</h3><button class="btn primary" id="sync-knowledge">مزامنة الآن</button></div>
     <p class="muted">آخر مزامنة: ${fmt(status.lastSync)}. المنتجات تُجلب مباشرة عند البحث، ولا يتم تخزين أسعار قديمة.</p>
-    <div id="knowledge-list" style="margin-top:12px"></div></div>`;
+  </div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><h3>مستندات معرفة محلية</h3><span class="muted">${documents.items.length} مستند</span></div>
+    <p class="muted">أضف سياسات الشحن والاسترجاع والأسئلة الشائعة. تُحفظ محليًا وتُمرر للوكيل عند تطابق السؤال، دون تعديل بيانات Laravel.</p>
+    <form id="knowledge-document-form" class="grid" style="margin-top:12px">
+      <div class="form-grid"><label class="field">العنوان<input name="title" required maxlength="200" placeholder="سياسة الشحن"></label>
+      <label class="field">النوع<input name="kind" value="general" maxlength="40" placeholder="shipping"></label></div>
+      <label class="field">استيراد ملف نصي اختياري<input id="knowledge-file" type="file" accept=".txt,.md,.json,text/plain,text/markdown,application/json"></label>
+      <label class="field">المحتوى<textarea name="content" required rows="7" maxlength="200000" placeholder="اكتب المعلومات الموثوقة هنا..."></textarea></label>
+      <div class="actions"><button class="btn primary" type="submit">حفظ المستند</button></div>
+    </form>
+    <div id="knowledge-documents" style="margin-top:16px">${documents.items.map((doc) => `<div class="list-row"><div><strong>${esc(doc.title)}</strong><div class="muted small">${esc(doc.kind)} · ${fmt(doc.updatedAt)}</div><div class="small" style="white-space:pre-wrap;margin-top:4px">${esc(doc.content.slice(0, 300))}${doc.content.length > 300 ? '…' : ''}</div></div><button class="btn sm danger" data-delete-knowledge="${doc.id}">حذف</button></div>`).join('') || '<div class="empty">لا توجد مستندات محلية بعد</div>'}</div>
+  </div>`;
+  $('#knowledge-file').onchange = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 200000) { toast('حجم الملف يتجاوز 200KB', 'error'); event.target.value = ''; return; }
+    $('#knowledge-document-form textarea[name="content"]').value = await file.text();
+    if (!$('#knowledge-document-form input[name="title"]').value) $('#knowledge-document-form input[name="title"]').value = file.name.replace(/\.[^.]+$/, '');
+  };
+  $('#knowledge-document-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.target).entries());
+    try { await api('/api/knowledge/documents', { method: 'POST', body: data }); toast('تم حفظ مستند المعرفة', 'ok'); renderKnowledge(); }
+    catch (error) { toast(error.message, 'error'); }
+  };
+  document.querySelectorAll('[data-delete-knowledge]').forEach((button) => {
+    button.onclick = async () => { try { await api(`/api/knowledge/documents/${button.dataset.deleteKnowledge}`, { method: 'DELETE' }); toast('تم حذف المستند', 'ok'); renderKnowledge(); } catch (error) { toast(error.message, 'error'); } };
+  });
   $('#sync-knowledge').onclick = async () => {
     const btn = $('#sync-knowledge'); btn.disabled = true; btn.textContent = 'جارٍ المزامنة…';
     try { const res = await api('/api/knowledge/sync', { method: 'POST' }); toast(`تمت المزامنة: ${res.categories} تصنيف، ${res.brands} علامة، ${res.vendors} بائع`, 'ok'); renderKnowledge(); }

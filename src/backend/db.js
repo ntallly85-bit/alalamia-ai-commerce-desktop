@@ -101,6 +101,14 @@ CREATE TABLE IF NOT EXISTS store_knowledge (
   updated_at TEXT NOT NULL,
   UNIQUE(type, ref_id)
 );
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'general',
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   level TEXT NOT NULL,
