@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { now } = require('../db');
 const { badRequest, AppError, ERROR_CODES } = require('../../shared/errors');
 
-function createStoreService({ bridge, admin, db, logs }) {
+function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {} }) {
   const searchCache = new Map();
 
   function config() {
@@ -28,6 +28,17 @@ function createStoreService({ bridge, admin, db, logs }) {
 
   function getCartSession(conversationId) {
     return db.get('SELECT * FROM cart_sessions WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1', [conversationId]);
+  }
+
+  function cleanupCartSessions() {
+    const retentionDays = Math.max(1, Number(runtimeConfig.maintenance?.cartRetentionDays) || 30);
+    const cutoff = new Date(Date.now() - retentionDays * 86400000).toISOString();
+    const before = Number(db.get('SELECT COUNT(*) AS count FROM cart_sessions WHERE updated_at < ?', [cutoff])?.count || 0);
+    db.run('DELETE FROM cart_sessions WHERE updated_at < ?', [cutoff]);
+    const after = Number(db.get('SELECT COUNT(*) AS count FROM cart_sessions WHERE updated_at < ?', [cutoff])?.count || 0);
+    const deleted = Math.max(0, before - after);
+    if (deleted) logs?.info('maintenance', 'تنظيف جلسات سلال الضيوف القديمة', { deleted, retentionDays });
+    return { deleted, retentionDays, cutoff };
   }
 
   async function ensureCart(conversationId) {
@@ -199,7 +210,7 @@ function createStoreService({ bridge, admin, db, logs }) {
 
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
-    listBrands, listVendors, listOffers, getCart, addToCart, updateCartQuantity, removeCartItem,
+    listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
     checkoutLink, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge
   };

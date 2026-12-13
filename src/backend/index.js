@@ -49,7 +49,7 @@ async function start({ dataDir, port } = {}) {
     },
     logs
   });
-  const store = createStoreService({ bridge, admin, db, logs });
+  const store = createStoreService({ bridge, admin, db, logs, config });
   const agent = createAgent({ admin, messaging, store, logs, config });
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
 

@@ -140,6 +140,26 @@ test('local knowledge documents can be saved, searched, updated and backed up', 
   db.close();
 });
 
+test('cart cleanup removes expired guest sessions but keeps recent sessions', async () => {
+  const { db, logs } = await setup();
+  const store = createStoreService({
+    db,
+    logs,
+    config: { maintenance: { cartRetentionDays: 7 } },
+    admin: { getConnectionSettings: () => ({}), getStoreSecret: () => null },
+    bridge: {}
+  });
+  const old = new Date(Date.now() - 8 * 86400000).toISOString();
+  const recent = new Date(Date.now() - 2 * 86400000).toISOString();
+  db.run('INSERT INTO cart_sessions (id, conversation_id, remote_session, created_at, updated_at) VALUES (?,?,?,?,?)', ['old-cart', null, 'old-guest', old, old]);
+  db.run('INSERT INTO cart_sessions (id, conversation_id, remote_session, created_at, updated_at) VALUES (?,?,?,?,?)', ['recent-cart', null, 'recent-guest', recent, recent]);
+  const result = store.cleanupCartSessions();
+  assert.equal(result.deleted, 1);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM cart_sessions WHERE id = 'old-cart'").n, 0);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM cart_sessions WHERE id = 'recent-cart'").n, 1);
+  db.close();
+});
+
 test('duplicate provider inbound messages are ignored', async () => {
   const { db, logs, events } = await setup();
   const messaging = createMessagingService({ db, logs, events });
