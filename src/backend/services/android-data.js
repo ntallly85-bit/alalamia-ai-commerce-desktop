@@ -1,0 +1,102 @@
+'use strict';
+
+const { now } = require('../db');
+const { badRequest, notFound } = require('../../shared/errors');
+
+const KINDS = Object.freeze({
+  contacts: { table: 'android_contacts', id: 'contactId', columns: ['display_name', 'phone_number', 'normalized_phone', 'contact_updated_at'] },
+  messages: { table: 'android_messages', id: 'messageId', columns: ['thread_id', 'address', 'person_name', 'body', 'message_type', 'message_timestamp', 'read_state'] },
+  calls: { table: 'android_calls', id: 'callId', columns: ['phone_number', 'person_name', 'call_type', 'duration_seconds', 'call_timestamp'] },
+  notifications: { table: 'android_notifications', id: 'notificationId', columns: ['package_name', 'app_name', 'title', 'text', 'notification_timestamp'] }
+});
+
+function createAndroidDataService({ db, logs, events }) {
+  function device(deviceId) {
+    const row = db.get('SELECT id, device_uuid, device_name, status, approval_status FROM android_devices WHERE id = ?', [Number(deviceId)]);
+    if (!row) throw notFound('جهاز Android غير موجود');
+    return row;
+  }
+
+  function clean(value, max = 20000) {
+    if (value === null || value === undefined) return null;
+    return String(value).slice(0, max);
+  }
+
+  function listInput(value, kind) {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > 500) throw badRequest(`دفعة ${kind} غير صالحة`);
+    return value;
+  }
+
+  function ingest(deviceSession, payload = {}) {
+    const current = device(deviceSession.deviceId);
+    if (current.status !== 'active' || current.approval_status !== 'approved') throw badRequest('الجهاز غير معتمد للمزامنة');
+    const result = { contacts: 0, messages: 0, calls: 0, notifications: 0, duplicates: 0 };
+    const timestamp = now();
+
+    for (const [kind, spec] of Object.entries(KINDS)) {
+      for (const item of listInput(payload[kind], kind)) {
+        const sourceId = clean(item?.[spec.id], 180)?.trim();
+        if (!sourceId) throw badRequest(`معرّف مصدر مطلوب في ${kind}`);
+        const values = spec.columns.map((column) => clean(item?.[camel(column)] ?? item?.[column]));
+        const exists = db.get(`SELECT id FROM ${spec.table} WHERE device_id = ? AND source_id = ?`, [current.id, sourceId]);
+        if (exists) {
+          const assignments = spec.columns.map((column) => `${column} = ?`).join(', ');
+          db.run(`UPDATE ${spec.table} SET ${assignments}, updated_at = ? WHERE id = ?`, [...values, timestamp, exists.id]);
+          result.duplicates += 1;
+        } else {
+          const columns = ['device_id', 'source_id', ...spec.columns, 'created_at', 'updated_at'];
+          const placeholders = columns.map(() => '?').join(',');
+          db.run(`INSERT INTO ${spec.table} (${columns.join(',')}) VALUES (${placeholders})`, [current.id, sourceId, ...values, timestamp, timestamp]);
+          result[kind] += 1;
+        }
+      }
+    }
+    db.run('UPDATE android_devices SET last_sync_at = ?, updated_at = ? WHERE id = ?', [timestamp, timestamp, current.id]);
+    logs?.info('android_data', 'استقبال دفعة بيانات Android', { deviceId: current.id, counts: result });
+    events?.emit('android.data.synced', { deviceId: current.id, counts: result });
+    return { accepted: true, ...result, syncedAt: timestamp };
+  }
+
+  function mapRow(row, kind) {
+    const common = { id: row.id, deviceId: row.device_id, sourceId: row.source_id, createdAt: row.created_at, updatedAt: row.updated_at };
+    if (kind === 'contacts') return { ...common, name: row.display_name, phone: row.phone_number, normalizedPhone: row.normalized_phone, contactUpdatedAt: row.contact_updated_at };
+    if (kind === 'messages') return { ...common, threadId: row.thread_id, address: row.address, personName: row.person_name, body: row.body, type: row.message_type, timestamp: row.message_timestamp, read: row.read_state };
+    if (kind === 'calls') return { ...common, phone: row.phone_number, personName: row.person_name, type: row.call_type, durationSeconds: row.duration_seconds, timestamp: row.call_timestamp };
+    return { ...common, packageName: row.package_name, appName: row.app_name, title: row.title, text: row.text, timestamp: row.notification_timestamp };
+  }
+
+  function list(kind, options = {}) {
+    const spec = KINDS[kind];
+    if (!spec) throw badRequest('نوع بيانات غير معروف');
+    const limit = Math.min(200, Math.max(1, Number(options.limit) || 100));
+    const params = [];
+    const where = [];
+    if (options.deviceId) { where.push('d.id = ?'); params.push(Number(options.deviceId)); }
+    if (options.query) {
+      const q = `%${String(options.query).slice(0, 100)}%`;
+      const fields = kind === 'contacts' ? ['display_name', 'phone_number'] : kind === 'messages' ? ['address', 'person_name', 'body'] : kind === 'calls' ? ['phone_number', 'person_name'] : ['package_name', 'app_name', 'title', 'text'];
+      where.push(`(${fields.map((field) => `t.${field} LIKE ?`).join(' OR ')})`);
+      fields.forEach(() => params.push(q));
+    }
+    const rows = db.all(`SELECT t.*, d.device_name FROM ${spec.table} t JOIN android_devices d ON d.id = t.device_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY t.${kind === 'contacts' ? 'display_name' : kind === 'messages' || kind === 'calls' || kind === 'notifications' ? 'id' : 'id'} DESC LIMIT ?`, [...params, limit]);
+    return { items: rows.map((row) => ({ ...mapRow(row, kind), deviceName: row.device_name })), total: rows.length };
+  }
+
+  function summary() {
+    const devices = db.all('SELECT id, device_name AS deviceName, status, approval_status AS approvalStatus, last_seen_at AS lastSeenAt, last_sync_at AS lastSyncAt FROM android_devices ORDER BY id DESC');
+    return { devices: devices.map((item) => ({ ...item, contacts: count('android_contacts', item.id), messages: count('android_messages', item.id), calls: count('android_calls', item.id), notifications: count('android_notifications', item.id) })), totals: Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, count(KINDS[kind].table)])) };
+  }
+
+  function count(table, deviceId = null) {
+    return db.get(`SELECT COUNT(*) AS n FROM ${table}${deviceId ? ' WHERE device_id = ?' : ''}`, deviceId ? [Number(deviceId)] : [])?.n || 0;
+  }
+
+  return { ingest, list, summary };
+}
+
+function camel(value) {
+  return String(value).replace(/_([a-z])/g, (_, char) => char.toUpperCase());
+}
+
+module.exports = { createAndroidDataService };

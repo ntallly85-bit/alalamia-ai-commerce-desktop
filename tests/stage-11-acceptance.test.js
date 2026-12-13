@@ -68,8 +68,8 @@ test('stage 11: automatic registration, approval, disable and revoke invalidate 
 
 test('stage 11: Android local/external connection and secret-protection invariants are present', () => {
   const androidRoot = path.resolve(__dirname, '../../alalamia-ai-commerce-android');
-  const connection = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/commerce/ConnectionManager.kt'), 'utf8');
-  const client = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/commerce/DeviceApiClient.kt'), 'utf8');
+  const connection = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/ConnectionManager.kt'), 'utf8');
+  const client = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/DeviceApiClient.kt'), 'utf8');
   const server = fs.readFileSync(path.join(__dirname, '../src/backend/server.js'), 'utf8');
   assert.match(connection, /candidates = listOfNotNull/);
   assert.match(connection, /endpoint\.external && uri\.scheme != "https"/);

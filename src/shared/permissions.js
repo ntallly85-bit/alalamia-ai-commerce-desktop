@@ -31,7 +31,9 @@ const PERMISSIONS = Object.freeze({
   BACKUP_VIEW: 'backup.view',
   BACKUP_MANAGE: 'backup.manage',
   ANDROID_DEVICES_VIEW: 'android_devices.view',
-  ANDROID_DEVICES_MANAGE: 'android_devices.manage'
+  ANDROID_DEVICES_MANAGE: 'android_devices.manage',
+  ANDROID_DATA_VIEW: 'android_data.view',
+  ANDROID_DATA_MANAGE: 'android_data.manage'
 });
 
 const ROLE_PERMISSIONS = Object.freeze({
@@ -54,7 +56,9 @@ const ROLE_PERMISSIONS = Object.freeze({
     PERMISSIONS.STORE_CART,
     PERMISSIONS.LOGS_VIEW,
     PERMISSIONS.REPORTS_VIEW,
-    PERMISSIONS.BACKUP_VIEW
+    PERMISSIONS.BACKUP_VIEW,
+    PERMISSIONS.ANDROID_DEVICES_VIEW,
+    PERMISSIONS.ANDROID_DATA_VIEW
   ],
   support: [
     PERMISSIONS.DASHBOARD_VIEW,

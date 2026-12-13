@@ -24,6 +24,7 @@ const TITLES = {
   employees: ['الموظفون', 'الحسابات والصلاحيات'],
   roles: ['الأدوار والصلاحيات', 'مصفوفة الصلاحيات لكل دور'],
   'android-devices': ['أجهزة Android', 'تسجيل الأجهزة واعتمادها ومتابعة حالتها'],
+  'android-data': ['إدارة بيانات الهواتف', 'بيانات يرسلها الهاتف بعد موافقة مالكه والأذونات الرسمية'],
   channels: ['القنوات', 'قنوات التواصل وربط واتساب'],
   whatsapp: ['حسابات واتساب', 'أرقام واتساب المرتبطة بالقنوات'],
   campaigns: ['الحملات', 'الرسائل الجماعية تتطلب موافقة صريحة'],
@@ -465,6 +466,35 @@ async function renderAndroidDevices() {
       catch (error) { toast(error.message, 'error'); }
     };
   });
+}
+
+async function renderAndroidData(kind = 'contacts') {
+  const summary = await api('/api/android/data/summary');
+  const tabs = { contacts: 'جهات الاتصال', messages: 'الرسائل', calls: 'سجل المكالمات', notifications: 'الإشعارات' };
+  $('#content').innerHTML = `<div class="grid cards">${[
+    ['الأجهزة المرتبطة', summary.devices.length], ['جهات الاتصال', summary.totals.contacts], ['الرسائل', summary.totals.messages], ['المكالمات', summary.totals.calls], ['الإشعارات', summary.totals.notifications]
+  ].map(([label, value]) => `<div class="card stat"><div><div class="num">${esc(value)}</div><div class="lbl">${label}</div></div><div class="ico">📱</div></div>`).join('')}</div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>إدارة بيانات الهواتف</h3><p class="muted small">لا تظهر البيانات إلا بعد موافقة مالك الهاتف ومنح الأذونات الرسمية.</p></div><select id="android-data-device"><option value="">كل الأجهزة</option>${summary.devices.map((d) => `<option value="${d.id}">${esc(d.deviceName)}</option>`).join('')}</select></div>
+  <div class="tabs" style="display:flex;gap:8px;margin-bottom:12px">${Object.entries(tabs).map(([key, label]) => `<button class="btn sm ${key === kind ? 'primary' : ''}" data-android-data-tab="${key}">${label}</button>`).join('')}</div>
+  <div class="toolbar"><input id="android-data-search" placeholder="بحث في البيانات" style="max-width:280px"><button class="btn sm" id="android-data-refresh">تحديث</button></div><div id="android-data-table" class="table-wrap"><div class="empty">جارٍ التحميل…</div></div></div>`;
+  async function load() {
+    const deviceId = $('#android-data-device').value;
+    const q = $('#android-data-search').value.trim();
+    const data = await api(`/api/android/data/${kind}?limit=200${deviceId ? `&deviceId=${encodeURIComponent(deviceId)}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+    const headers = kind === 'contacts' ? ['الاسم', 'الرقم', 'الجهاز', 'آخر تحديث'] : kind === 'messages' ? ['المرسل/المستلم', 'المحتوى', 'النوع', 'التاريخ', 'الجهاز'] : kind === 'calls' ? ['الرقم', 'الاسم', 'النوع', 'المدة', 'التاريخ', 'الجهاز'] : ['التطبيق', 'العنوان', 'المحتوى', 'التاريخ', 'الجهاز'];
+    const rows = data.items.map((item) => {
+      if (kind === 'contacts') return `<tr><td>${esc(item.name || '—')}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(item.deviceName)}</td><td>${fmt(item.contactUpdatedAt || item.updatedAt)}</td></tr>`;
+      if (kind === 'messages') return `<tr><td dir="ltr">${esc(item.address || '—')}</td><td style="white-space:pre-wrap">${esc(item.body || '')}</td><td>${esc(item.type || '—')}</td><td>${fmt(item.timestamp)}</td><td>${esc(item.deviceName)}</td></tr>`;
+      if (kind === 'calls') return `<tr><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(item.personName || '—')}</td><td>${esc(item.type || '—')}</td><td>${esc(item.durationSeconds || '0')} ث</td><td>${fmt(item.timestamp)}</td><td>${esc(item.deviceName)}</td></tr>`;
+      return `<tr><td dir="ltr">${esc(item.appName || item.packageName || '—')}</td><td>${esc(item.title || '—')}</td><td style="white-space:pre-wrap">${esc(item.text || '')}</td><td>${fmt(item.timestamp)}</td><td>${esc(item.deviceName)}</td></tr>`;
+    }).join('');
+    $('#android-data-table').innerHTML = `<table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${headers.length}" class="empty">لا توجد بيانات مستلمة</td></tr>`}</tbody></table>`;
+  }
+  $$('[data-android-data-tab]').forEach((button) => { button.onclick = () => renderAndroidData(button.dataset.androidDataTab); });
+  $('#android-data-device').onchange = guard(load);
+  $('#android-data-search').oninput = debounce(guard(load), 300);
+  $('#android-data-refresh').onclick = guard(load);
+  await load();
 }
 
 /* ----------------------------- channels & whatsapp ----------------------------- */
@@ -969,6 +999,7 @@ const RENDERERS = {
   employees: renderEmployees,
   roles: renderRoles,
   'android-devices': renderAndroidDevices,
+  'android-data': renderAndroidData,
   channels: renderChannels,
   whatsapp: renderWhatsapp,
   campaigns: renderCampaigns,

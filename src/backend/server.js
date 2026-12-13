@@ -61,6 +61,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('DELETE', /^\/api\/v1\/android\/devices\/push-token$/, null, ({ body, deviceSession }) => services.pushTokens.remove(deviceSession.deviceId, body.token));
   route('GET', /^\/api\/v1\/android\/sync$/, null, ({ query, deviceSession }) => services.sync.pull(deviceSession.deviceId, query.get('cursor'), query.get('limit')));
   route('POST', /^\/api\/v1\/android\/sync\/ack$/, null, ({ body, deviceSession }) => services.sync.ack(deviceSession.deviceId, body.cursor));
+  route('POST', /^\/api\/v1\/android\/data\/batch$/, null, ({ body, deviceSession }) => services.androidData.ingest(deviceSession, body));
   route('POST', /^\/api\/v1\/android\/conversations\/(\d+)\/messages$/, null, ({ params, body, deviceSession }) => services.androidMessages.send(deviceSession, Number(params[0]), body));
   route('POST', /^\/api\/v1\/android\/devices\/(\d+)\/renew$/, null, ({ params, deviceSession, token }) => services.deviceAuth.renew(Number(params[0]), token));
   route('POST', /^\/api\/v1\/android\/devices\/(\d+)\/logout$/, null, ({ params, deviceSession, token }) => {
@@ -73,6 +74,8 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/android\/devices\/(\d+)\/disable$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.setStatus(Number(params[0]), 'disabled', employee));
   route('POST', /^\/api\/android\/devices\/(\d+)\/enable$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.setStatus(Number(params[0]), 'active', employee));
   route('POST', /^\/api\/android\/devices\/(\d+)\/revoke$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.revoke(Number(params[0]), employee));
+  route('GET', /^\/api\/android\/data\/summary$/, PERMISSIONS.ANDROID_DATA_VIEW, () => services.androidData.summary());
+  route('GET', /^\/api\/android\/data\/(contacts|messages|calls|notifications)$/, PERMISSIONS.ANDROID_DATA_VIEW, ({ params, query }) => services.androidData.list(params[0], { deviceId: query.get('deviceId'), query: query.get('q'), limit: query.get('limit') }));
 
   route('GET', /^\/api\/stats$/, PERMISSIONS.DASHBOARD_VIEW, () => ({
     ...services.messaging.stats(),
@@ -312,6 +315,7 @@ function createApiServer({ config, db, services, logs, events }) {
           || url.pathname === '/api/v1/android/devices/push-token'
           || url.pathname === '/api/v1/android/sync'
           || url.pathname === '/api/v1/android/sync/ack'
+          || url.pathname === '/api/v1/android/data/batch'
           || /^\/api\/v1\/android\/conversations\/\d+\/messages$/.test(url.pathname)
           || /^\/api\/v1\/android\/devices\/\d+\/(renew|logout)$/.test(url.pathname);
         if (isDeviceSessionRoute) {

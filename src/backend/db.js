@@ -298,6 +298,69 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_ai_automations_due ON ai_automations(enabled, next_run_at);
   ` }
+  ,{ version: 11, name: 'android-data-sync', sql: `
+    CREATE TABLE IF NOT EXISTS android_contacts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      source_id TEXT NOT NULL,
+      display_name TEXT,
+      phone_number TEXT,
+      normalized_phone TEXT,
+      contact_updated_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(device_id, source_id),
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_contacts_phone ON android_contacts(phone_number);
+    CREATE TABLE IF NOT EXISTS android_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      source_id TEXT NOT NULL,
+      thread_id TEXT,
+      address TEXT,
+      person_name TEXT,
+      body TEXT,
+      message_type TEXT,
+      message_timestamp TEXT,
+      read_state TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(device_id, source_id),
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_messages_timestamp ON android_messages(message_timestamp);
+    CREATE TABLE IF NOT EXISTS android_calls (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      source_id TEXT NOT NULL,
+      phone_number TEXT,
+      person_name TEXT,
+      call_type TEXT,
+      duration_seconds TEXT,
+      call_timestamp TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(device_id, source_id),
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_calls_timestamp ON android_calls(call_timestamp);
+    CREATE TABLE IF NOT EXISTS android_notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      source_id TEXT NOT NULL,
+      package_name TEXT,
+      app_name TEXT,
+      title TEXT,
+      text TEXT,
+      notification_timestamp TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(device_id, source_id),
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_notifications_timestamp ON android_notifications(notification_timestamp);
+  ` }
 ];
 
 class Database {
