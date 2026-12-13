@@ -35,7 +35,7 @@ function createApiServer({ config, db, services, logs, events }) {
   }));
 
   route('POST', /^\/api\/auth\/login$/, null, ({ body, req }) => {
-    return services.auth.login(body.username, body.password, { ip: req.socket.remoteAddress });
+    return services.auth.login(body.username, body.password, { ip: req.socket.remoteAddress, totpCode: body.totpCode });
   });
   route('POST', /^\/api\/auth\/logout$/, null, ({ employee, token }) => {
     services.auth.logout(token);
@@ -46,6 +46,10 @@ function createApiServer({ config, db, services, logs, events }) {
     services.auth.changePassword(employee.id, body.currentPassword, body.newPassword);
     return { ok: true };
   });
+  route('GET', /^\/api\/auth\/totp$/, null, ({ employee }) => services.auth.getTotpStatus(employee.id));
+  route('POST', /^\/api\/auth\/totp\/setup$/, null, ({ employee }) => services.auth.setupTotp(employee.id));
+  route('POST', /^\/api\/auth\/totp\/enable$/, null, ({ employee, body }) => services.auth.enableTotp(employee.id, body.code));
+  route('POST', /^\/api\/auth\/totp\/disable$/, null, ({ employee, body }) => services.auth.disableTotp(employee.id, body.code, body.password));
 
   route('GET', /^\/api\/stats$/, PERMISSIONS.DASHBOARD_VIEW, () => ({
     ...services.messaging.stats(),

@@ -152,7 +152,8 @@ CREATE TABLE IF NOT EXISTS cart_sessions (
 const now = () => new Date().toISOString();
 
 const MIGRATIONS = [
-  { version: 1, name: 'baseline-and-message-meta-index', sql: 'CREATE INDEX IF NOT EXISTS idx_messages_meta_provider ON messages(meta);' }
+  { version: 1, name: 'baseline-and-message-meta-index', sql: 'CREATE INDEX IF NOT EXISTS idx_messages_meta_provider ON messages(meta);' },
+  { version: 2, name: 'employee-totp-fields', sql: 'ALTER TABLE employees ADD COLUMN totp_secret TEXT; ALTER TABLE employees ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;' }
 ];
 
 class Database {

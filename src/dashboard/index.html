@@ -15,6 +15,7 @@
     <form id="login-form">
       <label>اسم المستخدم<input id="login-username" autocomplete="username" required></label>
       <label>كلمة المرور<input id="login-password" type="password" autocomplete="current-password" required></label>
+      <label id="totp-login-field" class="hidden">رمز المصادقة الثنائية<input id="login-totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
       <button type="submit" class="btn primary block">تسجيل الدخول</button>
       <p id="login-error" class="error-text"></p>
     </form>

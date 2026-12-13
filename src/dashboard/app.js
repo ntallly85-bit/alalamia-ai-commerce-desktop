@@ -90,11 +90,12 @@ $('#login-form').onsubmit = async (event) => {
   event.preventDefault();
   $('#login-error').textContent = '';
   try {
-    const data = await api('/api/auth/login', { method: 'POST', body: { username: $('#login-username').value, password: $('#login-password').value } });
+    const data = await api('/api/auth/login', { method: 'POST', body: { username: $('#login-username').value, password: $('#login-password').value, totpCode: $('#login-totp').value || undefined } });
     S.token = data.token;
     localStorage.setItem('alalamia_token', data.token);
     await boot();
   } catch (error) {
+    if (error.code === 'TOTP_REQUIRED') $('#totp-login-field').classList.remove('hidden');
     $('#login-error').textContent = error.message;
   }
 };
@@ -715,7 +716,7 @@ async function renderBackup() {
 /* ----------------------------- settings ----------------------------- */
 
 async function renderSettings() {
-  const settings = await api('/api/settings/general');
+  const [settings, totp] = await Promise.all([api('/api/settings/general'), api('/api/auth/totp')]);
   $('#content').innerHTML = `<div class="two-col">
     <div class="card"><h3>إعدادات التطبيق</h3>
       <form id="general-form" class="grid" style="margin-top:12px">
@@ -729,6 +730,10 @@ async function renderSettings() {
         <label class="field">كلمة المرور الجديدة<input name="newPassword" type="password" required minlength="8"></label>
         <button class="btn primary" type="submit">تغيير كلمة المرور</button>
       </form></div>
+    <div class="card"><h3>المصادقة الثنائية (TOTP)</h3>
+      <p class="muted">الحالة: ${totp.enabled ? 'مفعّلة' : 'غير مفعّلة'}</p>
+      ${totp.enabled ? '<button class="btn danger" id="disable-totp">تعطيل المصادقة الثنائية</button>' : '<button class="btn primary" id="setup-totp">إعداد المصادقة الثنائية</button>'}
+    </div>
   </div>`;
   $('#general-form').onsubmit = async (event) => {
     event.preventDefault();
@@ -751,6 +756,25 @@ async function renderSettings() {
     try { await api('/api/auth/change-password', { method: 'POST', body: data }); toast('تم تغيير كلمة المرور، سجّل الدخول مجددًا', 'ok'); setTimeout(logout, 900); }
     catch (error) { toast(error.message, 'error'); }
   };
+  $('#setup-totp')?.addEventListener('click', async () => {
+    try {
+      const setup = await api('/api/auth/totp/setup', { method: 'POST' });
+      const code = prompt(`أضف هذا السر إلى تطبيق Authenticator ثم أدخل الرمز الحالي:\n\n${setup.secret}`);
+      if (!code) return;
+      await api('/api/auth/totp/enable', { method: 'POST', body: { code } });
+      toast('تم تفعيل المصادقة الثنائية', 'ok');
+      renderSettings();
+    } catch (error) { toast(error.message, 'error'); }
+  });
+  $('#disable-totp')?.addEventListener('click', async () => {
+    const password = prompt('أدخل كلمة المرور لتأكيد تعطيل المصادقة الثنائية');
+    if (!password) return;
+    try {
+      await api('/api/auth/totp/disable', { method: 'POST', body: { password } });
+      toast('تم تعطيل المصادقة الثنائية', 'ok');
+      renderSettings();
+    } catch (error) { toast(error.message, 'error'); }
+  });
 }
 
 function debounce(fn, wait) {

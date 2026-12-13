@@ -19,7 +19,7 @@ function publicEmployee(row) {
   };
 }
 
-function createAuthService({ db, config, logs, events }) {
+function createAuthService({ db, config, logs, events, key }) {
   const sessionHours = config.server.sessionHours || 12;
 
   function login(username, password, meta = {}) {
@@ -28,6 +28,9 @@ function createAuthService({ db, config, logs, events }) {
     if (!employee || employee.status !== 'active' || !security.verifyPassword(password, employee.password_hash)) {
       logs?.warn('auth', 'محاولة تسجيل دخول فاشلة', { username, ip: meta.ip });
       throw new AppError(ERROR_CODES.UNAUTHORIZED, 'اسم المستخدم أو كلمة المرور غير صحيحة', 401);
+    }
+    if (employee.totp_enabled && !security.verifyTotp(decryptTotp(employee.totp_secret), meta.totpCode)) {
+      throw new AppError('TOTP_REQUIRED', 'رمز المصادقة الثنائية غير صحيح أو مطلوب', 401);
     }
     const token = security.newToken();
     const expiresAt = new Date(Date.now() + sessionHours * 3600 * 1000).toISOString();
@@ -87,11 +90,49 @@ function createAuthService({ db, config, logs, events }) {
     db.run('DELETE FROM sessions WHERE expires_at < ?', [now()]);
   }
 
+  function getTotpStatus(employeeId) {
+    const employee = db.get('SELECT totp_enabled FROM employees WHERE id = ?', [employeeId]);
+    if (!employee) throw unauthorized();
+    return { enabled: !!employee.totp_enabled };
+  }
+
+  function setupTotp(employeeId) {
+    const secret = security.generateTotpSecret();
+    db.run('UPDATE employees SET totp_secret = ?, totp_enabled = 0 WHERE id = ?', [encryptTotp(secret), employeeId]);
+    const employee = db.get('SELECT username FROM employees WHERE id = ?', [employeeId]);
+    logs?.info('auth', 'إنشاء إعداد مصادقة ثنائية', { employeeId });
+    return { secret, issuer: 'Alalamia AI Commerce System', account: employee.username };
+  }
+
+  function enableTotp(employeeId, code) {
+    const employee = db.get('SELECT totp_secret FROM employees WHERE id = ?', [employeeId]);
+    if (!employee?.totp_secret || !security.verifyTotp(decryptTotp(employee.totp_secret), code)) {
+      throw new AppError(ERROR_CODES.VALIDATION, 'رمز المصادقة الثنائية غير صحيح', 400);
+    }
+    db.run('UPDATE employees SET totp_enabled = 1 WHERE id = ?', [employeeId]);
+    logs?.info('auth', 'تفعيل المصادقة الثنائية', { employeeId });
+    return { enabled: true };
+  }
+
+  function disableTotp(employeeId, code, password) {
+    const employee = db.get('SELECT * FROM employees WHERE id = ?', [employeeId]);
+    const valid = employee && (security.verifyPassword(password || '', employee.password_hash)
+      || security.verifyTotp(decryptTotp(employee.totp_secret), code));
+    if (!valid) throw new AppError(ERROR_CODES.VALIDATION, 'كلمة المرور أو رمز المصادقة الثنائية غير صحيح', 400);
+    db.run('UPDATE employees SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?', [employeeId]);
+    logs?.info('auth', 'تعطيل المصادقة الثنائية', { employeeId });
+    return { enabled: false };
+  }
+
+  function encryptTotp(secret) { return key ? security.encryptSecret(secret, key) : secret; }
+  function decryptTotp(secret) { return key ? security.decryptSecret(secret, key) : secret; }
+
   function permissionsFor(employee) {
     return employee ? permissionsForRole(employee.role) : [];
   }
 
-  return { login, authenticate, logout, changePassword, requirePermission, cleanupSessions, publicEmployee, permissionsFor };
+  return { login, authenticate, logout, changePassword, requirePermission, cleanupSessions, publicEmployee, permissionsFor,
+    getTotpStatus, setupTotp, enableTotp, disableTotp };
 }
 
 module.exports = { createAuthService, publicEmployee };

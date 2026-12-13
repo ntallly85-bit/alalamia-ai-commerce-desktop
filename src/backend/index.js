@@ -36,7 +36,7 @@ async function start({ dataDir, port } = {}) {
   };
 
   const tasks = createTaskService({ db, logs });
-  const auth = createAuthService({ db, config, logs, events });
+  const auth = createAuthService({ db, config, logs, events, key });
   const admin = createAdminService({ db, config, key, logs, events });
   const messaging = createMessagingService({ db, logs, events });
   const channels = createChannelsService({ db, key, logs, events });

@@ -82,6 +82,65 @@ function decryptSecret(payload, key) {
   }
 }
 
+function generateTotpSecret() {
+  return base32Encode(crypto.randomBytes(20));
+}
+
+function totpCode(secret, timestamp = Date.now(), step = 30) {
+  const counter = Math.floor(timestamp / 1000 / step);
+  const key = base32Decode(secret);
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(BigInt(counter));
+  const digest = crypto.createHmac('sha1', key).update(message).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const binary = ((digest[offset] & 0x7f) << 24) | (digest[offset + 1] << 16) | (digest[offset + 2] << 8) | digest[offset + 3];
+  return String(binary % 1000000).padStart(6, '0');
+}
+
+function verifyTotp(secret, code, timestamp = Date.now()) {
+  const normalized = String(code || '').replace(/\s/g, '');
+  if (!/^\d{6}$/.test(normalized) || !secret) return false;
+  for (const drift of [-1, 0, 1]) {
+    if (safeEqual(totpCode(secret, timestamp + drift * 30000), normalized)) return true;
+  }
+  return false;
+}
+
+function base32Encode(buffer) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (const byte of buffer) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += alphabet[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits) output += alphabet[(value << (5 - bits)) & 31];
+  return output;
+}
+
+function base32Decode(input) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const char of String(input).toUpperCase().replace(/[=\s-]/g, '')) {
+    const index = alphabet.indexOf(char);
+    if (index < 0) throw new Error('Invalid base32 secret');
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
 module.exports = {
   hashPassword,
   verifyPassword,
@@ -91,5 +150,8 @@ module.exports = {
   safeEqual,
   loadMachineKey,
   encryptSecret,
-  decryptSecret
+  decryptSecret,
+  generateTotpSecret,
+  totpCode,
+  verifyTotp
 };

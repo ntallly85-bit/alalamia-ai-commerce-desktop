@@ -23,6 +23,15 @@ test('secret encryption roundtrip and tamper detection', () => {
   assert.equal(security.decryptSecret(tampered, key), null);
 });
 
+test('TOTP generates and verifies six digit codes with drift tolerance', () => {
+  const secret = security.generateTotpSecret();
+  const timestamp = 1700000000000;
+  const code = security.totpCode(secret, timestamp);
+  assert.match(code, /^\d{6}$/);
+  assert.equal(security.verifyTotp(secret, code, timestamp), true);
+  assert.equal(security.verifyTotp(secret, code, timestamp + 120000), false);
+});
+
 test('database seeds admin and persists settings', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-db-'));
   const db = await new Database(dir).init();
@@ -41,11 +50,12 @@ test('database seeds admin and persists settings', async () => {
 test('database applies numbered migrations once', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-migrations-'));
   const db = await new Database(dir).init();
-  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 1);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 2);
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 1').name, 'baseline-and-message-meta-index');
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 2').name, 'employee-totp-fields');
   db.close();
   const db2 = await new Database(dir).init();
-  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 1);
+  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 2);
   db2.close();
 });
 
