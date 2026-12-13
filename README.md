@@ -20,7 +20,7 @@
 npm install
 npm start          # Electron
 npm run server     # Backend فقط على 4711
-npm test           # 15 اختبارًا
+npm test           # 16 اختبارًا
 ```
 
 ## البناء لـ Windows
