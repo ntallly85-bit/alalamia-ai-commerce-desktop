@@ -35,6 +35,8 @@ bash scripts/build-installer.sh
 - `release/AlalamiaAI-win32-x64/AlalamiaAI.exe`
 - `release/AlalamiaAI-Setup-1.0.0.exe`
 
+أحدث مثبّت متاح أيضًا من [GitHub Releases](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.0.0).
+
 ## أول تشغيل
 
 1. شغّل التطبيق، أنشئ حساب المدير (12 حرفًا على الأقل).
