@@ -61,7 +61,7 @@ async function start({ dataDir, port } = {}) {
     logs
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
-  const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens });
+  const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store });
   const agent = createAgent({ admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });

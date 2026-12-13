@@ -1,6 +1,8 @@
 'use strict';
 
 const http = require('http');
+const dgram = require('dgram');
+const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
@@ -24,6 +26,7 @@ function createApiServer({ config, db, services, logs, events }) {
   const dashboardDir = path.join(__dirname, '..', 'dashboard');
   const clients = new Set();
   const deviceClients = new Set();
+  let discoverySocket = null;
 
   const routes = [];
   const route = (method, pattern, permission, handler) => routes.push({ method, pattern, permission, handler });
@@ -377,6 +380,19 @@ function createApiServer({ config, db, services, logs, events }) {
     handle(req, res).catch((error) => handleError(error, req, res));
   });
 
+  function startDiscovery(port) {
+    discoverySocket = dgram.createSocket('udp4');
+    discoverySocket.on('message', (message, remote) => {
+      if (message.toString('utf8').trim() !== 'ALALAMIA_DISCOVER_V1') return;
+      const interfaces = os.networkInterfaces();
+      const address = Object.values(interfaces).flat().find((item) => item && item.family === 'IPv4' && !item.internal)?.address;
+      if (!address) return;
+      const payload = Buffer.from(JSON.stringify({ service: 'alalamia-ai-commerce', version: 1, baseUrl: `http://${address}:${port}`, healthPath: '/health' }));
+      discoverySocket.send(payload, remote.port, remote.address);
+    });
+    discoverySocket.bind(4712, '0.0.0.0');
+  }
+
   const wss = new WebSocketServer({ server, path: '/ws' });
   wss.on('connection', (ws, req) => {
     try {
@@ -427,8 +443,8 @@ function createApiServer({ config, db, services, logs, events }) {
 
   return { server, wss, deviceWss, listen: (port, host) => new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, host, () => resolve(server.address()));
-  }), close: () => { for (const ws of clients) ws.close(); for (const ws of deviceClients) ws.close(); wss.close(); deviceWss.close(); server.close(); } };
+    server.listen(port, host, () => { startDiscovery(server.address().port); resolve(server.address()); });
+  }), close: () => { for (const ws of clients) ws.close(); for (const ws of deviceClients) ws.close(); wss.close(); deviceWss.close(); discoverySocket?.close(); server.close(); } };
 }
 
 function readBody(req, maxBytes) {

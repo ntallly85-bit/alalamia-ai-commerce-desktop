@@ -74,6 +74,15 @@ test('Android device registration waits for approval and supports lifecycle acti
   db.close();
 });
 
+test('Android registration can auto-approve by explicit administrator policy', async () => {
+  const { db, logs, events } = await setup();
+  const devices = createDeviceService({ db, logs, events, autoApprove: true });
+  const registered = devices.register({ deviceUuid: 'android-auto-approve-001', deviceName: 'هاتف تلقائي' });
+  assert.equal(registered.device.approvalStatus, 'approved');
+  assert.equal(registered.requiresApproval, false);
+  assert.ok(registered.credential);
+});
+
 test('Android device authentication is isolated, short-lived and rotates credentials', async () => {
   const { db, logs, events } = await setup();
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });

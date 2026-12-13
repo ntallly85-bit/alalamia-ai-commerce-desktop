@@ -6,7 +6,7 @@ const { badRequest, notFound, conflict } = require('../../shared/errors');
 
 const UUID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 
-function createDeviceService({ db, logs, events, deviceAuth, pushTokens }) {
+function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove = false }) {
   function publicDevice(row) {
     return {
       id: row.id,
@@ -56,15 +56,23 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens }) {
       db.run(`UPDATE android_devices SET device_name=?, app_version=?, os_version=?, device_public_key=?, last_seen_at=?, updated_at=? WHERE id=?`,
         [input.deviceName, input.appVersion, input.osVersion, input.publicKey, timestamp, timestamp, existing.id]);
       const current = getRow(existing.id);
+      if (autoApprove && current.approval_status === 'pending') {
+        const approved = approve(current.id, { id: null, type: 'auto-policy' });
+        return { device: approved.device, credential: approved.credential, requiresApproval: false };
+      }
       return { device: publicDevice(current), credential: null, requiresApproval: current.approval_status !== 'approved' };
     }
     db.run(`INSERT INTO android_devices
       (device_uuid, device_name, platform, app_version, os_version, device_public_key, status, approval_status, registered_at, last_seen_at, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       [input.deviceUuid, input.deviceName, 'android', input.appVersion, input.osVersion, input.publicKey, 'pending', 'pending', timestamp, timestamp, timestamp, timestamp]);
-    const device = getRow(db.lastId());
-    logs.info('android_devices', 'تسجيل جهاز Android جديد بانتظار الموافقة', { id: device.id, deviceUuid: input.deviceUuid });
+    let device = getRow(db.lastId());
+    logs.info('android_devices', autoApprove ? 'تسجيل واعتماد جهاز Android تلقائيًا وفق السياسة' : 'تسجيل جهاز Android جديد بانتظار الموافقة', { id: device.id, deviceUuid: input.deviceUuid });
     events.emit('android.device.registered', publicDevice(device));
+    if (autoApprove) {
+      const approved = approve(device.id, { id: null, type: 'auto-policy' });
+      return { device: approved.device, credential: approved.credential, requiresApproval: false };
+    }
     return { device: publicDevice(device), credential: null, requiresApproval: true };
   }
 
