@@ -666,7 +666,7 @@ async function renderReports() {
   const days = S.reportDays || 7;
   const data = await api(`/api/reports/summary?days=${days}`);
   const max = Math.max(1, ...data.daily.map((d) => d.messages));
-  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>آخر ${data.days} أيام</h3><select id="report-days"><option value="7">7 أيام</option><option value="14">14 يومًا</option><option value="30">30 يومًا</option></select></div>
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>آخر ${data.days} أيام</h3><div><select id="report-days"><option value="7">7 أيام</option><option value="14">14 يومًا</option><option value="30">30 يومًا</option></select> <button class="btn sm" id="download-report">تنزيل CSV</button></div></div>
     <div class="table-wrap"><table><thead><tr><th>اليوم</th><th>محادثات</th><th>رسائل</th><th>ردود آلية</th><th>عملاء جدد</th><th>الكثافة</th></tr></thead><tbody>
     ${data.daily.map((d) => `<tr><td>${esc(d.date)}</td><td>${d.conversations}</td><td>${d.messages}</td><td>${d.aiReplies}</td><td>${d.customers}</td><td style="min-width:120px"><div class="bar"><i style="width:${Math.round(d.messages / max * 100)}%"></i></div></td></tr>`).join('')}
     </tbody></table></div></div>
@@ -674,6 +674,18 @@ async function renderReports() {
     <div class="card"><h3>حسب الموظف</h3>${data.employees.map((e) => `<div class="list-item"><span>${esc(e.name)}</span><strong>${e.assigned}</strong></div>`).join('') || '<div class="empty">لا بيانات</div>'}</div></div>`;
   $('#report-days').value = String(days);
   $('#report-days').onchange = (event) => { S.reportDays = Number(event.target.value); renderReports(); };
+  $('#download-report').onclick = async () => {
+    try {
+      const response = await fetch(`/api/reports/summary.csv?days=${days}`, { headers: { Authorization: `Bearer ${S.token}` } });
+      if (!response.ok) throw new Error('تعذر تنزيل التقرير');
+      const blob = await response.blob();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `alalamia-report-${days}d.csv`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (error) { toast(error.message, 'error'); }
+  };
 }
 
 
