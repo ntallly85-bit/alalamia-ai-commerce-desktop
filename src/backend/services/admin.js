@@ -221,6 +221,13 @@ function createAdminService({ db, config, key, logs, events }) {
     return { days, daily, channels, employees };
   }
 
+  function reportCsv(days = 7) {
+    const report = reportSummary(days);
+    const rows = [['التاريخ', 'المحادثات', 'الرسائل', 'الردود الآلية', 'العملاء']];
+    report.daily.forEach((row) => rows.push([row.date, row.conversations, row.messages, row.aiReplies, row.customers]));
+    return `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
+  }
+
   function readJsonSetting(key) {
     const raw = db.getSetting(key);
     if (!raw) return null;
@@ -235,8 +242,13 @@ function createAdminService({ db, config, key, logs, events }) {
     listEmployees, getEmployee, createEmployee, updateEmployee, resetPassword, roles,
     getGeneralSettings, updateGeneralSettings, getConnectionSettings, updateConnectionSettings,
     getStoreSecret, listAiProviders, saveAiProvider, deleteAiProvider,
-    listLogs, reportSummary
+    listLogs, reportSummary, reportCsv
   };
+}
+
+function csvCell(value) {
+  const text = String(value ?? '');
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 module.exports = { createAdminService };

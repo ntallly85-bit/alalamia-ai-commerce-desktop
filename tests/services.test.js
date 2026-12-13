@@ -9,6 +9,7 @@ const { Database } = require('../src/backend/db');
 const security = require('../src/backend/security');
 const { createLogService } = require('../src/backend/services/logs');
 const { createAuthService } = require('../src/backend/services/auth');
+const { createAdminService } = require('../src/backend/services/admin');
 const { createMessagingService } = require('../src/backend/services/messaging');
 const { createBackupService } = require('../src/backend/services/backup');
 const { createStoreService } = require('../src/backend/services/store');
@@ -145,5 +146,14 @@ test('backup retention keeps the configured number of snapshots', async () => {
   backup.createBackup('two');
   backup.createBackup('three');
   assert.equal(backup.listBackups().length, 2);
+  db.close();
+});
+
+test('report summary exports Arabic-safe CSV', async () => {
+  const { db, logs, events } = await setup();
+  const admin = createAdminService({ db, config: { store: {}, server: {} }, key: Buffer.alloc(32, 4), logs, events });
+  const csv = admin.reportCsv(1);
+  assert.ok(csv.startsWith('\uFEFFالتاريخ,المحادثات,الرسائل'));
+  assert.match(csv, /\r\n/);
   db.close();
 });

@@ -92,8 +92,10 @@ v1
 - **معرفة محلية:** `GET /api/knowledge/documents`, `POST /api/knowledge/documents` (title/kind/content، حد 200KB)، `DELETE /api/knowledge/documents/{id}`؛ الإدارة تتطلب `knowledge.manage`.
 - **Webhook WhatsApp:** `GET/POST /webhooks/whatsapp` مع التحقق من `verifyToken` وتوقيع `X-Hub-Signature-256`.
 - **التشخيص:** `GET /api/diagnostics` يتطلب `settings.view`، ويعيد حالة قاعدة البيانات والجسر وAI وآخر نسخة احتياطية دون أسرار.
+- **التقارير:** `GET /api/reports/summary.csv?days=1..90` يتطلب `reports.view` ويعيد CSV بترميز UTF-8 مع BOM مناسب للعربية.
 - **منع التكرار:** الرسالة الواردة التي تحتوي `meta.providerMessageId` سبق حفظه تُعاد كمكررة ولا تُحفظ أو تُرسل لها استجابة AI ثانية.
 - **النسخ الاحتياطية:** يحتفظ النظام افتراضيًا بآخر 14 نسخة، ويمكن ضبط العدد في `maintenance.backupKeep`.
+- **قاعدة البيانات:** تُسجل الترحيلات المطبقة في `schema_migrations` وتُنفذ مرة واحدة فقط عند بدء التشغيل.
 
 ### رموز أخطاء Windows
 

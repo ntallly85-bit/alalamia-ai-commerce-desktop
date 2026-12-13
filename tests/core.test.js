@@ -38,6 +38,17 @@ test('database seeds admin and persists settings', async () => {
   db2.close();
 });
 
+test('database applies numbered migrations once', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-migrations-'));
+  const db = await new Database(dir).init();
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 1);
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 1').name, 'baseline-and-message-meta-index');
+  db.close();
+  const db2 = await new Database(dir).init();
+  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 1);
+  db2.close();
+});
+
 test('transaction rollback keeps previous data', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-db-'));
   const db = await new Database(dir).init();

@@ -156,6 +156,16 @@ function createApiServer({ config, db, services, logs, events }) {
     level: query.level, source: query.source, limit: Number(query.limit) || 100, offset: Number(query.offset) || 0
   }));
   route('GET', /^\/api\/reports\/summary$/, PERMISSIONS.REPORTS_VIEW, ({ query }) => services.admin.reportSummary(Math.min(90, Math.max(1, Number(query.days) || 7))));
+  route('GET', /^\/api\/reports\/summary\.csv$/, PERMISSIONS.REPORTS_VIEW, ({ query, res }) => {
+    const csv = services.admin.reportCsv(Math.min(90, Math.max(1, Number(query.days) || 7)));
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="alalamia-report.csv"',
+      'Cache-Control': 'no-store'
+    });
+    res.end(csv);
+    return undefined;
+  });
 
   route('GET', /^\/api\/backups$/, PERMISSIONS.BACKUP_VIEW, () => ({ items: services.backup.listBackups() }));
   route('POST', /^\/api\/backups$/, PERMISSIONS.BACKUP_MANAGE, () => services.backup.createBackup('manual'));

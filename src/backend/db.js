@@ -5,6 +5,11 @@ const path = require('path');
 const initSqlJs = require('sql.js');
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS employees (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -146,6 +151,10 @@ CREATE TABLE IF NOT EXISTS cart_sessions (
 
 const now = () => new Date().toISOString();
 
+const MIGRATIONS = [
+  { version: 1, name: 'baseline-and-message-meta-index', sql: 'CREATE INDEX IF NOT EXISTS idx_messages_meta_provider ON messages(meta);' }
+];
+
 class Database {
   constructor(dataDir) {
     this.dataDir = dataDir;
@@ -165,11 +174,22 @@ class Database {
     this.db = buffer ? new SQL.Database(buffer) : new SQL.Database();
     this.db.run('PRAGMA foreign_keys = ON;');
     this.db.exec(SCHEMA);
+    this.applyMigrations();
     this.seed();
     this.flush();
     this.flushTimer = setInterval(() => this.flush(), this.flushIntervalMs);
     this.flushTimer.unref?.();
     return this;
+  }
+
+  applyMigrations() {
+    for (const migration of MIGRATIONS) {
+      if (this.get('SELECT version FROM schema_migrations WHERE version = ?', [migration.version])) continue;
+      this.transaction(() => {
+        this.exec(migration.sql);
+        this.run('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)', [migration.version, migration.name, now()]);
+      });
+    }
   }
 
   seed() {
