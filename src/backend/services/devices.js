@@ -6,7 +6,7 @@ const { badRequest, notFound, conflict } = require('../../shared/errors');
 
 const UUID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 
-function createDeviceService({ db, logs, events }) {
+function createDeviceService({ db, logs, events, deviceAuth }) {
   function publicDevice(row) {
     return {
       id: row.id,
@@ -85,6 +85,7 @@ function createDeviceService({ db, logs, events }) {
     const timestamp = now();
     db.run('UPDATE android_devices SET status=?, approval_status=?, credential_hash=?, revoked_at=NULL, updated_at=? WHERE id=?',
       ['active', 'approved', security.sha256(credential), timestamp, row.id]);
+    deviceAuth?.revokeSessions(row.id);
     const updated = getRow(row.id);
     logs.info('android_devices', 'اعتماد جهاز Android', { id: row.id, by: actor?.id });
     events.emit('android.device.updated', publicDevice(updated));
@@ -97,6 +98,7 @@ function createDeviceService({ db, logs, events }) {
     if (row.status === 'revoked') throw conflict('لا يمكن تعديل جهاز مبطل');
     const updatedAt = now();
     db.run('UPDATE android_devices SET status=?, updated_at=? WHERE id=?', [status, updatedAt, row.id]);
+    if (status === 'disabled') deviceAuth?.revokeSessions(row.id);
     const updated = getRow(row.id);
     logs.info('android_devices', status === 'active' ? 'تفعيل جهاز Android' : 'تعطيل جهاز Android', { id: row.id, by: actor?.id });
     events.emit('android.device.updated', publicDevice(updated));
@@ -108,6 +110,7 @@ function createDeviceService({ db, logs, events }) {
     const updatedAt = now();
     db.run('UPDATE android_devices SET status=?, approval_status=?, credential_hash=NULL, revoked_at=?, updated_at=? WHERE id=?',
       ['revoked', 'revoked', updatedAt, updatedAt, row.id]);
+    deviceAuth?.revokeSessions(row.id);
     const updated = getRow(row.id);
     logs.info('android_devices', 'إبطال اعتماد جهاز Android', { id: row.id, by: actor?.id });
     events.emit('android.device.updated', publicDevice(updated));

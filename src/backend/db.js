@@ -175,6 +175,19 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_android_devices_status ON android_devices(status, approval_status);
     CREATE INDEX IF NOT EXISTS idx_android_devices_last_seen ON android_devices(last_seen_at);
+  ` },
+  { version: 4, name: 'android-device-sessions', sql: `
+    CREATE TABLE IF NOT EXISTS android_device_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_device_sessions_device ON android_device_sessions(device_id);
+    CREATE INDEX IF NOT EXISTS idx_android_device_sessions_expiry ON android_device_sessions(expires_at);
   ` }
 ];
 

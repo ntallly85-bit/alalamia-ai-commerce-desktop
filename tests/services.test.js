@@ -14,9 +14,10 @@ const { createMessagingService } = require('../src/backend/services/messaging');
 const { createBackupService } = require('../src/backend/services/backup');
 const { createStoreService } = require('../src/backend/services/store');
 const { createDeviceService } = require('../src/backend/services/devices');
+const { createDeviceAuthService } = require('../src/backend/services/device-auth');
 const { validateAttachment } = require('../src/shared/attachments');
 
-const config = { server: { sessionHours: 12 } };
+const config = { server: { sessionHours: 12, deviceSessionMinutes: 30 } };
 
 async function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-svc-'));
@@ -68,6 +69,30 @@ test('Android device registration waits for approval and supports lifecycle acti
   assert.equal(devices.setStatus(pending.device.id, 'active', { id: 1 }).status, 'active');
   assert.equal(devices.revoke(pending.device.id, { id: 1 }).status, 'revoked');
   assert.throws(() => devices.register({ deviceUuid: 'android-test-001', deviceName: 'هاتف الاختبار' }), /مبطل/);
+  db.close();
+});
+
+test('Android device authentication is isolated, short-lived and rotates credentials', async () => {
+  const { db, logs, events } = await setup();
+  const deviceAuth = createDeviceAuthService({ db, config, logs, events });
+  const devices = createDeviceService({ db, logs, events, deviceAuth });
+  const pending = devices.register({ deviceUuid: 'android-auth-001', deviceName: 'هاتف المصادقة' });
+  assert.throws(() => deviceAuth.authenticate('android-auth-001', 'not-issued'), /غير صالح/);
+  const approved = devices.approve(pending.device.id, { id: 1 });
+  const authenticated = deviceAuth.authenticate('android-auth-001', approved.credential);
+  assert.match(authenticated.token, /^[A-Za-z0-9_-]{30,}$/);
+  assert.equal(deviceAuth.authenticateSession(authenticated.token).deviceId, pending.device.id);
+  assert.throws(() => deviceAuth.authenticateSession(security.newToken()), /غير صالحة/);
+
+  const renewed = deviceAuth.renew(pending.device.id, authenticated.token);
+  assert.match(renewed.credential, /^[A-Za-z0-9_-]{30,}$/);
+  assert.notEqual(renewed.credential, approved.credential);
+  assert.throws(() => deviceAuth.authenticateSession(authenticated.token), /غير صالحة/);
+  assert.equal(deviceAuth.authenticateSession(renewed.token).deviceId, pending.device.id);
+  assert.throws(() => deviceAuth.authenticate('android-auth-001', approved.credential), /غير صالح/);
+
+  devices.setStatus(pending.device.id, 'disabled', { id: 1 });
+  assert.throws(() => deviceAuth.authenticateSession(renewed.token), /غير صالحة|معطل/);
   db.close();
 });
 

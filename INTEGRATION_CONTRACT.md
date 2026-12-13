@@ -1,7 +1,7 @@
 # عقد التكامل المشترك — Alalamia AI Commerce
 
 **الإصدار:** 0.1-draft  
-**الحالة:** مرجع أولي للتنفيذ — التسجيل الأولي وإدارة الأجهزة متاحان، بينما مصادقة الجهاز والمزامنة لم تُنفذا بعد
+**الحالة:** التسجيل الأولي وإدارة الأجهزة ومصادقة الجهاز متاحة؛ المزامنة ما زالت غير منفذة
 
 ## 1. الملكية والمعمارية
 
@@ -78,7 +78,7 @@ Authorization: Bearer <session-token>
 - دعم Android يتطلب اعتماد جهاز مستقل وتوثيق أحداثه قبل اعتباره جاهزًا.
 - لا يُعتبر WebSocket الخارجي متاحًا حتى يتم توفير عنوان WSS آمن واختباره.
 
-## 7. واجهات الأجهزة — المرحلة الأولى منفذة جزئيًا
+## 7. واجهات الأجهزة — المرحلتان الأولى والثانية
 
 تم تنفيذ التسجيل الأولي العام بحالة انتظار الموافقة:
 
@@ -93,6 +93,14 @@ Authorization: Bearer <session-token>
 - `POST /api/android/devices/{id}/enable`
 - `POST /api/android/devices/{id}/revoke`
 
+تم تنفيذ مسارات المرحلة الثانية التالية:
+
+- `POST /api/v1/android/devices/authenticate` — مصادقة `device_uuid` مع credential وإصدار جلسة جهاز قصيرة العمر.
+- `POST /api/v1/android/devices/{id}/renew` — تدوير credential وإصدار جلسة جديدة، مع إبطال الجلسات السابقة.
+- `POST /api/v1/android/devices/{id}/logout` — إنهاء جلسة الجهاز الحالية.
+
+تُرسل جلسات الأجهزة في `Authorization: Bearer <device-session-token>`، وهي مخزنة كـ hash في جدول منفصل ولا تُقبل على أنها جلسة موظف.
+
 المسارات التالية مخططة ولم تُنفذ بعد:
 
 - `POST /api/v1/android/devices/{id}/renew`
@@ -100,7 +108,7 @@ Authorization: Bearer <session-token>
 - `GET /api/v1/android/sync`
 - `POST /api/v1/android/sync/ack`
 
-تُخزن الأجهزة في Migration رقم 3 بجدول `android_devices`. ما زال يلزم تنفيذ مصادقة الجهاز بعد الاعتماد، والتحقق من Play Integrity، وتجديد الاعتماد والمزامنة.
+تُخزن الأجهزة في Migration رقم 3 بجدول `android_devices`، وجلساتها في Migration رقم 4 بجدول `android_device_sessions`. يتم إبطال جلسات الجهاز عند تعطيله أو إبطاله أو تدوير اعتماده. ما زال يلزم تنفيذ التحقق من Play Integrity والمزامنة.
 
 ## 8. الاتصال التلقائي
 

@@ -54,6 +54,12 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/auth\/totp\/disable$/, null, ({ employee, body }) => services.auth.disableTotp(employee.id, body.code, body.password));
 
   route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body }) => services.devices.register(body));
+  route('POST', /^\/api\/v1\/android\/devices\/authenticate$/, null, ({ body }) => services.deviceAuth.authenticate(body.deviceUuid || body.device_uuid, body.credential));
+  route('POST', /^\/api\/v1\/android\/devices\/(\d+)\/renew$/, null, ({ params, deviceSession, token }) => services.deviceAuth.renew(Number(params[0]), token));
+  route('POST', /^\/api\/v1\/android\/devices\/(\d+)\/logout$/, null, ({ params, deviceSession, token }) => {
+    if (deviceSession.deviceId !== Number(params[0])) throw unauthorized('جلسة الجهاز لا تطابق الجهاز المطلوب');
+    return services.deviceAuth.logout(token);
+  });
   route('GET', /^\/api\/android\/devices$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ query }) => ({ items: services.devices.list({ status: query.status, approvalStatus: query.approvalStatus }) }));
   route('GET', /^\/api\/android\/devices\/(\d+)$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ params }) => services.devices.get(Number(params[0])));
   route('POST', /^\/api\/android\/devices\/(\d+)\/approve$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.approve(Number(params[0]), employee));
@@ -270,9 +276,16 @@ function createApiServer({ config, db, services, logs, events }) {
       if (!match) continue;
       try {
         let employee = null;
+        let deviceSession = null;
         let token = null;
-        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname.startsWith('/webhooks/');
-        if (!isPublic) {
+        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname === '/api/v1/android/devices/authenticate' || url.pathname.startsWith('/webhooks/');
+        const isDeviceSessionRoute = /^\/api\/v1\/android\/devices\/\d+\/(renew|logout)$/.test(url.pathname);
+        if (isDeviceSessionRoute) {
+          const header = req.headers.authorization || '';
+          const tokenMatch = header.match(/^Bearer\s+(.+)$/i);
+          token = tokenMatch ? tokenMatch[1] : null;
+          deviceSession = services.deviceAuth.authenticateSession(token);
+        } else if (!isPublic) {
           const header = req.headers.authorization || '';
           const tokenMatch = header.match(/^Bearer\s+(.+)$/i);
           token = tokenMatch ? tokenMatch[1] : null;
@@ -280,7 +293,7 @@ function createApiServer({ config, db, services, logs, events }) {
           if (!employee) throw unauthorized();
           if (entry.permission) services.auth.requirePermission(employee, entry.permission);
         }
-        const result = await entry.handler({ params: match.slice(1), query: url.searchParams, body, employee, token, req, res, rawBody });
+        const result = await entry.handler({ params: match.slice(1), query: url.searchParams, body, employee, deviceSession, token, req, res, rawBody });
         if (res.headersSent) return;
         if (result !== undefined) return sendJson(res, 200, { ok: true, data: result });
         return sendJson(res, 200, { ok: true });
