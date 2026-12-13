@@ -188,6 +188,26 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_android_device_sessions_device ON android_device_sessions(device_id);
     CREATE INDEX IF NOT EXISTS idx_android_device_sessions_expiry ON android_device_sessions(expires_at);
+  ` },
+  { version: 5, name: 'android-sync-journal', sql: `
+    CREATE TABLE IF NOT EXISTS android_sync_changes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entity_type TEXT NOT NULL,
+      entity_id INTEGER NOT NULL,
+      operation TEXT NOT NULL DEFAULT 'upsert',
+      payload TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_sync_changes_id ON android_sync_changes(id);
+    CREATE TABLE IF NOT EXISTS android_sync_acks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      cursor TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(device_id, cursor),
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_sync_acks_device ON android_sync_acks(device_id);
   ` }
 ];
 

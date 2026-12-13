@@ -3,13 +3,14 @@
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
 
-function createMessagingService({ db, logs, events, channels }) {
+function createMessagingService({ db, logs, events, channels, sync }) {
   function upsertCustomer({ name, phone, channelId, notes }) {
     if (!phone) throw badRequest('رقم العميل مطلوب');
     const existing = db.get('SELECT * FROM customers WHERE phone = ? AND channel_id IS ?', [phone, channelId ?? null]);
     if (existing) {
       if (name && name !== existing.name) {
         db.run('UPDATE customers SET name = ?, updated_at = ? WHERE id = ?', [name, now(), existing.id]);
+        sync?.record('customer', existing.id, db.get('SELECT id, name, phone, channel_id, notes, created_at, updated_at FROM customers WHERE id = ?', [existing.id]));
       }
       return db.get('SELECT * FROM customers WHERE id = ?', [existing.id]);
     }
@@ -18,6 +19,7 @@ function createMessagingService({ db, logs, events, channels }) {
       [name || null, phone, channelId ?? null, notes || null, now(), now()]
     );
     const id = db.lastId();
+    sync?.record('customer', id, db.get('SELECT id, name, phone, channel_id, notes, created_at, updated_at FROM customers WHERE id = ?', [id]));
     events?.emit('customer.created', { id });
     return db.get('SELECT * FROM customers WHERE id = ?', [id]);
   }
@@ -34,6 +36,7 @@ function createMessagingService({ db, logs, events, channels }) {
       [customerId, channelId ?? null, subject || null, now(), now()]
     );
     const id = db.lastId();
+    sync?.record('conversation', id, db.get('SELECT id, customer_id, channel_id, status, assignee_id, ai_enabled, subject, last_message_at, created_at, closed_at FROM conversations WHERE id = ?', [id]));
     events?.emit('conversation.created', { id });
     return db.get('SELECT * FROM conversations WHERE id = ?', [id]);
   }
@@ -48,6 +51,8 @@ function createMessagingService({ db, logs, events, channels }) {
     );
     const id = db.lastId();
     db.run('UPDATE conversations SET last_message_at = ? WHERE id = ?', [now(), conversationId]);
+    sync?.record('message', id, db.get('SELECT id, conversation_id, role, content, meta, created_at FROM messages WHERE id = ?', [id]));
+    sync?.record('conversation', conversationId, db.get('SELECT id, customer_id, channel_id, status, assignee_id, ai_enabled, subject, last_message_at, created_at, closed_at FROM conversations WHERE id = ?', [conversationId]));
     events?.emit('message.created', { conversationId, id, role });
     return db.get('SELECT * FROM messages WHERE id = ?', [id]);
   }
@@ -137,6 +142,7 @@ function createMessagingService({ db, logs, events, channels }) {
     } else {
       db.run('UPDATE conversations SET assignee_id = NULL WHERE id = ?', [id]);
     }
+    sync?.record('conversation', id, db.get('SELECT id, customer_id, channel_id, status, assignee_id, ai_enabled, subject, last_message_at, created_at, closed_at FROM conversations WHERE id = ?', [id]));
     events?.emit('conversation.assigned', { id, employeeId });
     return getConversation(id);
   }
@@ -147,12 +153,14 @@ function createMessagingService({ db, logs, events, channels }) {
     if (!conversation) throw notFound('المحادثة غير موجودة');
     db.run('UPDATE conversations SET status = ?, closed_at = ? WHERE id = ?',
       [status, status === 'closed' ? now() : null, id]);
+    sync?.record('conversation', id, db.get('SELECT id, customer_id, channel_id, status, assignee_id, ai_enabled, subject, last_message_at, created_at, closed_at FROM conversations WHERE id = ?', [id]));
     events?.emit('conversation.status', { id, status });
     return getConversation(id);
   }
 
   function setAiEnabled(id, enabled) {
     db.run('UPDATE conversations SET ai_enabled = ? WHERE id = ?', [enabled ? 1 : 0, id]);
+    sync?.record('conversation', id, db.get('SELECT id, customer_id, channel_id, status, assignee_id, ai_enabled, subject, last_message_at, created_at, closed_at FROM conversations WHERE id = ?', [id]));
     return getConversation(id);
   }
 
@@ -160,6 +168,7 @@ function createMessagingService({ db, logs, events, channels }) {
     const conversation = db.get('SELECT * FROM conversations WHERE id = ?', [id]);
     if (!conversation) throw notFound('المحادثة غير موجودة');
     db.run("UPDATE conversations SET status = 'pending', ai_enabled = 0 WHERE id = ?", [id]);
+    sync?.record('conversation', id, db.get('SELECT id, customer_id, channel_id, status, assignee_id, ai_enabled, subject, last_message_at, created_at, closed_at FROM conversations WHERE id = ?', [id]));
     addMessage(id, 'system', `تم تحويل المحادثة إلى موظف${reason ? `: ${reason}` : ''}`);
     events?.emit('conversation.handoff', { id, reason });
     logs?.info('conversations', 'تحويل محادثة إلى موظف', { conversationId: id, reason });
@@ -226,6 +235,7 @@ function createMessagingService({ db, logs, events, channels }) {
     if (!customer) throw notFound('العميل غير موجود');
     db.run('UPDATE customers SET name = ?, phone = ?, notes = ?, updated_at = ? WHERE id = ?',
       [patch.name ?? customer.name, patch.phone ?? customer.phone, patch.notes ?? customer.notes, now(), id]);
+    sync?.record('customer', id, db.get('SELECT id, name, phone, channel_id, notes, created_at, updated_at FROM customers WHERE id = ?', [id]));
     return getCustomer(id);
   }
 

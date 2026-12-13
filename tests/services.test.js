@@ -15,6 +15,7 @@ const { createBackupService } = require('../src/backend/services/backup');
 const { createStoreService } = require('../src/backend/services/store');
 const { createDeviceService } = require('../src/backend/services/devices');
 const { createDeviceAuthService } = require('../src/backend/services/device-auth');
+const { createSyncService } = require('../src/backend/services/sync');
 const { validateAttachment } = require('../src/shared/attachments');
 
 const config = { server: { sessionHours: 12, deviceSessionMinutes: 30 } };
@@ -114,6 +115,33 @@ test('Android heartbeat updates presence and throttles repeated updates', async 
   assert.equal(second.throttled, true);
   assert.equal(second.device.appVersion, '1.2.0');
   assert.equal(db.get('SELECT COUNT(*) AS n FROM android_device_sessions').n, 1);
+  db.close();
+});
+
+test('Android read-only sync paginates snapshots and acknowledges cursors idempotently', async () => {
+  const { db, logs, events } = await setup();
+  const sync = createSyncService({ db });
+  const deviceAuth = createDeviceAuthService({ db, config, logs, events });
+  const devices = createDeviceService({ db, logs, events, deviceAuth });
+  const registered = devices.register({ deviceUuid: 'android-sync-001', deviceName: 'هاتف المزامنة' });
+  devices.approve(registered.device.id, { id: 1 });
+  db.run("INSERT INTO customers (name, phone, created_at, updated_at) VALUES ('عميل المزامنة','sync-1','now','now')");
+
+  const first = sync.pull(registered.device.id, null, 1);
+  assert.equal(first.mode, 'snapshot');
+  assert.equal(first.customers.length, 1);
+  assert.match(first.cursor, /^[A-Za-z0-9_-]+$/);
+  assert.equal(sync.ack(registered.device.id, first.cursor).acknowledged, true);
+  assert.equal(sync.ack(registered.device.id, first.cursor).acknowledged, true);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM android_sync_acks').n, 1);
+
+  sync.record('customer', 1, { id: 1, name: 'عميل محدث' });
+  let next = first;
+  while (next.hasMore) next = sync.pull(registered.device.id, next.cursor, 1);
+  const incremental = sync.pull(registered.device.id, next.cursor, 10);
+  assert.equal(incremental.mode, 'changes');
+  assert.equal(incremental.changes.length, 1);
+  assert.equal(incremental.changes[0].entityType, 'customer');
   db.close();
 });
 
