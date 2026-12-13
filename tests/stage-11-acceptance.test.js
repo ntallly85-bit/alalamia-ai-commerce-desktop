@@ -71,9 +71,10 @@ test('stage 11: Android local/external connection and secret-protection invarian
   const connection = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/ConnectionManager.kt'), 'utf8');
   const client = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/DeviceApiClient.kt'), 'utf8');
   const server = fs.readFileSync(path.join(__dirname, '../src/backend/server.js'), 'utf8');
-  assert.match(connection, /candidates = listOfNotNull/);
-  assert.match(connection, /endpoint\.external && uri\.scheme != "https"/);
-  assert.match(connection, /\/health/);
+  assert.match(connection, /BuildConfig\.BACKEND_BASE_URL/);
+  assert.match(connection, /require\(local \|\| uri\.scheme == "https"\)/);
+  assert.match(connection, /healthPath/);
+  assert.doesNotMatch(connection, /DatagramSocket|discover\(\)/);
   assert.match(client, /push-token/);
   assert.match(client, /registerFcmToken/);
   assert.match(client, /deleteFcmToken/);

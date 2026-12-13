@@ -14,14 +14,15 @@
     "maxBodyBytes": 1048576
   },
   "androidConnection": {
-    "localBaseUrl": null,
+    "localBaseUrl": "http://127.0.0.1:4711",
     "externalBaseUrl": null,
     "autoApproveNewDevices": false,
     "healthPath": "/health",
     "requireHttpsExternal": true,
     "allowHttpLocal": true,
     "timeoutMs": 5000,
-    "maxAttempts": 3
+    "maxAttempts": 3,
+    "profile": "termux"
   },
   "store": {
     "baseUrl": "https://alalamia.shop/ai-agent-bridge.php",
