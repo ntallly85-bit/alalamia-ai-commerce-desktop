@@ -20,7 +20,7 @@
 npm install
 npm start          # Electron
 npm run server     # Backend فقط على 4711
-npm test           # 16 اختبارًا
+npm test           # 17 اختبارًا
 ```
 
 ## البناء لـ Windows
@@ -35,7 +35,7 @@ bash scripts/build-installer.sh
 - `release/AlalamiaAI-win32-x64/AlalamiaAI.exe`
 - `release/AlalamiaAI-Setup-1.1.0.exe`
 
-أحدث مثبّت متاح أيضًا من [GitHub Releases](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.0.0).
+أحدث مثبّت متاح أيضًا من [GitHub Releases — v1.1.0](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.1.0).
 
 ## أول تشغيل
 

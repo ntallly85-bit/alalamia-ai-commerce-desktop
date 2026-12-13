@@ -63,7 +63,7 @@
 
 ## الجاهزية
 
-- **محليًا:** جاهز للاستخدام على Windows بعد تثبيت `AlalamiaAI-Setup-1.0.0.exe`.
+- **محليًا:** جاهز للاستخدام على Windows بعد تثبيت `AlalamiaAI-Setup-1.1.0.exe` من [GitHub Release v1.1.0](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.1.0).
 - **المتجر:** الجسر مضبوط ومختبر حيًا؛ يبقى إدخال السر يدويًا في نسخة المستخدم على Windows.
 - **الإنتاج:** يحتاج جهاز Windows فعليًا، تدوير أسرار، ومراقبة أول أسبوع.
 
