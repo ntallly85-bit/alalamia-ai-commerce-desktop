@@ -1,0 +1,126 @@
+# عقد التكامل المشترك — Alalamia AI Commerce
+
+**الإصدار:** 0.1-draft  
+**الحالة:** مرجع أولي للتنفيذ — لا يُعد تسجيل أجهزة Android متاحًا بعد
+
+## 1. الملكية والمعمارية
+
+- مستودع Windows: `ntallly85-bit/alalamia-ai-commerce-desktop`
+- مستودع Android: `ntallly85-bit/alalamia-ai-commerce-android`
+- Windows هو مركز النظام ومصدر البيانات الحالي.
+- Android يتصل بـ Backend Windows فقط، ولا يتصل بقاعدة البيانات أو بجسر Laravel مباشرة.
+- جسر المتجر خاص بـ Windows: `https://alalamia.shop/ai-agent-bridge.php`.
+- لا يوضع Secret الجسر أو أي مفتاح إدارة داخل Android أو APK.
+
+## 2. عناوين الاتصال
+
+| المسار | الحالة |
+|---|---|
+| Windows المحلي الحالي | `http://127.0.0.1:4711` داخل جهاز Windows فقط |
+| عنوان Windows المحلي القابل للاكتشاف من Android | **TBD — لم تُعتمد آلية اكتشاف أو عنوان بعد** |
+| عنوان Backend الخارجي HTTPS | **TBD — لا يوجد عنوان عام مؤكد بعد** |
+| Laravel Store Bridge | `https://alalamia.shop/ai-agent-bridge.php`، لا يستخدمه Android مباشرة |
+
+لا يجوز بناء APK بعنوان مخمّن أو استخدام `127.0.0.1` للوصول إلى Windows من Android.
+
+## 3. الإصدار وصيغة الرد
+
+الإصدار الحالي لواجهة Windows هو v1 محليًا. الرد القياسي:
+
+```json
+{ "ok": true, "data": {} }
+```
+
+والخطأ:
+
+```json
+{ "ok": false, "error": { "code": "...", "message": "..." } }
+```
+
+يجب الحفاظ على التوافق الخلفي عند إضافة مسارات Android، ويفضل وضعها تحت `/api/v1/android` أو إصدار API صريح بعد اعتماد العنوان الخارجي.
+
+## 4. المصادقة الحالية
+
+واجهات Windows الحالية تستخدم:
+
+```http
+Authorization: Bearer <session-token>
+```
+
+والجلسات مرتبطة بموظفي Windows وTOTP الاختياري. هذه الآلية ليست تسجيل جهاز Android، ولا يجوز تضمين بيانات موظف أو Session ثابتة داخل APK.
+
+## 5. الواجهات الحالية القابلة لإعادة الاستخدام
+
+بعد توفير جلسة/اعتماد مناسب من Backend، يمكن لتطبيق Android استخدام الواجهات الحالية المصرح بها:
+
+- `GET /api/stats`
+- `GET /api/conversations`
+- `GET /api/conversations/{id}`
+- `POST /api/conversations/{id}/messages`
+- `POST /api/conversations/{id}/status`
+- `POST /api/conversations/{id}/handoff`
+- `GET /api/customers`
+- `GET /api/customers/{id}`
+- `GET /api/store/products/search`
+- `GET /api/store/products/{id}`
+- `GET /api/store/categories`
+- `GET /api/store/brands`
+- `GET /api/knowledge/status`
+- `GET /api/ai/prompts` وفق الصلاحية
+- `GET /api/bridge/status` للإدارة فقط
+
+الصلاحيات الحالية تُطبق في Backend، ولا يجوز تجاوزها من Android.
+
+## 6. التحديثات الفورية
+
+- WebSocket الحالي: `/ws?token=<session-token>`.
+- الأحداث الحالية تُستخدم داخل Dashboard لتحديث المحادثات والقنوات.
+- دعم Android يتطلب اعتماد جهاز مستقل وتوثيق أحداثه قبل اعتباره جاهزًا.
+- لا يُعتبر WebSocket الخارجي متاحًا حتى يتم توفير عنوان WSS آمن واختباره.
+
+## 7. واجهات الأجهزة — مخطط غير منفذ
+
+المسارات التالية **مقترحة فقط وليست متاحة حاليًا**:
+
+- `POST /api/v1/android/devices/register`
+- `POST /api/v1/android/devices/{id}/renew`
+- `GET /api/v1/android/devices/{id}`
+- `POST /api/v1/android/devices/{id}/heartbeat`
+- `POST /api/v1/android/devices/{id}/revoke`
+- `GET /api/v1/android/sync`
+- `POST /api/v1/android/sync/ack`
+
+قبل تنفيذها يجب تحديد سياسة قبول الجهاز، والتحقق من هوية التطبيق، وتخزين اعتماد مستقل، وإضافة جدول Migration باسم مثل `android_devices`.
+
+## 8. الاتصال التلقائي
+
+لن يبدأ التطبيق تلقائيًا قبل تثبيت:
+
+1. عنوان Windows المحلي القابل للوصول من الهاتف أو آلية اكتشاف موثوقة.
+2. عنوان خارجي HTTPS/WSS عند الحاجة.
+3. سياسة تسجيل الجهاز والموافقة أو القبول التلقائي.
+4. API إصدار واعتماد الجهاز.
+5. آلية إعادة الاتصال ومنع تكرار الرسائل.
+
+المسار المستهدف بعد التنفيذ: محلي → فحص الصحة → خارجي آمن عند الحاجة → تسجيل/تجديد الاعتماد → مزامنة.
+
+## 9. الحملات والإشعارات
+
+- قسم الحملات موجود في Dashboard، لكن API الحملات والجدولة والتنفيذ ليست مكتملة حاليًا.
+- تنفيذ الحملات يجب أن يبقى في Backend Windows ليستمر عند إغلاق Android.
+- FCM غير مهيأ حاليًا، ولا تُعد الإشعارات جزءًا مكتملًا من هذا الإصدار من العقد.
+
+## 10. بوابات القبول
+
+لا يُعلن تكامل Android مكتملًا قبل نجاح اختبار الطرفين في:
+
+- التسجيل الأول وإظهار الجهاز في Dashboard.
+- إصدار الاعتماد وتجديده وإبطاله.
+- المحادثات والرسائل ومنع التكرار.
+- المزامنة وإعادة الاتصال.
+- WebSocket/WSS.
+- التحويل المحلي/الخارجي.
+- تعطيل الجهاز ومنع وصوله.
+- عدم وجود أسرار في المستودعين أو APK.
+
+**آخر تحديث:** 2026-12-13
