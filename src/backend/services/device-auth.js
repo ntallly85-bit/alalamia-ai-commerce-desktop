@@ -130,6 +130,7 @@ function createDeviceAuthService({ db, config, logs, events }) {
 
   function revokeSessions(deviceId) {
     db.run('DELETE FROM android_device_sessions WHERE device_id = ?', [Number(deviceId)]);
+    events?.emit('android.device.sessions-revoked', { deviceId: Number(deviceId) });
   }
 
   function cleanupSessions() {

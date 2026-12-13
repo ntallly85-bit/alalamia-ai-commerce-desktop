@@ -23,6 +23,7 @@ const MIME = {
 function createApiServer({ config, db, services, logs, events }) {
   const dashboardDir = path.join(__dirname, '..', 'dashboard');
   const clients = new Set();
+  const deviceClients = new Set();
 
   const routes = [];
   const route = (method, pattern, permission, handler) => routes.push({ method, pattern, permission, handler });
@@ -363,16 +364,42 @@ function createApiServer({ config, db, services, logs, events }) {
     }
   });
 
+  const deviceWss = new WebSocketServer({ server, path: '/ws/android' });
+  deviceWss.on('connection', (ws, req) => {
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const token = url.searchParams.get('token');
+      const session = services.deviceAuth.authenticateSession(token);
+      ws.deviceId = session.deviceId;
+      deviceClients.add(ws);
+      ws.send(JSON.stringify({ event: 'hello', data: { deviceId: session.deviceId, time: new Date().toISOString() } }));
+      ws.on('close', () => deviceClients.delete(ws));
+      ws.on('error', () => deviceClients.delete(ws));
+    } catch {
+      ws.close(1008, 'Unauthorized');
+    }
+  });
+
   events.on('broadcast', (event, data) => {
     for (const ws of clients) {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ event, data }));
     }
+    if (!event.startsWith('android.') || !data?.deviceId) return;
+    for (const ws of deviceClients) {
+      if (ws.readyState === ws.OPEN && ws.deviceId === data.deviceId) ws.send(JSON.stringify({ event, data }));
+    }
   });
 
-  return { server, wss, listen: (port, host) => new Promise((resolve, reject) => {
+  events.on('android.device.sessions-revoked', ({ deviceId }) => {
+    for (const ws of deviceClients) {
+      if (ws.deviceId === deviceId) ws.close(1008, 'Device session revoked');
+    }
+  });
+
+  return { server, wss, deviceWss, listen: (port, host) => new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => resolve(server.address()));
-  }), close: () => { for (const ws of clients) ws.close(); wss.close(); server.close(); } };
+  }), close: () => { for (const ws of clients) ws.close(); for (const ws of deviceClients) ws.close(); wss.close(); deviceWss.close(); server.close(); } };
 }
 
 function readBody(req, maxBytes) {
