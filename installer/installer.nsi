@@ -4,7 +4,7 @@ Unicode true
 !define APP_NAME "Alalamia AI Commerce System"
 !define APP_EXE "AlalamiaAI.exe"
 !define APP_DIR "Alalamia AI"
-!define VERSION "1.0.0"
+!define VERSION "1.1.0"
 
 Name "${APP_NAME}"
 OutFile "..\release\AlalamiaAI-Setup-${VERSION}.exe"

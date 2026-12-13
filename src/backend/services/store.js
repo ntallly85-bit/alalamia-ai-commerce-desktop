@@ -145,6 +145,7 @@ function createStoreService({ bridge, admin, db, logs }) {
     return {
       lastSync: db.getSetting('knowledge.last_sync'),
       counts,
+      documents: db.get('SELECT COUNT(*) AS n FROM knowledge_documents')?.n || 0,
       total: Object.values(counts).reduce((sum, n) => sum + n, 0)
     };
   }
@@ -157,10 +158,50 @@ function createStoreService({ bridge, admin, db, logs }) {
     ).map((row) => ({ ...JSON.parse(row.data), updatedAt: row.updated_at }));
   }
 
+  function listKnowledgeDocuments(limit = 100) {
+    return db.all(
+      'SELECT id, title, kind, content, created_at, updated_at FROM knowledge_documents ORDER BY updated_at DESC LIMIT ?',
+      [Math.min(100, Math.max(1, Number(limit) || 100))]
+    ).map((row) => ({ id: row.id, title: row.title, kind: row.kind, content: row.content, createdAt: row.created_at, updatedAt: row.updated_at }));
+  }
+
+  function saveKnowledgeDocument({ id, title, kind = 'general', content }) {
+    const cleanTitle = String(title || '').trim();
+    const cleanContent = String(content || '').trim();
+    if (!cleanTitle || !cleanContent) throw badRequest('عنوان ومحتوى مستند المعرفة مطلوبان');
+    if (cleanTitle.length > 200) throw badRequest('عنوان المستند طويل جدًا');
+    if (cleanContent.length > 200000) throw badRequest('حجم مستند المعرفة يتجاوز 200KB');
+    const cleanKind = String(kind || 'general').trim().slice(0, 40) || 'general';
+    if (id) {
+      const existing = db.get('SELECT id FROM knowledge_documents WHERE id = ?', [Number(id)]);
+      if (!existing) throw badRequest('مستند المعرفة غير موجود');
+      db.run('UPDATE knowledge_documents SET title = ?, kind = ?, content = ?, updated_at = ? WHERE id = ?', [cleanTitle, cleanKind, cleanContent, now(), Number(id)]);
+      return listKnowledgeDocuments(100).find((doc) => doc.id === Number(id));
+    }
+    db.run('INSERT INTO knowledge_documents (title, kind, content, created_at, updated_at) VALUES (?,?,?,?,?)', [cleanTitle, cleanKind, cleanContent, now(), now()]);
+    return listKnowledgeDocuments(100).find((doc) => doc.id === db.lastId());
+  }
+
+  function deleteKnowledgeDocument(id) {
+    const existing = db.get('SELECT id FROM knowledge_documents WHERE id = ?', [Number(id)]);
+    if (!existing) throw badRequest('مستند المعرفة غير موجود');
+    db.run('DELETE FROM knowledge_documents WHERE id = ?', [Number(id)]);
+  }
+
+  function searchLocalKnowledge(query, limit = 5) {
+    const q = String(query || '').trim();
+    if (!q) return [];
+    return db.all(
+      'SELECT id, title, kind, content, updated_at FROM knowledge_documents WHERE title LIKE ? OR content LIKE ? ORDER BY updated_at DESC LIMIT ?',
+      [`%${q}%`, `%${q}%`, Math.min(5, Math.max(1, Number(limit) || 5))]
+    ).map((row) => ({ id: row.id, title: row.title, kind: row.kind, content: row.content, updatedAt: row.updated_at }));
+  }
+
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, syncKnowledge, knowledgeStatus, searchKnowledge
+    checkoutLink, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge
   };
 }
 

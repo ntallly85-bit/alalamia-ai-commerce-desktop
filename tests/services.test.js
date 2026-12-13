@@ -11,6 +11,7 @@ const { createLogService } = require('../src/backend/services/logs');
 const { createAuthService } = require('../src/backend/services/auth');
 const { createMessagingService } = require('../src/backend/services/messaging');
 const { createBackupService } = require('../src/backend/services/backup');
+const { createStoreService } = require('../src/backend/services/store');
 
 const config = { server: { sessionHours: 12 } };
 
@@ -80,5 +81,29 @@ test('backup create, restore and delete', async () => {
   assert.equal(db.get('SELECT COUNT(*) AS n FROM customers').n, 1);
   backup.deleteBackup(backup.listBackups()[0].id);
   assert.equal(backup.listBackups().length, 0);
+  db.close();
+});
+
+test('local knowledge documents can be saved, searched, updated and backed up', async () => {
+  const { dir, db, logs } = await setup();
+  const store = createStoreService({
+    db,
+    logs,
+    admin: { getConnectionSettings: () => ({}), getStoreSecret: () => null },
+    bridge: {}
+  });
+  const created = store.saveKnowledgeDocument({ title: 'سياسة الشحن', kind: 'shipping', content: 'الشحن داخل صنعاء خلال يومين.' });
+  assert.equal(created.title, 'سياسة الشحن');
+  assert.equal(store.knowledgeStatus().documents, 1);
+  assert.equal(store.searchLocalKnowledge('صنعاء')[0].id, created.id);
+  const updated = store.saveKnowledgeDocument({ id: created.id, title: 'سياسة الشحن المحدثة', kind: 'shipping', content: 'الشحن داخل صنعاء خلال 24 ساعة.' });
+  assert.equal(updated.title, 'سياسة الشحن المحدثة');
+  const backup = createBackupService({ db, dataDir: dir, logs });
+  const snapshot = backup.createBackup('knowledge-test');
+  db.run('DELETE FROM knowledge_documents');
+  backup.restoreBackup(snapshot.filename);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM knowledge_documents').n, 1);
+  store.deleteKnowledgeDocument(created.id);
+  assert.equal(store.knowledgeStatus().documents, 0);
   db.close();
 });

@@ -45,8 +45,12 @@ function createAgent({ admin, messaging, store, logs, config }) {
 
     const history = buildHistory(conversation, config.ai.maxContextMessages || 24);
     const customerLine = conversation.customer?.name ? `اسم العميل: ${conversation.customer.name}.` : 'اسم العميل غير معروف.';
+    const localKnowledge = store.searchLocalKnowledge?.(userText, 5) || [];
+    const knowledgeLine = localKnowledge.length
+      ? `\nمعلومات موثوقة من قاعدة معرفة المتجر، استخدمها عند انطباقها ولا تضف عليها:\n${localKnowledge.map((doc) => `### ${doc.title}\n${doc.content}`).join('\n').slice(0, 12000)}`
+      : '';
     const messages = [
-      { role: 'system', content: `${SYSTEM_PROMPT}\n${customerLine}` },
+      { role: 'system', content: `${SYSTEM_PROMPT}\n${customerLine}${knowledgeLine}` },
       ...history,
       { role: 'user', content: userText }
     ];

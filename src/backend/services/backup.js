@@ -7,7 +7,7 @@ const { badRequest, notFound } = require('../../shared/errors');
 
 const TABLES = [
   'employees', 'customers', 'conversations', 'messages', 'channels', 'whatsapp_accounts',
-  'ai_providers', 'settings', 'store_knowledge', 'logs', 'tasks', 'backups', 'cart_sessions'
+  'ai_providers', 'settings', 'store_knowledge', 'knowledge_documents', 'logs', 'tasks', 'backups', 'cart_sessions'
 ];
 
 function createBackupService({ db, dataDir, logs }) {

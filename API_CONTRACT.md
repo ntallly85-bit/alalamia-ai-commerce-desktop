@@ -89,6 +89,7 @@ v1
 - **الردود:** `{ok:true,data}` أو `{ok:false,error:{code,message}}`.
 - **WebSocket:** `/ws?token=...` للأحداث `message.created`, `conversation.updated`, إلخ.
 - **المسارات:** `/api/auth/*`, `/api/stats`, `/api/conversations*`, `/api/customers*`, `/api/employees*`, `/api/roles`, `/api/channels*`, `/api/ai/*`, `/api/store/*`, `/api/knowledge/*`, `/api/settings/*`, `/api/bridge/*`, `/api/logs`, `/api/reports/summary`, `/api/backups*`, `/api/tasks`, `/health`.
+- **معرفة محلية:** `GET /api/knowledge/documents`, `POST /api/knowledge/documents` (title/kind/content، حد 200KB)، `DELETE /api/knowledge/documents/{id}`؛ الإدارة تتطلب `knowledge.manage`.
 - **Webhook WhatsApp:** `GET/POST /webhooks/whatsapp` مع التحقق من `verifyToken` وتوقيع `X-Hub-Signature-256`.
 
 ### رموز أخطاء Windows

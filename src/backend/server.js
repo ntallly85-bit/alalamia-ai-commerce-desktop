@@ -131,6 +131,9 @@ function createApiServer({ config, db, services, logs, events }) {
 
   route('GET', /^\/api\/knowledge\/status$/, PERMISSIONS.KNOWLEDGE_VIEW, () => services.store.knowledgeStatus());
   route('POST', /^\/api\/knowledge\/sync$/, PERMISSIONS.KNOWLEDGE_SYNC, () => services.store.syncKnowledge());
+  route('GET', /^\/api\/knowledge\/documents$/, PERMISSIONS.KNOWLEDGE_VIEW, ({ query }) => ({ items: services.store.listKnowledgeDocuments(Number(query.limit) || 100) }));
+  route('POST', /^\/api\/knowledge\/documents$/, PERMISSIONS.KNOWLEDGE_MANAGE, ({ body }) => services.store.saveKnowledgeDocument(body));
+  route('DELETE', /^\/api\/knowledge\/documents\/(\d+)$/, PERMISSIONS.KNOWLEDGE_MANAGE, ({ params }) => { services.store.deleteKnowledgeDocument(Number(params[0])); return { ok: true }; });
   route('GET', /^\/api\/knowledge\/(categories|brands|vendors)$/, PERMISSIONS.KNOWLEDGE_VIEW, ({ params, query }) => {
     const type = { categories: 'category', brands: 'brand', vendors: 'vendor' }[params[0]];
     return { items: services.store.searchKnowledge(type, query.q, Number(query.limit) || 100) };

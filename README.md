@@ -2,7 +2,7 @@
 
 نظام سطح مكتب متكامل لإدارة متجر **alalamia.shop** ومحادثات العملاء بالذكاء الاصطناعي، مع لوحة تحكم عربية RTL وقاعدة بيانات محلية وجسر آمن إلى Laravel.
 
-> **الحالة:** الإصدار 1.0.0 — مكتمل وظيفيًا، ومختبر محليًا، ومختبر حيًا مع متجر alalamia.shop (منتجات، سلة، ورابط دفع دون شراء). راجع [PROJECT_STATUS.md](PROJECT_STATUS.md).
+> **الحالة:** الإصدار 1.1.0 قيد الاعتماد — يتضمن قاعدة معرفة محلية قابلة للتحديث، مع الحفاظ على الإصدار المستقر 1.0.0. التكامل الحي مع متجر alalamia.shop ناجح ضمن نطاق المنتجات والسلة ورابط الدفع دون شراء. راجع [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## المكوّنات
 
@@ -33,7 +33,7 @@ bash scripts/build-installer.sh
 النواتج:
 
 - `release/AlalamiaAI-win32-x64/AlalamiaAI.exe`
-- `release/AlalamiaAI-Setup-1.0.0.exe`
+- `release/AlalamiaAI-Setup-1.1.0.exe`
 
 أحدث مثبّت متاح أيضًا من [GitHub Releases](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.0.0).
 
@@ -83,6 +83,14 @@ docs/              الوثائق
 | [docs/BRIDGE_DEPLOYMENT.md](docs/BRIDGE_DEPLOYMENT.md) | نشر الجسر والسر |
 | [docs/LARAVEL_DISCOVERY.md](docs/LARAVEL_DISCOVERY.md) | ما اكتُشف فعليًا في Laravel |
 | [docs/TEST_REPORT.md](docs/TEST_REPORT.md) | نتائج الاختبارات |
+| [docs/STORE_ACCEPTANCE_REPORT.md](docs/STORE_ACCEPTANCE_REPORT.md) | قبول تكامل المتجر |
+| [docs/AI_ENGINE_ACCEPTANCE_REPORT.md](docs/AI_ENGINE_ACCEPTANCE_REPORT.md) | قبول محرك AI |
+| [docs/KNOWLEDGE_ACCEPTANCE_REPORT.md](docs/KNOWLEDGE_ACCEPTANCE_REPORT.md) | قبول قاعدة المعرفة |
+| [docs/CUSTOMER_SERVICE_ACCEPTANCE_REPORT.md](docs/CUSTOMER_SERVICE_ACCEPTANCE_REPORT.md) | قبول خدمة العملاء |
+| [docs/CHANNELS_ACCEPTANCE_REPORT.md](docs/CHANNELS_ACCEPTANCE_REPORT.md) | قبول القنوات |
+| [docs/STABILITY_REPORT.md](docs/STABILITY_REPORT.md) | قبول الاستقرار |
+| [docs/SECURITY_ACCEPTANCE_REPORT.md](docs/SECURITY_ACCEPTANCE_REPORT.md) | قبول الأمن |
+| [docs/FINAL_ACCEPTANCE_REPORT.md](docs/FINAL_ACCEPTANCE_REPORT.md) | الاعتماد النهائي وحواجزه |
 
 ## الترخيص
 
