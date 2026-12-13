@@ -76,6 +76,7 @@ docs/              الوثائق
 | [SECURITY.md](SECURITY.md) | نموذج التهديد والضوابط |
 | [DECISIONS.md](DECISIONS.md) | قرارات التصميم والمقايضات |
 | [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) | المراحل والحالة |
+| [V1.2.0_PLAN.md](V1.2.0_PLAN.md) | خطة الإصدار القادم وأولويات التنفيذ |
 | [PROJECT_STATUS.md](PROJECT_STATUS.md) | حالة كل وظيفة |
 | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | القيود المعروفة |
 | [docs/SETUP.md](docs/SETUP.md) | التثبيت والإعداد |
