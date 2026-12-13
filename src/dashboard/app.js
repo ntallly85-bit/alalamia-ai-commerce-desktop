@@ -8,6 +8,9 @@ const S = {
   conversations: [],
   activeConversation: null,
   ws: null,
+  wsGeneration: 0,
+  wsReconnectTimer: null,
+  wsReconnectDelay: 1000,
   employees: []
 };
 
@@ -109,7 +112,10 @@ function logout() {
   if (S.token) api('/api/auth/logout', { method: 'POST' }).catch(() => {});
   S.token = null; S.user = null; S.perms = [];
   localStorage.removeItem('alalamia_token');
-  if (S.ws) { S.ws.close(); S.ws = null; }
+  S.wsGeneration += 1;
+  if (S.wsReconnectTimer) { clearTimeout(S.wsReconnectTimer); S.wsReconnectTimer = null; }
+  if (S.ws) { S.ws.close(1000, 'logout'); S.ws = null; }
+  setWsStatus('غير متصل', 'off');
   $('#app').classList.add('hidden');
   $('#login-screen').classList.remove('hidden');
 }
@@ -137,12 +143,32 @@ async function boot() {
 }
 
 function connectWs() {
-  if (S.ws) S.ws.close();
+  if (!S.token) return;
+  if (S.wsReconnectTimer) { clearTimeout(S.wsReconnectTimer); S.wsReconnectTimer = null; }
+  const generation = ++S.wsGeneration;
+  if (S.ws) S.ws.close(1000, 'reconnect');
+  setWsStatus('جاري الاتصال', 'warn');
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(S.token)}`);
+  const wsUrl = `${proto}://${location.host}/ws?token=${encodeURIComponent(S.token)}`;
+  const ws = new WebSocket(wsUrl);
   S.ws = ws;
-  ws.onopen = () => { $('#ws-status').textContent = 'متصل'; $('#ws-status').className = 'status-pill ok'; };
-  ws.onclose = () => { $('#ws-status').textContent = 'غير متصل'; $('#ws-status').className = 'status-pill off'; };
+  ws.onopen = () => {
+    if (generation !== S.wsGeneration || S.ws !== ws) return;
+    S.wsReconnectDelay = 1000;
+    setWsStatus('متصل', 'ok');
+  };
+  ws.onerror = () => {
+    if (generation === S.wsGeneration && S.ws === ws) setWsStatus('غير متصل', 'off');
+  };
+  ws.onclose = (event) => {
+    if (generation !== S.wsGeneration || S.ws !== ws) return;
+    S.ws = null;
+    setWsStatus('غير متصل', 'off');
+    if (event.code === 1000 && !S.token) return;
+    const delay = S.wsReconnectDelay;
+    S.wsReconnectDelay = Math.min(S.wsReconnectDelay * 2, 30000);
+    S.wsReconnectTimer = setTimeout(() => connectWs(), delay);
+  };
   ws.onmessage = (event) => {
     try {
       const { event: name } = JSON.parse(event.data);
@@ -152,6 +178,13 @@ function connectWs() {
       }
     } catch { /* ignore */ }
   };
+}
+
+function setWsStatus(label, state) {
+  const pill = $('#ws-status');
+  if (!pill) return;
+  pill.textContent = label;
+  pill.className = `status-pill ${state}`;
 }
 
 async function refreshBridgePill() {

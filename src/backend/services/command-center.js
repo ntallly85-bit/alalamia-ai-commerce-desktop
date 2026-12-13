@@ -60,21 +60,29 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     db.run('DELETE FROM ai_agents WHERE id = ?', [Number(id)]);
     return { deleted: true };
   }
+  function normalizeArabic(text) {
+    return String(text || '').trim().toLowerCase()
+      .replace(/[ًٌٍَُِّْـ]/g, '')
+      .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ئ/g, 'ي').replace(/ؤ/g, 'و')
+      .replace(/\s+/g, ' ');
+  }
+
   function classify(text) {
     const value = String(text || '').trim();
+    const normalized = normalizeArabic(value);
     if (!value) throw badRequest('اكتب أمرًا باللغة العربية أولًا');
     const rules = [
-      { type: 'sales_analysis', pattern: /(حلل|تحليل).*(مبيعات|المبيعات|المتجر)/i, agent: 'analytics', label: 'تحليل المبيعات' },
-      { type: 'top_products', pattern: /(أكثر|الأكثر|اعرض).*(منتج|مبيع|مبيعات)/i, agent: 'analytics', label: 'أكثر المنتجات مبيعًا' },
-      { type: 'unanswered_messages', pattern: /(رسائل|محادثات).*(لم يتم الرد|غير.*مجاب|بدون رد)/i, agent: 'customer_service', label: 'الرسائل غير المجاب عنها' },
-      { type: 'customer_language', pattern: /(اجعل|خلي|غيّر|غير).*(خدمة العملاء|مساعد العملاء).*(العربية|عربي)/i, agent: 'customer_service', label: 'تغيير لغة مساعد خدمة العملاء', mutating: true, approval: true },
-      { type: 'price_policy', pattern: /(لا تسمح|امنع|منع).*(سعر|أسعار).*(غير موجود|قاعدة البيانات)/i, agent: 'customer_service', label: 'تفعيل سياسة عدم اختلاق الأسعار', mutating: true, approval: true },
-      { type: 'campaign_prepare', pattern: /(جهز|جهّز|أنشئ|اعد|أعد).*(حملة|حملات)/i, agent: 'marketing', label: 'تجهيز حملة تسويقية', mutating: true, approval: true },
-      { type: 'pause_ai', pattern: /(أوقف|ايقاف|إيقاف|علّق|تعليق).*(الرد|التلقائي|مساعد)/i, agent: 'customer_service', label: 'إيقاف الرد التلقائي', mutating: true, approval: true },
-      { type: 'agents_review', pattern: /(راجع|مراجعة|أداء).*(الوكلاء|الوكيل)/i, agent: 'system_monitor', label: 'مراجعة أداء الوكلاء' },
-      { type: 'weekly_report', pattern: /(تقرير|أداء).*(الأسبوع|أسبوع)/i, agent: 'analytics', label: 'تقرير أداء المتجر الأسبوعي' }
+      { type: 'weekly_report', pattern: /(تقرير|اداء|ملخص).*(اسبوع|ايام|متجر)/, agent: 'analytics', label: 'تقرير أداء المتجر الأسبوعي' },
+      { type: 'sales_analysis', pattern: /(حلل|تحليل|ملخص).*(مبيعات|متجر|اداء)/, agent: 'analytics', label: 'تحليل المبيعات' },
+      { type: 'top_products', pattern: /(اكثر|اعرض|قائمه).*(منتج|مبيع|مبيعات)/, agent: 'analytics', label: 'أكثر المنتجات مبيعًا' },
+      { type: 'unanswered_messages', pattern: /(رسائل|محادثات).*(لم يتم الرد|غير.*مجاب|بدون رد|بلا رد)/, agent: 'customer_service', label: 'الرسائل غير المجاب عنها' },
+      { type: 'customer_language', pattern: /(اجعل|خلي|غير).*(خدمه العملاء|مساعد العملاء).*(عربي)/, agent: 'customer_service', label: 'تغيير لغة مساعد خدمة العملاء', mutating: true, approval: true },
+      { type: 'price_policy', pattern: /(لا تسمح|امنع|منع).*(سعر|اسعار).*(غير موجود|قاعده البيانات)/, agent: 'customer_service', label: 'تفعيل سياسة عدم اختلاق الأسعار', mutating: true, approval: true },
+      { type: 'campaign_prepare', pattern: /(جهز|انشئ|اعد).*(حمله|حملات)/, agent: 'marketing', label: 'تجهيز حملة تسويقية', mutating: true, approval: true },
+      { type: 'pause_ai', pattern: /(اوقف|ايقاف|علق|تعليق).*(الرد|التلقائي|مساعد)/, agent: 'customer_service', label: 'إيقاف الرد التلقائي', mutating: true, approval: true },
+      { type: 'agents_review', pattern: /(راجع|مراجعه|اداء).*(الوكلاء|الوكيل)/, agent: 'system_monitor', label: 'مراجعة أداء الوكلاء' }
     ];
-    const rule = rules.find((item) => item.pattern.test(value));
+    const rule = rules.find((item) => item.pattern.test(normalized));
     if (rule) return { ...rule, text: value };
     return { type: 'unsupported', agent: 'system_monitor', label: 'أمر غير مصنف', text: value };
   }
@@ -133,11 +141,12 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
         const response = await provider.chat({
           messages: [{ role: 'system', content: system }, { role: 'user', content: String(text).slice(0, 4000) }],
           tools: [],
-          temperature: 0
+          temperature: 0,
+          format: 'json'
         });
         const parsed = parseModelJson(response.content);
         const confidence = Number(parsed?.confidence);
-        const intent = String(parsed?.intent || 'unsupported');
+        const intent = String(parsed?.intent || 'unsupported').trim().toLowerCase();
         if (parsed?.needs_clarification === true) {
           return {
             type: 'needs_clarification', agent: 'system_monitor', label: 'يحتاج إلى توضيح', text,
@@ -176,12 +185,16 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
   }
 
   function createRecord(intent, actorId) {
+    const normalized = normalizeArabic(intent.text);
+    const recent = db.all('SELECT id, text, employee_id FROM ai_commands WHERE employee_id = ? ORDER BY id DESC LIMIT 20', [actorId || null])
+      .find((row) => normalizeArabic(row.text) === normalized);
+    if (recent) return { id: recent.id, reused: true };
     const plan = planFor(intent);
     db.run(`INSERT INTO ai_commands (text, intent, agent, status, plan, result, employee_id, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?)`, [intent.text, intent.type, intent.agent, 'planned', JSON.stringify(plan), null, actorId || null, now(), now()]);
     const id = db.lastId();
     logs.info('ai_command', 'إنشاء خطة أمر AI', { commandId: id, intent: intent.type, agent: intent.agent, employeeId: actorId });
-    return id;
+    return { id, reused: false };
   }
 
   async function readOnlyResult(intent) {
@@ -199,7 +212,9 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
 
   async function submit({ text, execute = true, employeeId }) {
     const intent = await understandWithModel(text);
-    const id = createRecord(intent, employeeId);
+    const record = createRecord(intent, employeeId);
+    const id = record.id;
+    if (record.reused) return get(id);
     if (intent.type === 'needs_clarification') {
       update(id, 'needs_clarification', { message: intent.clarification });
       return get(id);
@@ -216,14 +231,21 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
       logs.info('ai_approval', 'طلب موافقة على أمر AI', { commandId: id, employeeId });
       return get(id);
     }
-    const result = await readOnlyResult(intent);
-    if (!result) {
-      update(id, 'awaiting_approval', { message: 'تم إعداد الخطة، وتحتاج العملية التعديلية إلى موافقة.' });
+    try {
+      const result = await readOnlyResult(intent);
+      if (!result) {
+        update(id, 'awaiting_approval', { message: 'تم إعداد الخطة، وتحتاج العملية التعديلية إلى موافقة.' });
+        return get(id);
+      }
+      update(id, 'completed', result);
+      logs.info('ai_command', 'تنفيذ أمر AI للقراءة', { commandId: id, intent: intent.type, employeeId });
+      return get(id);
+    } catch (error) {
+      const message = `تعذر تنفيذ الأمر من الخدمة الحقيقية: ${String(error.message || error).slice(0, 500)}`;
+      update(id, 'failed', { message });
+      logs.error('ai_command', 'فشل تنفيذ أمر AI للقراءة', { commandId: id, intent: intent.type, error: String(error.message || error) });
       return get(id);
     }
-    update(id, 'completed', result);
-    logs.info('ai_command', 'تنفيذ أمر AI للقراءة', { commandId: id, intent: intent.type, employeeId });
-    return get(id);
   }
 
   function approve(id, employeeId) {

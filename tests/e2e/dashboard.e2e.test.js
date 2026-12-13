@@ -33,6 +33,10 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   await page.locator('#login-form button[type="submit"]').click();
   await page.locator('#app').waitFor({ state: 'visible' });
   assert.match(await page.locator('#user-name').textContent(), /مدير/);
+  await page.locator('#ws-status').filter({ hasText: 'متصل' }).waitFor({ timeout: 5000 });
+  for (const client of app.api.wss.clients) client.close();
+  await page.locator('#ws-status').filter({ hasText: 'غير متصل' }).waitFor({ timeout: 5000 });
+  await page.locator('#ws-status').filter({ hasText: 'متصل' }).waitFor({ timeout: 10000 });
 
   const diagnostics = await page.evaluate(async () => {
     const response = await fetch('/api/diagnostics', { headers: { Authorization: `Bearer ${localStorage.getItem('alalamia_token')}` } });
@@ -75,6 +79,11 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   });
   assert.equal(prompts.status, 200);
   assert.ok(Array.isArray(prompts.body.data.versions));
+  await page.locator('[data-view="command-center"]').click();
+  await page.locator('#command-text').fill('حلل مبيعات اليوم');
+  await page.locator('#run-command').click();
+  await page.locator('#command-result').filter({ hasText: 'completed' }).waitFor({ timeout: 5000 });
+
   await page.locator('[data-view="ai"]').click();
   await page.locator('#new-prompt').waitFor();
   assert.match(await page.locator('#view-title').textContent(), /الذكاء الاصطناعي/);

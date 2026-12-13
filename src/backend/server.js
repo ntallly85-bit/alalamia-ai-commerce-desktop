@@ -404,7 +404,8 @@ function createApiServer({ config, db, services, logs, events }) {
       ws.send(JSON.stringify({ event: 'hello', data: { user: employee.name, time: new Date().toISOString() } }));
       ws.on('close', () => clients.delete(ws));
       ws.on('error', () => clients.delete(ws));
-    } catch {
+    } catch (error) {
+      logs.warn('websocket', 'رفض اتصال لوحة التحكم عبر WebSocket', { error: error.message });
       ws.close(1008, 'Unauthorized');
     }
   });

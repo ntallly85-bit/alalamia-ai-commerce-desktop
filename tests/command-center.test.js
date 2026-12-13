@@ -77,3 +77,24 @@ test('automation center stores safe read-only automations and rejects sensitive 
   assert.throws(() => automation.save({ name: 'حملة', commandText: 'أرسل حملة للعملاء' }, 1), /الأتمتة التلقائية مسموحة للاستعلامات الآمنة/);
   db.close();
 });
+
+test('command center normalizes Arabic commands and reuses a duplicate plan', async () => {
+  const { db, logs } = await setup();
+  const center = createCommandCenter({ db, logs, admin: { reportSummary: (days) => ({ days, daily: [] }) }, messaging: { stats: () => ({}) }, store: { listOffers: async () => ({ items: [] }) } });
+  const first = await center.submit({ text: 'أعطني ملخص أداء المتجر في الأيام الماضية', employeeId: 1 });
+  const second = await center.submit({ text: 'اعطني ملخص اداء المتجر في الايام الماضية', employeeId: 1 });
+  assert.equal(first.intent, 'weekly_report');
+  assert.equal(first.status, 'completed');
+  assert.equal(second.id, first.id);
+  assert.equal(db.all('SELECT id FROM ai_commands WHERE employee_id = 1').length, 1);
+  db.close();
+});
+
+test('command center records real service failures instead of reporting success', async () => {
+  const { db, logs } = await setup();
+  const center = createCommandCenter({ db, logs, admin: { reportSummary: () => { throw new Error('قاعدة البيانات غير متاحة'); } }, messaging: { stats: () => ({}) }, store: { listOffers: async () => ({ items: [] }) } });
+  const result = await center.submit({ text: 'حلل مبيعات اليوم', employeeId: 2 });
+  assert.equal(result.status, 'failed');
+  assert.match(result.result.message, /قاعدة البيانات غير متاحة/);
+  db.close();
+});

@@ -31,7 +31,7 @@ class OllamaProvider {
     this.name = config.name || 'Ollama';
   }
 
-  async chat({ messages, tools, temperature = 0.3 }) {
+  async chat({ messages, tools, temperature = 0.3, format }) {
     if (!this.model) throw new ProviderError('لم يتم اختيار نموذج Ollama');
     const body = {
       model: this.model,
@@ -39,6 +39,7 @@ class OllamaProvider {
       stream: false,
       options: { temperature }
     };
+    if (format) body.format = format;
     if (tools?.length) {
       body.tools = tools.map((t) => ({
         type: 'function',
@@ -88,7 +89,7 @@ class OpenAICompatibleProvider {
     this.name = config.name || 'OpenAI Compatible';
   }
 
-  async chat({ messages, tools, temperature = 0.3 }) {
+  async chat({ messages, tools, temperature = 0.3, format }) {
     if (!this.model) throw new ProviderError('لم يتم اختيار النموذج');
     const headers = { 'Content-Type': 'application/json' };
     if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
@@ -106,6 +107,7 @@ class OpenAICompatibleProvider {
       temperature,
       stream: false
     };
+    if (format === 'json') body.response_format = { type: 'json_object' };
     if (tools?.length) body.tools = tools;
     let res;
     try {
