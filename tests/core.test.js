@@ -50,7 +50,7 @@ test('database seeds admin and persists settings', async () => {
 test('database applies numbered migrations once', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-migrations-'));
   const db = await new Database(dir).init();
-  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 5);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 6);
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 1').name, 'baseline-and-message-meta-index');
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 2').name, 'employee-totp-fields');
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 3').name, 'android-device-management');
@@ -59,9 +59,11 @@ test('database applies numbered migrations once', async () => {
   assert.ok(db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'android_device_sessions'"));
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 5').name, 'android-sync-journal');
   assert.ok(db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'android_sync_changes'"));
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 6').name, 'android-write-idempotency');
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'android_write_idempotency'"));
   db.close();
   const db2 = await new Database(dir).init();
-  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 5);
+  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 6);
   db2.close();
 });
 

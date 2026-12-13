@@ -16,6 +16,7 @@ const { createStoreService } = require('../src/backend/services/store');
 const { createDeviceService } = require('../src/backend/services/devices');
 const { createDeviceAuthService } = require('../src/backend/services/device-auth');
 const { createSyncService } = require('../src/backend/services/sync');
+const { createAndroidMessagesService } = require('../src/backend/services/android-messages');
 const { validateAttachment } = require('../src/shared/attachments');
 
 const config = { server: { sessionHours: 12, deviceSessionMinutes: 30 } };
@@ -142,6 +143,25 @@ test('Android read-only sync paginates snapshots and acknowledges cursors idempo
   assert.equal(incremental.mode, 'changes');
   assert.equal(incremental.changes.length, 1);
   assert.equal(incremental.changes[0].entityType, 'customer');
+  db.close();
+});
+
+test('Android message writes are idempotent per device and client message id', async () => {
+  const { db, logs, events } = await setup();
+  const messaging = createMessagingService({ db, logs, events });
+  const androidMessages = createAndroidMessagesService({ db, messaging, logs });
+  const devices = createDeviceService({ db, logs, events });
+  const registered = devices.register({ deviceUuid: 'android-write-001', deviceName: 'هاتف الكتابة' });
+  const conversation = messaging.inbound({ channelId: null, phone: 'write-1', name: 'عميل الكتابة', text: 'رسالة سابقة' }).conversation;
+  const session = { deviceId: registered.device.id };
+
+  const first = androidMessages.send(session, conversation.id, { clientMessageId: 'client-001', text: 'رسالة Android' });
+  const duplicate = androidMessages.send(session, conversation.id, { clientMessageId: 'client-001', text: 'رسالة مختلفة' });
+  assert.equal(first.duplicate, false);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.message.id, first.message.id);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM messages WHERE content = 'رسالة Android'").n, 1);
+  assert.throws(() => androidMessages.send(session, conversation.id, { clientMessageId: 'bad id', text: 'مرفوضة' }), /غير صالحة/);
   db.close();
 });
 

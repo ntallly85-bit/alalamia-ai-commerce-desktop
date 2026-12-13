@@ -208,6 +208,18 @@ const MIGRATIONS = [
       FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_android_sync_acks_device ON android_sync_acks(device_id);
+  ` },
+  { version: 6, name: 'android-write-idempotency', sql: `
+    CREATE TABLE IF NOT EXISTS android_write_idempotency (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      client_message_id TEXT NOT NULL,
+      response TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(device_id, client_message_id),
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_write_idempotency_device ON android_write_idempotency(device_id);
   ` }
 ];
 

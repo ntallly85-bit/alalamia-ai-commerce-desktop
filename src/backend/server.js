@@ -58,6 +58,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/v1\/android\/devices\/heartbeat$/, null, ({ body, token }) => services.deviceAuth.heartbeat(token, body));
   route('GET', /^\/api\/v1\/android\/sync$/, null, ({ query, deviceSession }) => services.sync.pull(deviceSession.deviceId, query.get('cursor'), query.get('limit')));
   route('POST', /^\/api\/v1\/android\/sync\/ack$/, null, ({ body, deviceSession }) => services.sync.ack(deviceSession.deviceId, body.cursor));
+  route('POST', /^\/api\/v1\/android\/conversations\/(\d+)\/messages$/, null, ({ params, body, deviceSession }) => services.androidMessages.send(deviceSession, Number(params[0]), body));
   route('POST', /^\/api\/v1\/android\/devices\/(\d+)\/renew$/, null, ({ params, deviceSession, token }) => services.deviceAuth.renew(Number(params[0]), token));
   route('POST', /^\/api\/v1\/android\/devices\/(\d+)\/logout$/, null, ({ params, deviceSession, token }) => {
     if (deviceSession.deviceId !== Number(params[0])) throw unauthorized('جلسة الجهاز لا تطابق الجهاز المطلوب');
@@ -285,6 +286,7 @@ function createApiServer({ config, db, services, logs, events }) {
         const isDeviceSessionRoute = url.pathname === '/api/v1/android/devices/heartbeat'
           || url.pathname === '/api/v1/android/sync'
           || url.pathname === '/api/v1/android/sync/ack'
+          || /^\/api\/v1\/android\/conversations\/\d+\/messages$/.test(url.pathname)
           || /^\/api\/v1\/android\/devices\/\d+\/(renew|logout)$/.test(url.pathname);
         if (isDeviceSessionRoute) {
           const header = req.headers.authorization || '';

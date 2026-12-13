@@ -1,7 +1,7 @@
 # عقد التكامل المشترك — Alalamia AI Commerce
 
 **الإصدار:** 0.1-draft  
-**الحالة:** التسجيل الأولي وإدارة الأجهزة ومصادقة الجهاز وHeartbeat ومزامنة القراءة فقط متاحة؛ سياسة العناوين مهيأة دون عناوين معتمدة
+**الحالة:** التسجيل الأولي وإدارة الأجهزة ومصادقة الجهاز وHeartbeat ومزامنة القراءة فقط وكتابة الرسائل idempotent متاحة؛ سياسة العناوين مهيأة دون عناوين معتمدة
 
 ## 1. الملكية والمعمارية
 
@@ -107,6 +107,12 @@ Authorization: Bearer <session-token>
 
 - `GET /api/v1/android/sync?cursor=<cursor>&limit=<limit>` — snapshot أولي مقسم ثم تغييرات تدريجية.
 - `POST /api/v1/android/sync/ack` — ACK idempotent للـ cursor.
+
+تم تنفيذ نطاق محدود من المرحلة السابعة:
+
+- `POST /api/v1/android/conversations/{id}/messages` — إرسال رسالة فقط بعد مصادقة الجهاز.
+- يجب إرسال `clientMessageId` فريد لكل جهاز؛ تكرار نفس المفتاح يعيد النتيجة السابقة ولا ينشئ رسالة ثانية.
+- لا تزال تعديلات العملاء والحملات وWhatsApp Web خارج نطاق Android.
 
 تُخزن الأجهزة في Migration رقم 3 بجدول `android_devices`، وجلساتها في Migration رقم 4 بجدول `android_device_sessions`، وسجل التغييرات وACK في Migration رقم 5. يتم إبطال جلسات الجهاز عند تعطيله أو إبطاله أو تدوير اعتماده. ما زال يلزم تنفيذ التحقق من Play Integrity ومزامنة المنتجات من مصدر رسمي.
 
