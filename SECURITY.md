@@ -51,7 +51,7 @@
 
 | السر | المكان | التدوير |
 |---|---|---|
-| جسر المتجر | `$HOME/alalamia-bridge-secret.php` (0600) + لوحة Windows | إنشاء سر جديد في الملف ثم تحديثه في اللوحة |
+| جسر المتجر | `/home/u581192920/domains/alalamia.shop/alalamia-bridge-secret.php` (0600) + لوحة Windows | إنشاء سر جديد في الملف ثم تحديثه في اللوحة |
 | OpenAI/مزود AI | قاعدة SQLite مشفرًا | من شاشة AI |
 | WhatsApp token/app secret | قاعدة SQLite مشفرًا | من شاشة القنوات |
 | مفتاح تشفير الجهاز | `data/.machine.key` (0600) | يتطلب إعادة إدخال جميع الأسرار |

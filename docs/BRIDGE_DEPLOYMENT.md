@@ -20,7 +20,7 @@ ssh -p 65002 -i ~/.ssh/alalamia_hostinger u581192920@147.93.88.146 \
   'php -l ~/domains/alalamia.shop/public_html/ai-agent-bridge.php'
 ```
 
-## السر (بانتظار موافقة المستخدم)
+## السر (تم إنشاؤه واختباره)
 
 الملف الفعلي المستخدم خارج `public_html`:
 
