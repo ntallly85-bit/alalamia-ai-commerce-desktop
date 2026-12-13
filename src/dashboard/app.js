@@ -1,0 +1,742 @@
+'use strict';
+
+const S = {
+  token: localStorage.getItem('alalamia_token') || null,
+  user: null,
+  perms: [],
+  view: 'dashboard',
+  conversations: [],
+  activeConversation: null,
+  ws: null,
+  employees: []
+};
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (value) => value ? new Date(value).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+const money = (value) => Number(value || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
+
+const TITLES = {
+  dashboard: ['لوحة الإحصائيات', 'نظرة سريعة على المحادثات والاتصال'],
+  conversations: ['المحادثات', 'إدارة المحادثات النشطة والردود'],
+  customers: ['العملاء', 'بيانات العملاء القادمة من القنوات'],
+  employees: ['الموظفون', 'الحسابات والصلاحيات'],
+  roles: ['الأدوار والصلاحيات', 'مصفوفة الصلاحيات لكل دور'],
+  channels: ['القنوات', 'قنوات التواصل وربط واتساب'],
+  whatsapp: ['حسابات واتساب', 'أرقام واتساب المرتبطة بالقنوات'],
+  campaigns: ['الحملات', 'الرسائل الجماعية تتطلب موافقة صريحة'],
+  ai: ['إعدادات الذكاء الاصطناعي', 'مزودات النماذج المحلية والتحقق منها'],
+  knowledge: ['معرفة المتجر', 'التصنيفات والعلامات والبائعون'],
+  connection: ['الاتصال والجسر', 'عنوان جسر Laravel ومفتاح الأمان'],
+  logs: ['سجل الأخطاء', 'أحداث النظام والأخطاء'],
+  reports: ['التقارير', 'ملخص الأداء اليومي'],
+  backup: ['النسخ الاحتياطي', 'حفظ واستعادة قاعدة البيانات المحلية'],
+  settings: ['الإعدادات', 'إعدادات التطبيق والحساب']
+};
+
+function hasPerm(permission) {
+  return S.perms.includes('*') || S.perms.includes(permission);
+}
+
+async function api(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (S.token) headers.Authorization = `Bearer ${S.token}`;
+  const res = await fetch(path, { method: options.method || 'GET', headers, body: options.body ? JSON.stringify(options.body) : undefined });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok || payload.ok === false) {
+    const error = new Error(payload?.error?.message || `فشل الطلب (${res.status})`);
+    error.code = payload?.error?.code;
+    if (res.status === 401) logout();
+    throw error;
+  }
+  return payload.data;
+}
+
+function toast(message, type = '') {
+  const node = $('#toast');
+  node.textContent = message;
+  node.className = `toast ${type}`;
+  setTimeout(() => node.classList.add('hidden'), 3200);
+}
+
+function guard(fn) {
+  return async (...args) => {
+    try { await fn(...args); } catch (error) { toast(error.message, 'error'); }
+  };
+}
+
+function modal(title, body, onSubmit, { wide = false } = {}) {
+  $('#modal-root').innerHTML = `<div class="modal-backdrop"><div class="modal ${wide ? 'wide' : ''}">
+    <h3>${esc(title)}</h3><form id="modal-form">${body}<div class="modal-actions">
+    <button type="button" class="btn" id="modal-cancel">إلغاء</button>
+    <button type="submit" class="btn primary">حفظ</button></div></form></div></div>`;
+  $('#modal-cancel').onclick = () => { $('#modal-root').innerHTML = ''; };
+  $('#modal-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.target).entries());
+    try {
+      await onSubmit(data);
+      $('#modal-root').innerHTML = '';
+    } catch (error) { toast(error.message, 'error'); }
+  };
+}
+
+function closeModal() { $('#modal-root').innerHTML = ''; }
+
+/* ----------------------------- auth ----------------------------- */
+
+$('#login-form').onsubmit = async (event) => {
+  event.preventDefault();
+  $('#login-error').textContent = '';
+  try {
+    const data = await api('/api/auth/login', { method: 'POST', body: { username: $('#login-username').value, password: $('#login-password').value } });
+    S.token = data.token;
+    localStorage.setItem('alalamia_token', data.token);
+    await boot();
+  } catch (error) {
+    $('#login-error').textContent = error.message;
+  }
+};
+
+$('#logout-btn').onclick = () => logout();
+
+function logout() {
+  if (S.token) api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  S.token = null; S.user = null; S.perms = [];
+  localStorage.removeItem('alalamia_token');
+  if (S.ws) { S.ws.close(); S.ws = null; }
+  $('#app').classList.add('hidden');
+  $('#login-screen').classList.remove('hidden');
+}
+
+async function boot() {
+  if (!S.token) return;
+  try {
+    const me = await api('/api/auth/me');
+    S.user = me.user;
+    S.perms = me.permissions;
+    $('#user-name').textContent = me.user.name;
+    $('#user-role').textContent = me.user.role;
+    $('#login-screen').classList.add('hidden');
+    $('#app').classList.remove('hidden');
+    $$('#nav .nav-item').forEach((btn) => {
+      const perm = btn.dataset.perm;
+      btn.classList.toggle('hidden', !!perm && !hasPerm(perm));
+    });
+    connectWs();
+    await navigate('dashboard');
+    refreshBridgePill();
+  } catch {
+    logout();
+  }
+}
+
+function connectWs() {
+  if (S.ws) S.ws.close();
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(S.token)}`);
+  S.ws = ws;
+  ws.onopen = () => { $('#ws-status').textContent = 'متصل'; $('#ws-status').className = 'status-pill ok'; };
+  ws.onclose = () => { $('#ws-status').textContent = 'غير متصل'; $('#ws-status').className = 'status-pill off'; };
+  ws.onmessage = (event) => {
+    try {
+      const { event: name } = JSON.parse(event.data);
+      if (name === 'message.created' || name === 'conversation.updated') {
+        if (S.view === 'conversations') renderConversations().catch(() => {});
+        if (S.view === 'dashboard') renderDashboard().catch(() => {});
+      }
+    } catch { /* ignore */ }
+  };
+}
+
+async function refreshBridgePill() {
+  try {
+    const status = await api('/api/bridge/status');
+    const pill = $('#bridge-pill');
+    if (!status.configured) { pill.textContent = 'الجسر: غير مهيأ'; pill.className = 'status-pill off'; }
+    else if (status.lastHealth?.ok) { pill.textContent = 'الجسر: متصل'; pill.className = 'status-pill ok'; }
+    else { pill.textContent = 'الجسر: غير متصل'; pill.className = 'status-pill warn'; }
+  } catch { /* ignore */ }
+}
+
+/* ----------------------------- navigation ----------------------------- */
+
+$('#nav').addEventListener('click', (event) => {
+  const btn = event.target.closest('.nav-item');
+  if (!btn) return;
+  navigate(btn.dataset.view);
+});
+
+async function navigate(view) {
+  S.view = view;
+  $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  const [title, subtitle] = TITLES[view] || ['', ''];
+  $('#view-title').textContent = title;
+  $('#view-subtitle').textContent = subtitle;
+  $('#content').innerHTML = '<div class="empty">جارٍ التحميل…</div>';
+  const render = RENDERERS[view];
+  if (!render) return;
+  try { await render(); } catch (error) { $('#content').innerHTML = `<div class="note danger">${esc(error.message)}</div>`; }
+}
+
+/* ----------------------------- dashboard ----------------------------- */
+
+async function renderDashboard() {
+  const [stats, conversations] = await Promise.all([
+    api('/api/stats'),
+    api('/api/conversations?limit=6')
+  ]);
+  const cards = [
+    ['المحادثات المفتوحة', stats.conversationsOpen, '💬'],
+    ['محادثات اليوم', stats.conversationsToday, '📥'],
+    ['رسائل اليوم', stats.messagesToday, '✉️'],
+    ['ردود آلية اليوم', stats.aiRepliesToday, '🤖'],
+    ['العملاء', stats.customers, '👥'],
+    ['موظفون نشطون', stats.employeesActive, '🧑‍💼'],
+    ['قنوات نشطة', stats.channelsActive, '📡'],
+    ['عناصر المعرفة', stats.knowledge.total, '📚']
+  ];
+  const bridge = stats.bridge;
+  const bridgeClass = !bridge.configured ? 'off' : bridge.lastHealth?.ok ? 'ok' : 'warn';
+  const bridgeText = !bridge.configured ? 'غير مهيأ' : bridge.lastHealth?.ok ? 'متصل' : 'غير متصل';
+  $('#content').innerHTML = `
+    <div class="grid cards">${cards.map(([label, value, icon]) => `<div class="card stat"><div><div class="num">${esc(value)}</div><div class="lbl">${label}</div></div><div class="ico">${icon}</div></div>`).join('')}</div>
+    <div class="two-col" style="margin-top:16px">
+      <div class="card">
+        <div class="toolbar"><h3>أحدث المحادثات</h3><button class="btn sm" onclick="navigate('conversations')">عرض الكل</button></div>
+        <div class="table-wrap"><table><thead><tr><th>العميل</th><th>القناة</th><th>الحالة</th><th>آخر رسالة</th></tr></thead><tbody>
+        ${conversations.items.map((c) => `<tr><td>${esc(c.customerName || c.customerPhone)}</td><td>${esc(c.channelName || 'محلي')}</td><td><span class="badge ${esc(c.status)}">${statusLabel(c.status)}</span></td><td>${fmt(c.lastMessageAt)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا توجد محادثات بعد</td></tr>'}
+        </tbody></table></div>
+      </div>
+      <div class="card">
+        <h3>حالة الاتصال</h3>
+        <div class="kv">
+          <dt>الجسر</dt><dd><span class="status-pill ${bridgeClass}">${bridgeText}</span></dd>
+          <dt>عنوان الجسر</dt><dd class="small">${esc(bridge.baseUrl || '—')}</dd>
+          <dt>آخر فحص</dt><dd>${fmt(bridge.lastHealth?.checkedAt)}</dd>
+          <dt>آخر مزامنة معرفة</dt><dd>${fmt(stats.knowledge.lastSync)}</dd>
+          <dt>المهام الأخيرة</dt><dd>${stats.tasks.length ? esc(stats.tasks[0].status) : '—'}</dd>
+        </div>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn sm" onclick="checkBridge()">فحص الآن</button>
+          <button class="btn sm" onclick="navigate('connection')">الإعدادات</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function checkBridge() {
+  try {
+    const health = await api('/api/store/health');
+    toast(health.ok ? 'الجسر متصل ويعمل' : `الجسر غير متصل: ${health.error || ''}`, health.ok ? 'ok' : 'error');
+    refreshBridgePill();
+  } catch (error) { toast(error.message, 'error'); }
+}
+
+function statusLabel(status) {
+  return { open: 'مفتوحة', pending: 'بانتظار الموظف', assigned: 'مسندة', closed: 'مغلقة' }[status] || esc(status);
+}
+
+/* ----------------------------- conversations ----------------------------- */
+
+async function renderConversations() {
+  const data = await api('/api/conversations?limit=80');
+  S.conversations = data.items;
+  $('#content').innerHTML = `<div class="chat-layout">
+    <div class="card conv-list" id="conv-list">
+      <div class="toolbar" style="padding:12px 12px 0"><strong>المحادثات (${data.total})</strong><button class="btn sm primary" id="new-conv">جديدة</button></div>
+      ${S.conversations.map((c) => `<div class="conv-item ${S.activeConversation === c.id ? 'active' : ''}" data-id="${c.id}">
+        <div class="row"><span class="name">${esc(c.customerName || c.customerPhone)}</span><span class="badge ${esc(c.status)}">${statusLabel(c.status)}</span></div>
+        <div class="preview">${esc(c.lastMessage || 'لا رسائل')}</div>
+        <div class="row small muted"><span>${esc(c.channelName || 'محلي')}</span><span>${fmt(c.lastMessageAt)}</span></div>
+      </div>`).join('') || '<div class="empty">لا توجد محادثات</div>'}
+    </div>
+    <div class="card chat-panel" id="chat-panel"><div class="empty">اختر محادثة من القائمة</div></div>
+  </div>`;
+  $('#new-conv').onclick = newConversationModal;
+  $$('.conv-item').forEach((item) => { item.onclick = () => openConversation(Number(item.dataset.id)); });
+  if (S.activeConversation) openConversation(S.activeConversation).catch(() => {});
+}
+
+async function openConversation(id) {
+  S.activeConversation = id;
+  $$('.conv-item').forEach((item) => item.classList.toggle('active', Number(item.dataset.id) === id));
+  const [conv, employees] = await Promise.all([api(`/api/conversations/${id}`), api('/api/employees').catch(() => ({ items: [] }))]);
+  S.employees = employees.items;
+  const panel = $('#chat-panel');
+  panel.innerHTML = `
+    <div class="chat-head">
+      <div><strong>${esc(conv.customerName || conv.customerPhone)}</strong><div class="small muted">${esc(conv.customerPhone)} · ${esc(conv.channelName || 'محلي')} · <span class="badge ${esc(conv.status)}">${statusLabel(conv.status)}</span></div></div>
+      <div class="actions">
+        <select id="assign-select" title="إسناد"><option value="">بدون إسناد</option>${employees.items.map((e) => `<option value="${e.id}" ${conv.assigneeId === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+        <button class="btn sm" id="ai-toggle">${conv.aiEnabled ? 'إيقاف الرد الآلي' : 'تفعيل الرد الآلي'}</button>
+        <button class="btn sm" id="handoff">تحويل لموظف</button>
+        <button class="btn sm danger" id="close-conv">${conv.status === 'closed' ? 'إعادة فتح' : 'إغلاق'}</button>
+      </div>
+    </div>
+    <div class="chat-body" id="chat-body">
+      ${conv.messages.map((m) => `<div class="msg ${esc(m.role)}">${esc(m.content)}<div class="meta">${m.role === 'assistant' ? 'مساعد آلي' : m.role === 'employee' ? 'موظف' : m.role === 'system' ? 'نظام' : 'عميل'} · ${fmt(m.createdAt)}</div></div>`).join('') || '<div class="empty">لا رسائل بعد</div>'}
+    </div>
+    <form class="chat-input" id="chat-form"><input id="chat-text" placeholder="اكتب ردك للعميل…" autocomplete="off"><button class="btn primary" type="submit">إرسال</button></form>`;
+  const body = $('#chat-body');
+  body.scrollTop = body.scrollHeight;
+
+  $('#assign-select').onchange = async (event) => {
+    try { await api(`/api/conversations/${id}/assign`, { method: 'POST', body: { employeeId: event.target.value || null } }); toast('تم تحديث الإسناد', 'ok'); openConversation(id); }
+    catch (error) { toast(error.message, 'error'); }
+  };
+  $('#ai-toggle').onclick = async () => {
+    try { await api(`/api/conversations/${id}/ai`, { method: 'POST', body: { enabled: !conv.aiEnabled } }); openConversation(id); }
+    catch (error) { toast(error.message, 'error'); }
+  };
+  $('#handoff').onclick = async () => {
+    try { await api(`/api/conversations/${id}/handoff`, { method: 'POST', body: { reason: 'تحويل يدوي من لوحة التحكم' } }); toast('تم تحويل المحادثة', 'ok'); openConversation(id); }
+    catch (error) { toast(error.message, 'error'); }
+  };
+  $('#close-conv').onclick = async () => {
+    try { await api(`/api/conversations/${id}/status`, { method: 'POST', body: { status: conv.status === 'closed' ? 'open' : 'closed' } }); openConversation(id); renderConversations(); }
+    catch (error) { toast(error.message, 'error'); }
+  };
+  $('#chat-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const text = $('#chat-text').value.trim();
+    if (!text) return;
+    $('#chat-text').disabled = true;
+    try {
+      await api(`/api/conversations/${id}/messages`, { method: 'POST', body: { text } });
+      await openConversation(id);
+    } catch (error) { toast(error.message, 'error'); $('#chat-text').disabled = false; }
+  };
+}
+
+function newConversationModal() {
+  modal('محادثة جديدة (اختبار محلي)', `
+    <div class="form-grid">
+      <label class="field">اسم العميل<input name="name" required value="عميل تجريبي"></label>
+      <label class="field">رقم/معرّف العميل<input name="phone" required value="local-${Date.now()}"></label>
+    </div>
+    <label class="field" style="margin-top:12px">نص رسالة العميل<textarea name="text" required>مرحبًا، أبحث عن منتجات</textarea></label>
+    <label class="field" style="margin-top:12px"><span><input type="checkbox" name="autoReply" checked style="width:auto"> تشغيل رد المساعد الآلي</span></label>
+  `, async (data) => {
+    const result = await api('/api/conversations', { method: 'POST', body: { name: data.name, phone: data.phone, text: data.text, autoReply: data.autoReply === 'on' } });
+    S.activeConversation = result.conversation.id;
+    toast('تم إنشاء المحادثة', 'ok');
+    await renderConversations();
+  });
+}
+
+/* ----------------------------- customers ----------------------------- */
+
+async function renderCustomers() {
+  const data = await api('/api/customers?limit=200');
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>العملاء (${data.total})</h3><input id="cust-search" placeholder="بحث بالاسم أو الرقم" style="max-width:260px"></div>
+    <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>الرقم</th><th>القناة</th><th>محادثات</th><th>آخر نشاط</th><th></th></tr></thead><tbody id="cust-body">
+    ${data.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا يوجد عملاء</td></tr>'}
+    </tbody></table></div></div>`;
+  $('#cust-search').oninput = debounce(async (event) => {
+    const res = await api(`/api/customers?q=${encodeURIComponent(event.target.value)}`);
+    $('#cust-body').innerHTML = res.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا نتائج</td></tr>';
+    bindCustomerButtons();
+  }, 300);
+  bindCustomerButtons();
+}
+
+function customerRow(c) {
+  return `<tr><td>${esc(c.name || '—')}</td><td>${esc(c.phone)}</td><td>${esc(c.channelName || 'محلي')}</td><td>${c.conversationsCount}</td><td>${fmt(c.lastActivity)}</td><td><button class="btn sm" data-customer="${c.id}">تعديل</button></td></tr>`;
+}
+
+function bindCustomerButtons() {
+  $$('[data-customer]').forEach((btn) => {
+    btn.onclick = async () => {
+      const c = await api(`/api/customers/${btn.dataset.customer}`);
+      modal('تعديل العميل', `
+        <label class="field">الاسم<input name="name" value="${esc(c.name || '')}"></label>
+        <label class="field">الهاتف<input name="phone" value="${esc(c.phone || '')}"></label>
+        <label class="field">ملاحظات<textarea name="notes">${esc(c.notes || '')}</textarea></label>
+      `, async (data) => { await api(`/api/customers/${c.id}`, { method: 'PATCH', body: data }); toast('تم الحفظ', 'ok'); renderCustomers(); });
+    };
+  });
+}
+
+/* ----------------------------- employees & roles ----------------------------- */
+
+async function renderEmployees() {
+  const data = await api('/api/employees');
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>الموظفون</h3><button class="btn primary" id="add-emp">إضافة موظف</button></div>
+    <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المستخدم</th><th>الدور</th><th>الحالة</th><th>محادثات نشطة</th><th>آخر دخول</th><th></th></tr></thead><tbody>
+    ${data.items.map((e) => `<tr><td>${esc(e.name)}</td><td>${esc(e.username)}</td><td>${roleLabel(e.role)}</td><td><span class="badge ${e.status === 'active' ? 'active' : 'inactive'}">${e.status === 'active' ? 'نشط' : 'معطّل'}</span></td><td>${e.activeConversations}</td><td>${fmt(e.lastLoginAt)}</td>
+    <td class="actions"><button class="btn sm" data-edit-emp="${e.id}">تعديل</button><button class="btn sm" data-reset-emp="${e.id}">كلمة المرور</button></td></tr>`).join('')}
+    </tbody></table></div></div>`;
+  $('#add-emp').onclick = () => employeeModal();
+  $$('[data-edit-emp]').forEach((btn) => {
+    btn.onclick = () => { const e = data.items.find((x) => x.id === Number(btn.dataset.editEmp)); employeeModal(e); };
+  });
+  $$('[data-reset-emp]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!confirm('إعادة تعيين كلمة المرور؟ سيتم إنهاء جلسات الموظف.')) return;
+      try { const res = await api(`/api/employees/${btn.dataset.resetEmp}/reset-password`, { method: 'POST' }); modal('كلمة المرور المؤقتة', `<div class="note">سلّم هذه الكلمة للموظف واطلب تغييرها فور الدخول:<br><strong dir="ltr" style="font-size:18px">${esc(res.password)}</strong></div>`, async () => closeModal()); }
+      catch (error) { toast(error.message, 'error'); }
+    };
+  });
+}
+
+function roleLabel(role) {
+  return { admin: 'المدير', supervisor: 'المشرف', support: 'خدمة العملاء', sales: 'المبيعات', followup: 'المتابعة' }[role] || esc(role);
+}
+
+function employeeModal(employee) {
+  modal(employee ? 'تعديل موظف' : 'إضافة موظف', `
+    <div class="form-grid">
+      <label class="field">الاسم<input name="name" required value="${esc(employee?.name || '')}"></label>
+      <label class="field">اسم المستخدم<input name="username" required ${employee ? 'disabled' : ''} value="${esc(employee?.username || '')}"></label>
+      ${employee ? '' : '<label class="field">كلمة المرور<input name="password" type="password" required minlength="8"></label>'}
+      <label class="field">الدور<select name="role">${Object.entries({ admin: 'المدير', supervisor: 'المشرف', support: 'خدمة العملاء', sales: 'المبيعات', followup: 'المتابعة' }).map(([k, v]) => `<option value="${k}" ${employee?.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="field">الهاتف<input name="phone" value="${esc(employee?.phone || '')}"></label>
+      ${employee ? `<label class="field">الحالة<select name="status"><option value="active" ${employee.status === 'active' ? 'selected' : ''}>نشط</option><option value="disabled" ${employee.status === 'disabled' ? 'selected' : ''}>معطّل</option></select></label>` : ''}
+    </div>`, async (data) => {
+    if (employee) await api(`/api/employees/${employee.id}`, { method: 'PATCH', body: data });
+    else await api('/api/employees', { method: 'POST', body: data });
+    toast('تم الحفظ', 'ok'); renderEmployees();
+  });
+}
+
+function renderRoles() {
+  const roles = { admin: 'المدير', supervisor: 'المشرف', support: 'خدمة العملاء', sales: 'المبيعات', followup: 'المتابعة' };
+  const groups = [
+    ['المحادثات', ['عرض', 'رد', 'إسناد', 'إغلاق']],
+    ['العملاء', ['عرض', 'تعديل']],
+    ['الموظفون', ['عرض', 'إدارة']],
+    ['القنوات', ['عرض', 'إدارة']],
+    ['الذكاء الاصطناعي', ['عرض', 'إدارة']],
+    ['المتجر', ['عرض', 'سلة']],
+    ['التقارير والسجلات', ['عرض']],
+    ['النسخ الاحتياطي', ['عرض', 'إدارة']]
+  ];
+  const matrix = { admin: 'الكل', supervisor: 'إدارة يومية واسعة', support: 'محادثات وخدمة عملاء', sales: 'محادثات ومبيعات', followup: 'متابعة وتقارير' };
+  $('#content').innerHTML = `<div class="grid cards">${Object.entries(roles).map(([key, label]) => `<div class="card"><h3>${label}</h3><p class="muted small">${matrix[key]}</p><p class="small" style="margin-top:10px">الصلاحيات الممنوحة: ${key === 'admin' ? 'جميع الصلاحيات' : 'حسب المصفوفة المركزية'}</p></div>`).join('')}</div>
+  <div class="card" style="margin-top:16px"><h3>ملاحظة</h3><p class="muted">تُطبق الصلاحيات في الخادم على كل مسار API، وليست مجرد إخفاء في الواجهة. تعديل المصفوفة يتم في الكود عبر ملف مركزي واحد.</p></div>`;
+}
+
+/* ----------------------------- channels & whatsapp ----------------------------- */
+
+async function renderChannels() {
+  const data = await api('/api/channels');
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>القنوات</h3><button class="btn primary" id="add-channel">إضافة قناة</button></div>
+    <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>النوع</th><th>الحالة</th><th>الحسابات</th><th></th></tr></thead><tbody>
+    ${data.items.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.typeLabel)}</td><td><span class="badge ${esc(c.status)}">${channelStatus(c.status)}</span></td><td>${c.accounts.length}</td>
+    <td class="actions"><button class="btn sm" data-test-channel="${c.id}">اختبار</button><button class="btn sm" data-edit-channel="${c.id}">تعديل</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا قنوات</td></tr>'}
+    </tbody></table></div></div>`;
+  $('#add-channel').onclick = () => channelModal();
+  $$('[data-edit-channel]').forEach((btn) => { btn.onclick = () => channelModal(data.items.find((c) => c.id === Number(btn.dataset.editChannel))); });
+  $$('[data-test-channel]').forEach((btn) => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { const res = await api(`/api/channels/${btn.dataset.testChannel}/test`, { method: 'POST' }); toast(res.message, res.ok ? 'ok' : 'error'); }
+      catch (error) { toast(error.message, 'error'); }
+      btn.disabled = false;
+    };
+  });
+}
+
+function channelStatus(status) {
+  return { active: 'نشط', inactive: 'متوقف', pending_approval: 'بانتظار الموافقة', error: 'خطأ' }[status] || esc(status);
+}
+
+function channelModal(channel) {
+  const cfg = channel?.config || {};
+  modal(channel ? 'تعديل قناة' : 'إضافة قناة', `
+    <div class="form-grid">
+      <label class="field">الاسم<input name="name" required value="${esc(channel?.name || '')}"></label>
+      <label class="field">النوع<select name="type">
+        ${Object.entries({ manual: 'يدوي / اختبار', whatsapp_cloud: 'WhatsApp Business Platform', whatsapp_web: 'WhatsApp Web (يتطلب موافقة)' }).map(([k, v]) => `<option value="${k}" ${channel?.type === k ? 'selected' : ''}>${v}</option>`).join('')}
+      </select></label>
+      <label class="field">الحالة<select name="status">${Object.entries({ active: 'نشط', inactive: 'متوقف', pending_approval: 'بانتظار الموافقة' }).map(([k, v]) => `<option value="${k}" ${channel?.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    </div>
+    <h4 style="margin-top:16px">WhatsApp Cloud (إن اختير)</h4>
+    <div class="form-grid">
+      <label class="field">Phone Number ID<input name="phoneNumberId" value="${esc(cfg.phoneNumberId || '')}"></label>
+      <label class="field">Access Token<input name="accessToken" type="password" value="${esc(cfg.accessToken || '')}"></label>
+      <label class="field">Verify Token<input name="verifyToken" value="${esc(cfg.verifyToken || '')}"></label>
+      <label class="field">App Secret<input name="appSecret" type="password" value="${esc(cfg.appSecret || '')}"></label>
+    </div>`, async (data) => {
+    const config = { phoneNumberId: data.phoneNumberId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '' };
+    const payload = { name: data.name, type: data.type, status: data.status, config };
+    if (channel) await api(`/api/channels/${channel.id}`, { method: 'PATCH', body: payload });
+    else await api('/api/channels', { method: 'POST', body: payload });
+    toast('تم الحفظ', 'ok'); renderChannels();
+  }, { wide: true });
+}
+
+async function renderWhatsapp() {
+  const data = await api('/api/channels');
+  const whatsapp = data.items.filter((c) => c.type.startsWith('whatsapp'));
+  $('#content').innerHTML = `<div class="note">الربط الرسمي يتم عبر WhatsApp Business Platform. قناة WhatsApp Web غير مفعّلة وتتطلب موافقتك الصريحة ومكوّن ربط منفصل، ولا يتم تجاوز حماية المنصة.</div>
+    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>الأرقام والحسابات</h3></div>
+    <div class="table-wrap"><table><thead><tr><th>القناة</th><th>الرقم</th><th>التسمية</th><th>الحالة</th></tr></thead><tbody>
+    ${whatsapp.flatMap((c) => c.accounts.map((a) => `<tr><td>${esc(c.name)}</td><td dir="ltr">${esc(a.phone)}</td><td>${esc(a.label || '—')}</td><td><span class="badge ${esc(a.status)}">${channelStatus(a.status)}</span></td></tr>`)).join('') || '<tr><td colspan="4" class="empty">لا حسابات مرتبطة</td></tr>'}
+    </tbody></table></div></div>`;
+}
+
+/* ----------------------------- campaigns ----------------------------- */
+
+function renderCampaigns() {
+  $('#content').innerHTML = `<div class="card"><h3>الحملات والرسائل الجماعية</h3>
+    <div class="note danger" style="margin-top:12px">إرسال الحملات والرسائل الجماعية غير مفعّل. المواصفات تتطلب موافقتك الصريحة قبل أي إرسال، ولا يتم تجاوز سياسات WhatsApp.</div>
+    <div class="form-grid" style="margin-top:16px;opacity:.6">
+      <label class="field">اسم الحملة<input disabled placeholder="غير متاح حاليًا"></label>
+      <label class="field">القناة<select disabled><option>غير متاح حاليًا</option></select></label>
+      <label class="field">نص الرسالة<textarea disabled placeholder="غير متاح حاليًا"></textarea></label>
+    </div>
+    <button class="btn" disabled style="margin-top:14px">إرسال الحملة</button></div>`;
+}
+
+/* ----------------------------- AI ----------------------------- */
+
+async function renderAI() {
+  const [providers, settings] = await Promise.all([api('/api/ai/providers'), api('/api/settings/general')]);
+  $('#content').innerHTML = `<div class="two-col">
+    <div class="card"><div class="toolbar"><h3>مزودات النماذج</h3><button class="btn primary" id="add-provider">إضافة مزود</button></div>
+      <div class="list">${providers.items.map((p) => `<div class="list-item"><div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.type)} · ${esc(p.model || 'بدون نموذج')} · أولوية ${p.priority}</div></div>
+      <div class="actions"><span class="badge ${p.enabled ? 'active' : 'inactive'}">${p.enabled ? 'مفعّل' : 'متوقف'}</span><button class="btn sm" data-test-ai="${p.id}">اختبار</button><button class="btn sm" data-edit-ai="${p.id}">تعديل</button><button class="btn sm danger" data-del-ai="${p.id}">حذف</button></div></div>`).join('') || '<div class="empty">لا مزودات. أضف Ollama محلي أو مزودًا متوافقًا مع OpenAI.</div>'}</div>
+      <div class="note" style="margin-top:12px">لا يتم استخدام أي API مدفوع تلقائيًا. Ollama يعمل محليًا على ‎http://127.0.0.1:11434‎ بعد تثبيته وتنزيل نموذج مناسب.</div>
+    </div>
+    <div class="card"><h3>معاينة المحادثة</h3><p class="muted small">تجرب الرد الآلي عبر الأدوات الحقيقية دون إرسال رسالة فعلية.</p>
+      <label class="field" style="margin-top:10px">رسالة العميل<textarea id="preview-text">أبحث عن هاتف بسعر مناسب</textarea></label>
+      <button class="btn primary" id="preview-btn" style="margin-top:10px">توليد رد</button>
+      <div id="preview-result" class="note" style="margin-top:12px;display:none"></div>
+    </div>
+  </div>`;
+  $('#add-provider').onclick = () => providerModal();
+  $$('[data-edit-ai]').forEach((btn) => { btn.onclick = () => providerModal(providers.items.find((p) => p.id === Number(btn.dataset.editAi))); });
+  $$('[data-del-ai]').forEach((btn) => {
+    btn.onclick = async () => { if (!confirm('حذف المزود؟')) return; await api(`/api/ai/providers/${btn.dataset.delAi}`, { method: 'DELETE' }); renderAI(); };
+  });
+  $$('[data-test-ai]').forEach((btn) => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { const res = await api('/api/ai/test', { method: 'POST', body: { providerId: Number(btn.dataset.testAi) } }); toast(res.ok ? `المزود يعمل: ${res.reply}` : `فشل: ${res.error}`, res.ok ? 'ok' : 'error'); }
+      catch (error) { toast(error.message, 'error'); }
+      btn.disabled = false;
+    };
+  });
+  $('#preview-btn').onclick = async () => {
+    const box = $('#preview-result');
+    box.style.display = 'block'; box.textContent = 'جارٍ التوليد…';
+    try {
+      const res = await api('/api/ai/preview', { method: 'POST', body: { text: $('#preview-text').value } });
+      box.innerHTML = `<strong>المزود: ${esc(res.provider || '—')}</strong><br>${esc(res.text)}`;
+    } catch (error) { box.textContent = error.message; }
+  };
+}
+
+function providerModal(provider) {
+  modal(provider ? 'تعديل مزود' : 'إضافة مزود', `
+    <div class="form-grid">
+      <label class="field">الاسم<input name="name" required value="${esc(provider?.name || '')}"></label>
+      <label class="field">النوع<select name="type">${Object.entries({ ollama: 'Ollama محلي', openai_compatible: 'متوافق مع OpenAI' }).map(([k, v]) => `<option value="${k}" ${provider?.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="field">Base URL<input name="baseUrl" dir="ltr" value="${esc(provider?.baseUrl || 'http://127.0.0.1:11434')}"></label>
+      <label class="field">اسم النموذج<input name="model" dir="ltr" value="${esc(provider?.model || '')}" placeholder="llama3.1:8b"></label>
+      <label class="field">مفتاح API (اختياري)<input name="apiKey" type="password" value=""></label>
+      <label class="field">الأولوية<input name="priority" type="number" value="${provider?.priority || 10}"></label>
+      <label class="field"><span><input type="checkbox" name="enabled" ${provider?.enabled ? 'checked' : ''} style="width:auto"> مفعّل</span></label>
+    </div>`, async (data) => {
+    await api('/api/ai/providers', { method: 'POST', body: { ...data, id: provider?.id, priority: Number(data.priority), enabled: data.enabled === 'on', apiKey: data.apiKey || undefined } });
+    toast('تم الحفظ', 'ok'); renderAI();
+  });
+}
+
+/* ----------------------------- knowledge ----------------------------- */
+
+async function renderKnowledge() {
+  const status = await api('/api/knowledge/status');
+  $('#content').innerHTML = `<div class="grid cards">
+    <div class="card stat"><div><div class="num">${status.counts.category || 0}</div><div class="lbl">تصنيفات</div></div></div>
+    <div class="card stat"><div><div class="num">${status.counts.brand || 0}</div><div class="lbl">علامات تجارية</div></div></div>
+    <div class="card stat"><div><div class="num">${status.counts.vendor || 0}</div><div class="lbl">بائعون</div></div></div>
+    <div class="card stat"><div><div class="num">${status.total}</div><div class="lbl">إجمالي عناصر المعرفة</div></div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><h3>مزامنة معرفة المتجر</h3><button class="btn primary" id="sync-knowledge">مزامنة الآن</button></div>
+    <p class="muted">آخر مزامنة: ${fmt(status.lastSync)}. المنتجات تُجلب مباشرة عند البحث، ولا يتم تخزين أسعار قديمة.</p>
+    <div id="knowledge-list" style="margin-top:12px"></div></div>`;
+  $('#sync-knowledge').onclick = async () => {
+    const btn = $('#sync-knowledge'); btn.disabled = true; btn.textContent = 'جارٍ المزامنة…';
+    try { const res = await api('/api/knowledge/sync', { method: 'POST' }); toast(`تمت المزامنة: ${res.categories} تصنيف، ${res.brands} علامة، ${res.vendors} بائع`, 'ok'); renderKnowledge(); }
+    catch (error) { toast(error.message, 'error'); btn.disabled = false; btn.textContent = 'مزامنة الآن'; }
+  };
+}
+
+/* ----------------------------- connection ----------------------------- */
+
+async function renderConnection() {
+  const [settings, status] = await Promise.all([api('/api/settings/connection'), api('/api/bridge/status')]);
+  $('#content').innerHTML = `<div class="two-col">
+    <div class="card"><h3>إعدادات جسر Laravel</h3>
+      <form id="connection-form" class="grid" style="margin-top:12px">
+        <label class="field">عنوان الجسر<input name="baseUrl" dir="ltr" value="${esc(settings.baseUrl)}"></label>
+        <div class="form-grid">
+          <label class="field">Key ID<input name="keyId" dir="ltr" value="${esc(settings.keyId)}"></label>
+          <label class="field">السر (اتركه فارغًا للإبقاء)<input name="secret" type="password" dir="ltr" placeholder="${settings.hasSecret ? '••••••••' : 'لم يُضبط'}"></label>
+          <label class="field">مهلة الاتصال (ms)<input name="timeoutMs" type="number" value="${settings.timeoutMs}"></label>
+          <label class="field">محاولات إعادة الاتصال<input name="retry" type="number" value="${settings.retry?.attempts || 3}"></label>
+        </div>
+        <div class="actions"><button class="btn primary" type="submit">حفظ الاتصال</button><button class="btn" type="button" id="check-connection">فحص الجسر</button><button class="btn" type="button" id="show-capabilities">القدرات المكتشفة</button></div>
+      </form>
+      <div id="connection-result" style="margin-top:12px"></div>
+    </div>
+    <div class="card"><h3>حالة الجسر</h3>
+      <div class="kv" style="margin-top:10px">
+        <dt>السر مضبوط</dt><dd>${status.configured ? 'نعم' : 'لا'}</dd>
+        <dt>آخر فحص</dt><dd>${fmt(status.lastHealth?.checkedAt)}</dd>
+        <dt>النتيجة</dt><dd>${status.lastHealth?.ok ? 'متصل' : status.lastHealth ? `خطأ: ${esc(status.lastHealth.error || '')}` : 'لم يُفحص'}</dd>
+        <dt>Laravel</dt><dd>${esc(status.lastHealth?.laravel || '—')}</dd>
+        <dt>PHP</dt><dd>${esc(status.lastHealth?.php || '—')}</dd>
+      </div>
+      <div class="note" style="margin-top:14px">السر يُخزَّن مشفرًا بـ AES-256-GCM على هذا الجهاز فقط، ولا يظهر في الواجهة ولا في السجلات ولا GitHub.</div>
+    </div>
+  </div>`;
+  $('#connection-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.target).entries());
+    try {
+      await api('/api/settings/connection', { method: 'PUT', body: { baseUrl: data.baseUrl, keyId: data.keyId, secret: data.secret || undefined, timeoutMs: Number(data.timeoutMs), retry: { attempts: Number(data.retry), baseDelayMs: 500 } } });
+      toast('تم حفظ الاتصال', 'ok'); refreshBridgePill(); renderConnection();
+    } catch (error) { toast(error.message, 'error'); }
+  };
+  $('#check-connection').onclick = async () => {
+    const box = $('#connection-result');
+    box.innerHTML = 'جارٍ الفحص…';
+    try { const res = await api('/api/store/health'); box.innerHTML = `<div class="note ${res.ok ? '' : 'danger'}">${esc(res.ok ? `متصل — Laravel ${res.laravel || ''} — PHP ${res.php || ''}` : res.error || 'فشل الاتصال')}</div>`; refreshBridgePill(); }
+    catch (error) { box.innerHTML = `<div class="note danger">${esc(error.message)}</div>`; }
+  };
+  $('#show-capabilities').onclick = async () => {
+    const box = $('#connection-result');
+    try {
+      const res = await api('/api/store/capabilities');
+      const services = res.data.services || {};
+      box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>الخدمة</th><th>متوفرة</th></tr></thead><tbody>${Object.entries(services).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v ? '✓' : '✗'}</td></tr>`).join('')}</tbody></table></div>`;
+    } catch (error) { box.innerHTML = `<div class="note danger">${esc(error.message)}</div>`; }
+  };
+}
+
+/* ----------------------------- logs ----------------------------- */
+
+async function renderLogs() {
+  const data = await api('/api/logs?limit=150');
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>سجل الأحداث (${data.total})</h3>
+    <select id="log-level"><option value="">كل المستويات</option><option value="error">أخطاء</option><option value="warn">تحذيرات</option><option value="info">معلومات</option></select></div>
+    <div class="table-wrap"><table><thead><tr><th>الوقت</th><th>المستوى</th><th>المصدر</th><th>الرسالة</th></tr></thead><tbody id="log-body">${logRows(data.items)}</tbody></table></div></div>`;
+  $('#log-level').onchange = async (event) => { const res = await api(`/api/logs?level=${event.target.value}&limit=150`); $('#log-body').innerHTML = logRows(res.items); };
+}
+
+function logRows(items) {
+  return items.map((l) => `<tr><td class="small">${fmt(l.created_at)}</td><td><span class="badge ${l.level === 'error' ? 'error' : l.level === 'warn' ? 'pending' : 'inactive'}">${esc(l.level)}</span></td><td>${esc(l.source)}</td><td>${esc(l.message)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا سجلات</td></tr>';
+}
+
+/* ----------------------------- reports ----------------------------- */
+
+async function renderReports() {
+  const days = S.reportDays || 7;
+  const data = await api(`/api/reports/summary?days=${days}`);
+  const max = Math.max(1, ...data.daily.map((d) => d.messages));
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>آخر ${data.days} أيام</h3><select id="report-days"><option value="7">7 أيام</option><option value="14">14 يومًا</option><option value="30">30 يومًا</option></select></div>
+    <div class="table-wrap"><table><thead><tr><th>اليوم</th><th>محادثات</th><th>رسائل</th><th>ردود آلية</th><th>عملاء جدد</th><th>الكثافة</th></tr></thead><tbody>
+    ${data.daily.map((d) => `<tr><td>${esc(d.date)}</td><td>${d.conversations}</td><td>${d.messages}</td><td>${d.aiReplies}</td><td>${d.customers}</td><td style="min-width:120px"><div class="bar"><i style="width:${Math.round(d.messages / max * 100)}%"></i></div></td></tr>`).join('')}
+    </tbody></table></div></div>
+    <div class="two-col" style="margin-top:16px"><div class="card"><h3>حسب القناة</h3>${data.channels.map((c) => `<div class="list-item"><span>${esc(c.name)}</span><strong>${c.conversations}</strong></div>`).join('') || '<div class="empty">لا بيانات</div>'}</div>
+    <div class="card"><h3>حسب الموظف</h3>${data.employees.map((e) => `<div class="list-item"><span>${esc(e.name)}</span><strong>${e.assigned}</strong></div>`).join('') || '<div class="empty">لا بيانات</div>'}</div></div>`;
+  $('#report-days').value = String(days);
+  $('#report-days').onchange = (event) => { S.reportDays = Number(event.target.value); renderReports(); };
+}
+
+
+/* ----------------------------- backup ----------------------------- */
+
+async function renderBackup() {
+  const data = await api('/api/backups');
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>النسخ الاحتياطية</h3><button class="btn primary" id="create-backup">إنشاء نسخة الآن</button></div>
+    <div class="table-wrap"><table><thead><tr><th>الملف</th><th>الحجم</th><th>التاريخ</th><th></th></tr></thead><tbody>
+    ${data.items.map((b) => `<tr><td dir="ltr" class="small">${esc(b.filename)}</td><td>${(b.size / 1024).toFixed(1)} KB</td><td>${fmt(b.createdAt)}</td>
+    <td class="actions"><button class="btn sm" data-restore="${b.id}">استعادة</button><button class="btn sm danger" data-del-backup="${b.id}">حذف</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا نسخ بعد</td></tr>'}
+    </tbody></table></div>
+    <div class="note" style="margin-top:14px">النسخ تُحفظ محليًا داخل مجلد بيانات البرنامج. الاستعادة تستبدل البيانات الحالية، استخدمها بحذر.</div></div>`;
+  $('#create-backup').onclick = async () => { try { await api('/api/backups', { method: 'POST' }); toast('تم إنشاء النسخة', 'ok'); renderBackup(); } catch (error) { toast(error.message, 'error'); } };
+  $$('[data-restore]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!confirm('استعادة هذه النسخة؟ سيتم استبدال البيانات الحالية.')) return;
+      try { await api(`/api/backups/${btn.dataset.restore}/restore`, { method: 'POST' }); toast('تمت الاستعادة، سيتم تحديث الصفحة', 'ok'); setTimeout(() => location.reload(), 800); }
+      catch (error) { toast(error.message, 'error'); }
+    };
+  });
+  $$('[data-del-backup]').forEach((btn) => {
+    btn.onclick = async () => { if (!confirm('حذف النسخة؟')) return; await api(`/api/backups/${btn.dataset.delBackup}`, { method: 'DELETE' }); renderBackup(); };
+  });
+}
+
+/* ----------------------------- settings ----------------------------- */
+
+async function renderSettings() {
+  const settings = await api('/api/settings/general');
+  $('#content').innerHTML = `<div class="two-col">
+    <div class="card"><h3>إعدادات التطبيق</h3>
+      <form id="general-form" class="grid" style="margin-top:12px">
+        <label class="field"><span><input type="checkbox" name="autoStart" ${settings.autoStart ? 'checked' : ''} style="width:auto"> تشغيل تلقائي مع Windows (بموافقتك)</span></label>
+        <label class="field"><span><input type="checkbox" name="minimizeToTray" ${settings.minimizeToTray ? 'checked' : ''} style="width:auto"> إبقاء البرنامج في شريط النظام عند إغلاق النافذة</span></label>
+        <button class="btn primary" type="submit">حفظ</button>
+      </form></div>
+    <div class="card"><h3>تغيير كلمة المرور</h3>
+      <form id="password-form" class="grid" style="margin-top:12px">
+        <label class="field">كلمة المرور الحالية<input name="currentPassword" type="password" required></label>
+        <label class="field">كلمة المرور الجديدة<input name="newPassword" type="password" required minlength="8"></label>
+        <button class="btn primary" type="submit">تغيير كلمة المرور</button>
+      </form></div>
+  </div>`;
+  $('#general-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.target).entries());
+    try {
+      const autoStart = data.autoStart === 'on';
+      const minimize = data.minimizeToTray === 'on';
+      await api('/api/settings/general', { method: 'PUT', body: { autoStart, minimizeToTray: minimize } });
+      if (window.alalamia) {
+        window.alalamia.setAutoStart(autoStart);
+        window.alalamia.setMinimizeToTray(minimize);
+      }
+      toast('تم الحفظ', 'ok');
+    }
+    catch (error) { toast(error.message, 'error'); }
+  };
+  $('#password-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.target).entries());
+    try { await api('/api/auth/change-password', { method: 'POST', body: data }); toast('تم تغيير كلمة المرور، سجّل الدخول مجددًا', 'ok'); setTimeout(logout, 900); }
+    catch (error) { toast(error.message, 'error'); }
+  };
+}
+
+function debounce(fn, wait) {
+  let timer;
+  return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), wait); };
+}
+
+const RENDERERS = {
+  dashboard: renderDashboard,
+  conversations: renderConversations,
+  customers: renderCustomers,
+  employees: renderEmployees,
+  roles: renderRoles,
+  channels: renderChannels,
+  whatsapp: renderWhatsapp,
+  campaigns: renderCampaigns,
+  ai: renderAI,
+  knowledge: renderKnowledge,
+  connection: renderConnection,
+  logs: renderLogs,
+  reports: renderReports,
+  backup: renderBackup,
+  settings: renderSettings
+};
+
+window.navigate = navigate;
+window.checkBridge = checkBridge;
+boot();

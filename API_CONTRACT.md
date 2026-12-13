@@ -1,0 +1,103 @@
+# عقد API — الإصدار v1
+
+## 1. جسر Laravel
+
+- **Base URL:** `https://alalamia.shop/ai-agent-bridge.php`
+- **النقل:** HTTPS فقط، `POST`، `Content-Type: application/json`.
+- **الإصدار:** query `v=v1` (افتراضي v1).
+- **الحد الأقصى للحجم:** 1 MiB.
+- **الاستجابة:** JSON دائمًا.
+
+### التوقيع
+
+كل طلب موقّع بـ HMAC-SHA256. النص القانوني:
+
+```
+ALAMIA1
+POST
+{action}
+v1
+{timestamp}
+{nonce}
+{sha256(rawBody)}
+```
+
+الترويسات:
+
+| Header | القيمة |
+|---|---|
+| `X-Alamia-Key-Id` | معرّف المفتاح، مثل `windows-1` |
+| `X-Alamia-Timestamp` | Unix seconds (10 أرقام)، مسموح ±300 ثانية |
+| `X-Alamia-Nonce` | 16–64 حرفًا hex، يُرفض تكراره |
+| `X-Alamia-Signature` | hex HMAC-SHA256 |
+| `X-Alamia-Content-SHA256` | sha256 للجسم الخام |
+| `X-Alamia-Idempotency-Key` | اختياري، 8–128 حرفًا؛ إعادة الطلب تعيد نفس الاستجابة لمدة 10 دقائق |
+| `X-Correlation-Id` | اختياري، يُعاد في الاستجابة |
+
+### الاستجابة الناجحة
+
+```json
+{ "ok": true, "data": {}, "meta": { "api_version": "v1", "bridge_version": "1.0.0", "duration_ms": 12, "server_time": "..." }, "correlation_id": "brg_..." }
+```
+
+### الأخطاء
+
+```json
+{ "ok": false, "error": { "code": "UNAUTHORIZED", "message": "..." }, "correlation_id": "brg_..." }
+```
+
+| HTTP | code | المعنى |
+|---|---|---|
+| 400 | VALIDATION_ERROR | مدخلات غير صالحة |
+| 401 | UNAUTHORIZED / TIMESTAMP_EXPIRED | توقيع أو وقت غير صالح |
+| 403 | HTTPS_REQUIRED / FORBIDDEN | HTTPS أو webhook |
+| 409 | REPLAY_DETECTED | nonce مكرر |
+| 413 | PAYLOAD_TOO_LARGE | الجسم كبير |
+| 422 | VALIDATION_ERROR | مدخلات العملية |
+| 429 | RATE_LIMITED | أكثر من 120 طلبًا/دقيقة لكل مفتاح |
+| 500 | INTERNAL_ERROR | خطأ داخلي |
+| 501 | IDENTITY_REQUIRED | وظيفة تتطلب هوية |
+| 503 | BRIDGE_NOT_CONFIGURED / UPSTREAM_UNAVAILABLE | سر غير مضبوط أو خدمة غير متاحة |
+
+### الإجراءات
+
+| action | المعاملات | يعيد |
+|---|---|---|
+| `health` | — | app, laravel, php, locale, guest_checkout |
+| `capabilities` | — | services, actions |
+| `products.search` | `query` (مطلوب), `category`, `brand`, `store`, `attributes`, `limit` 1–20, `max_price`, `currency_code`, `has_variation`, `sort` | `{total, products}` |
+| `products.get` | `id` | `{product}` |
+| `products.similar` | `id`, `limit` | `{total, products}` |
+| `catalog.categories` | — | `{categories}` |
+| `catalog.vendors` | `query`, `limit` | `{vendors}` |
+| `catalog.brands` | `query`, `limit` | `{brands}` |
+| `catalog.offers` | `type`: offers/flash/featured, `query`, `max_price`, `limit` | `{type,total,products}` |
+| `cart.create` | — | `{guest_id}` |
+| `cart.get` | `guest_id` | `{items,count,subtotal,minimum_order_blocked}` |
+| `cart.add` | `guest_id`, `product_id`, `quantity`, `color`, `options`, `variations`, `buy_now` | `{result,cart,minimum_order_blocked}` |
+| `cart.update` | `guest_id`, `item_id`, `quantity` | `{result,cart}` |
+| `cart.remove` | `guest_id`, `item_id` | `{removed,cart}` |
+| `checkout.link` | `guest_id` | `{result,checkout_url,expires_at}` |
+| `orders.status` | — | 501 مؤقتًا (يتطلب هوية) |
+
+`cart.open` استثناء: طلب **GET** بتوكن موقّع قصير العمر، يعيّن جلسة الضيف ثم يحوّل إلى `checkout-details`. لا يحتاج HMAC لأنه رابط يفتح في متصفح العميل.
+
+## 2. واجهة Windows المحلية
+
+- **Base URL:** `http://127.0.0.1:{port}` افتراضيًا 4711.
+- **المصادقة:** `Authorization: Bearer <session token>`؛ كلمة المرور scrypt، الجلسات مخزنة كـ SHA-256 في SQLite.
+- **الردود:** `{ok:true,data}` أو `{ok:false,error:{code,message}}`.
+- **WebSocket:** `/ws?token=...` للأحداث `message.created`, `conversation.updated`, إلخ.
+- **المسارات:** `/api/auth/*`, `/api/stats`, `/api/conversations*`, `/api/customers*`, `/api/employees*`, `/api/roles`, `/api/channels*`, `/api/ai/*`, `/api/store/*`, `/api/knowledge/*`, `/api/settings/*`, `/api/bridge/*`, `/api/logs`, `/api/reports/summary`, `/api/backups*`, `/api/tasks`, `/health`.
+- **Webhook WhatsApp:** `GET/POST /webhooks/whatsapp` مع التحقق من `verifyToken` وتوقيع `X-Hub-Signature-256`.
+
+### رموز أخطاء Windows
+
+`VALIDATION_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `UPSTREAM_UNAVAILABLE`, `UPSTREAM_AUTH_ERROR`, `UPSTREAM_TIMEOUT`, `BRIDGE_DISABLED`, `BRIDGE_REPLAY_DETECTED`, `BRIDGE_NOT_CONFIGURED`, `INTERNAL_ERROR`.
+
+## 3. سياسة إعادة المحاولة
+
+- محاولات افتراضية 3، تأخير أسّي 500ms مع jitter.
+- يعاد فقط على 408/429/5xx وأخطاء الشبكة.
+- `Idempotency-Key` ثابت عبر المحاولات لمنع تكرار عمليات السلة.
+- مهلة افتراضية 20 ثانية.

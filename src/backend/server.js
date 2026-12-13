@@ -1,0 +1,343 @@
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { URL } = require('url');
+const { WebSocketServer } = require('ws');
+const { PERMISSIONS } = require('../shared/permissions');
+const { AppError, ERROR_CODES, badRequest, unauthorized, notFound } = require('../shared/errors');
+const { APP_VERSION } = require('../shared/constants');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon'
+};
+
+function createApiServer({ config, db, services, logs, events }) {
+  const dashboardDir = path.join(__dirname, '..', 'dashboard');
+  const clients = new Set();
+
+  const routes = [];
+  const route = (method, pattern, permission, handler) => routes.push({ method, pattern, permission, handler });
+
+  route('GET', /^\/health$/, null, () => ({
+    status: 'ok',
+    app: 'Alalamia AI Commerce System',
+    version: APP_VERSION,
+    time: new Date().toISOString(),
+    bridgeConfigured: !!services.admin.getStoreSecret()
+  }));
+
+  route('POST', /^\/api\/auth\/login$/, null, ({ body, req }) => {
+    return services.auth.login(body.username, body.password, { ip: req.socket.remoteAddress });
+  });
+  route('POST', /^\/api\/auth\/logout$/, null, ({ employee, token }) => {
+    services.auth.logout(token);
+    return { ok: true };
+  });
+  route('GET', /^\/api\/auth\/me$/, null, ({ employee }) => ({ user: employee, permissions: services.auth.permissionsFor(employee) }));
+  route('POST', /^\/api\/auth\/change-password$/, null, ({ employee, body }) => {
+    services.auth.changePassword(employee.id, body.currentPassword, body.newPassword);
+    return { ok: true };
+  });
+
+  route('GET', /^\/api\/stats$/, PERMISSIONS.DASHBOARD_VIEW, () => ({
+    ...services.messaging.stats(),
+    bridge: services.bridgeStatus(),
+    knowledge: services.store.knowledgeStatus(),
+    tasks: services.tasks.list(5)
+  }));
+
+  route('GET', /^\/api\/conversations$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => {
+    return services.messaging.listConversations({
+      status: query.status, assigneeId: query.assignee, q: query.q,
+      limit: query.limit || 50, offset: query.offset || 0
+    });
+  });
+  route('POST', /^\/api\/conversations$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ body }) => {
+    return services.channelManager.handleInbound({
+      channelId: body.channelId || null, phone: body.phone || `local-${Date.now()}`,
+      name: body.name || 'عميل محلي', text: body.text, autoReply: body.autoReply !== false
+    });
+  });
+  route('GET', /^\/api\/conversations\/(\d+)$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ params }) => services.messaging.getConversation(Number(params[0])));
+  route('POST', /^\/api\/conversations\/(\d+)\/messages$/, PERMISSIONS.CONVERSATIONS_REPLY, async ({ params, body, employee }) => {
+    return services.channelManager.sendFromEmployee(Number(params[0]), employee, body.text);
+  });
+  route('POST', /^\/api\/conversations\/(\d+)\/inbound$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body }) => {
+    const conversation = services.messaging.getConversation(Number(params[0]));
+    return services.channelManager.handleInbound({
+      channelId: conversation.channelId, phone: conversation.customerPhone,
+      name: conversation.customer?.name, text: body.text, autoReply: body.autoReply !== false
+    });
+  });
+  route('POST', /^\/api\/conversations\/(\d+)\/assign$/, PERMISSIONS.CONVERSATIONS_ASSIGN, ({ params, body }) => services.messaging.assign(Number(params[0]), body.employeeId ? Number(body.employeeId) : null));
+  route('POST', /^\/api\/conversations\/(\d+)\/status$/, PERMISSIONS.CONVERSATIONS_CLOSE, ({ params, body }) => services.messaging.setStatus(Number(params[0]), body.status));
+  route('POST', /^\/api\/conversations\/(\d+)\/ai$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.messaging.setAiEnabled(Number(params[0]), !!body.enabled));
+  route('POST', /^\/api\/conversations\/(\d+)\/handoff$/, PERMISSIONS.CONVERSATIONS_ASSIGN, ({ params, body }) => services.messaging.handoff(Number(params[0]), body.reason || 'طلب من الموظف'));
+
+  route('GET', /^\/api\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.messaging.listCustomers({ q: query.q, limit: query.limit || 100, offset: query.offset || 0 }));
+  route('GET', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.messaging.getCustomer(Number(params[0])));
+  route('PATCH', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params, body }) => services.messaging.updateCustomer(Number(params[0]), body));
+
+  route('GET', /^\/api\/employees$/, PERMISSIONS.EMPLOYEES_VIEW, () => ({ items: services.admin.listEmployees() }));
+  route('POST', /^\/api\/employees$/, PERMISSIONS.EMPLOYEES_MANAGE, ({ body, employee }) => services.admin.createEmployee(body, employee));
+  route('PATCH', /^\/api\/employees\/(\d+)$/, PERMISSIONS.EMPLOYEES_MANAGE, ({ params, body, employee }) => services.admin.updateEmployee(Number(params[0]), body, employee));
+  route('POST', /^\/api\/employees\/(\d+)\/reset-password$/, PERMISSIONS.EMPLOYEES_MANAGE, ({ params, employee }) => services.admin.resetPassword(Number(params[0]), employee));
+  route('GET', /^\/api\/roles$/, PERMISSIONS.EMPLOYEES_VIEW, () => ({ items: services.admin.roles() }));
+
+  route('GET', /^\/api\/channels$/, PERMISSIONS.CHANNELS_VIEW, () => ({ items: services.channels.listChannels() }));
+  route('POST', /^\/api\/channels$/, PERMISSIONS.CHANNELS_MANAGE, ({ body }) => services.channels.createChannel(body));
+  route('PATCH', /^\/api\/channels\/accounts\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.updateAccount(Number(params[0]), body));
+  route('DELETE', /^\/api\/channels\/accounts\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteAccount(Number(params[0])); return { ok: true }; });
+  route('PATCH', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.updateChannel(Number(params[0]), body));
+  route('DELETE', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteChannel(Number(params[0])); return { ok: true }; });
+  route('POST', /^\/api\/channels\/(\d+)\/test$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => services.channels.testChannel(Number(params[0])));
+  route('POST', /^\/api\/channels\/(\d+)\/accounts$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.addAccount(Number(params[0]), body));
+
+  route('GET', /^\/api\/ai\/providers$/, PERMISSIONS.AI_VIEW, () => ({ items: services.admin.listAiProviders() }));
+  route('POST', /^\/api\/ai\/providers$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.admin.saveAiProvider(body));
+  route('DELETE', /^\/api\/ai\/providers\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => { services.admin.deleteAiProvider(Number(params[0])); return { ok: true }; });
+  route('POST', /^\/api\/ai\/test$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.agent.testProvider(body.providerId));
+  route('POST', /^\/api\/ai\/preview$/, PERMISSIONS.AI_MANAGE, async ({ body }) => {
+    let conversationId = Number(body.conversationId) || null;
+    if (!conversationId) {
+      const customer = services.messaging.upsertCustomer({ name: 'معاينة', phone: `preview-${Date.now()}`, channelId: null });
+      const conversation = services.messaging.findOrCreateConversation({ customerId: customer.id, channelId: null, subject: 'معاينة' });
+      conversationId = conversation.id;
+    }
+    return services.agent.generateReply(conversationId, body.text || 'مرحبًا');
+  });
+
+  route('GET', /^\/api\/store\/health$/, PERMISSIONS.STORE_VIEW, () => services.store.health());
+  route('GET', /^\/api\/store\/capabilities$/, PERMISSIONS.STORE_VIEW, () => services.bridge.capabilities());
+  route('GET', /^\/api\/store\/products\/search$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.store.searchProducts({
+    query: query.q || query.query || '', category: query.category, brand: query.brand, store: query.store,
+    limit: Number(query.limit) || 10, max_price: query.max_price ? Number(query.max_price) : undefined,
+    currency_code: query.currency_code, sort: query.sort
+  }));
+  route('GET', /^\/api\/store\/products\/(\d+)$/, PERMISSIONS.STORE_VIEW, ({ params }) => services.store.getProduct(Number(params[0])));
+  route('GET', /^\/api\/store\/products\/(\d+)\/similar$/, PERMISSIONS.STORE_VIEW, ({ params, query }) => services.store.similarProducts(Number(params[0]), Number(query.limit) || 5));
+  route('GET', /^\/api\/store\/categories$/, PERMISSIONS.STORE_VIEW, () => services.store.listCategories());
+  route('GET', /^\/api\/store\/brands$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.store.listBrands(query.q, Number(query.limit) || 15));
+  route('GET', /^\/api\/store\/vendors$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.store.listVendors(query.q, Number(query.limit) || 10));
+  route('GET', /^\/api\/store\/offers$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.store.listOffers({ type: query.type || 'offers', query: query.q, limit: Number(query.limit) || 5 }));
+
+  route('GET', /^\/api\/knowledge\/status$/, PERMISSIONS.KNOWLEDGE_VIEW, () => services.store.knowledgeStatus());
+  route('POST', /^\/api\/knowledge\/sync$/, PERMISSIONS.KNOWLEDGE_SYNC, () => services.store.syncKnowledge());
+  route('GET', /^\/api\/knowledge\/(categories|brands|vendors)$/, PERMISSIONS.KNOWLEDGE_VIEW, ({ params, query }) => {
+    const type = { categories: 'category', brands: 'brand', vendors: 'vendor' }[params[0]];
+    return { items: services.store.searchKnowledge(type, query.q, Number(query.limit) || 100) };
+  });
+
+  route('GET', /^\/api\/settings\/general$/, PERMISSIONS.SETTINGS_VIEW, () => services.admin.getGeneralSettings());
+  route('PUT', /^\/api\/settings\/general$/, PERMISSIONS.SETTINGS_MANAGE, ({ body }) => {
+    const settings = services.admin.updateGeneralSettings(body);
+    services.onGeneralSettings?.(settings);
+    return settings;
+  });
+  route('GET', /^\/api\/settings\/connection$/, PERMISSIONS.SETTINGS_VIEW, () => services.admin.getConnectionSettings());
+  route('PUT', /^\/api\/settings\/connection$/, PERMISSIONS.SETTINGS_MANAGE, ({ body }) => services.admin.updateConnectionSettings(body));
+
+  route('GET', /^\/api\/bridge\/status$/, PERMISSIONS.SETTINGS_VIEW, () => services.bridgeStatus());
+  route('POST', /^\/api\/bridge\/check$/, PERMISSIONS.SETTINGS_VIEW, () => services.store.health());
+
+  route('GET', /^\/api\/logs$/, PERMISSIONS.LOGS_VIEW, ({ query }) => services.admin.listLogs({
+    level: query.level, source: query.source, limit: Number(query.limit) || 100, offset: Number(query.offset) || 0
+  }));
+  route('GET', /^\/api\/reports\/summary$/, PERMISSIONS.REPORTS_VIEW, ({ query }) => services.admin.reportSummary(Math.min(90, Math.max(1, Number(query.days) || 7))));
+
+  route('GET', /^\/api\/backups$/, PERMISSIONS.BACKUP_VIEW, () => ({ items: services.backup.listBackups() }));
+  route('POST', /^\/api\/backups$/, PERMISSIONS.BACKUP_MANAGE, () => services.backup.createBackup('manual'));
+  route('POST', /^\/api\/backups\/(\d+)\/restore$/, PERMISSIONS.BACKUP_MANAGE, ({ params }) => {
+    const row = services.backup.listBackups().find((b) => b.id === Number(params[0]));
+    if (!row) throw notFound('النسخة غير موجودة');
+    return services.backup.restoreBackup(row.filename);
+  });
+  route('DELETE', /^\/api\/backups\/(\d+)$/, PERMISSIONS.BACKUP_MANAGE, ({ params }) => { services.backup.deleteBackup(Number(params[0])); return { ok: true }; });
+
+  route('GET', /^\/api\/tasks$/, PERMISSIONS.LOGS_VIEW, ({ query }) => ({ items: services.tasks.list(Number(query.limit) || 50) }));
+
+  route('GET', /^\/webhooks\/whatsapp$/, null, ({ query, res }) => {
+    const channel = findWhatsAppChannel(query.get('phone_number_id'));
+    const challenge = query.get('hub.challenge') || '';
+    if (query.get('hub.mode') === 'subscribe' && channel && channel.config?.verifyToken === query.get('hub.verify_token')) {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end(challenge);
+      return undefined;
+    }
+    throw new AppError(ERROR_CODES.FORBIDDEN, 'فشل التحقق من Webhook', 403);
+  });
+  route('POST', /^\/webhooks\/whatsapp$/, null, async ({ req, rawBody }) => {
+    const payload = JSON.parse(rawBody || '{}');
+    const phoneNumberId = payload?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
+    const channel = findWhatsAppChannel(phoneNumberId);
+    if (!channel) throw notFound('القناة غير معروفة');
+    const signature = req.headers['x-hub-signature-256'];
+    if (channel.config?.appSecret && !services.channels.verifyWebhookSignature(rawBody, signature, channel.config.appSecret)) {
+      throw new AppError(ERROR_CODES.FORBIDDEN, 'توقيع Webhook غير صالح', 403);
+    }
+    const messages = services.channels.parseWhatsAppWebhook(payload);
+    for (const message of messages) {
+      await services.channelManager.handleInbound({
+        channelId: channel.id, phone: message.from, name: message.name, text: message.text,
+        meta: { providerMessageId: message.providerMessageId, source: 'whatsapp_cloud' }
+      });
+    }
+    return { received: messages.length };
+  });
+
+  function findWhatsAppChannel(phoneNumberId) {
+    if (!phoneNumberId) return null;
+    return services.channels.listChannels().find((c) => c.type === 'whatsapp_cloud' && c.config?.phoneNumberId === String(phoneNumberId)) || null;
+  }
+
+  function authenticate(req) {
+    const header = req.headers.authorization || '';
+    const match = header.match(/^Bearer\s+(.+)$/i);
+    return match ? services.auth.authenticate(match[1]) : null;
+  }
+
+  async function handle(req, res) {
+    const started = Date.now();
+    let url;
+    try {
+      url = new URL(req.url, 'http://127.0.0.1');
+    } catch {
+      return sendJson(res, 400, { ok: false, error: { code: 'BAD_REQUEST', message: 'طلب غير صالح' } });
+    }
+
+    if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/webhooks/') && url.pathname !== '/health') {
+      return serveStatic(url.pathname, res);
+    }
+
+    let body = {};
+    let rawBody = '';
+    try {
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+        const length = Number(req.headers['content-length'] || 0);
+        if (length > config.server.maxBodyBytes) throw new AppError('PAYLOAD_TOO_LARGE', 'حجم الطلب كبير', 413);
+        rawBody = await readBody(req, config.server.maxBodyBytes);
+        if (rawBody) {
+          try { body = JSON.parse(rawBody); } catch { throw badRequest('JSON غير صالح'); }
+        }
+      }
+    } catch (error) {
+      return handleError(error, req, res);
+    }
+
+    for (const entry of routes) {
+      if (entry.method !== req.method) continue;
+      const match = entry.pattern.exec(url.pathname);
+      if (!match) continue;
+      try {
+        let employee = null;
+        let token = null;
+        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname.startsWith('/webhooks/');
+        if (!isPublic) {
+          const header = req.headers.authorization || '';
+          const tokenMatch = header.match(/^Bearer\s+(.+)$/i);
+          token = tokenMatch ? tokenMatch[1] : null;
+          employee = authenticate(req);
+          if (!employee) throw unauthorized();
+          if (entry.permission) services.auth.requirePermission(employee, entry.permission);
+        }
+        const result = await entry.handler({ params: match.slice(1), query: url.searchParams, body, employee, token, req, res, rawBody });
+        if (res.headersSent) return;
+        if (result !== undefined) return sendJson(res, 200, { ok: true, data: result });
+        return sendJson(res, 200, { ok: true });
+      } catch (error) {
+        return handleError(error, req, res, { employee: null, path: url.pathname, duration: Date.now() - started });
+      }
+    }
+    return sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: 'المسار غير موجود' } });
+  }
+
+  function handleError(error, req, res, meta = {}) {
+    const status = error instanceof AppError ? error.status : 500;
+    const code = error instanceof AppError ? error.code : 'INTERNAL_ERROR';
+    const message = error instanceof AppError ? error.message : 'خطأ داخلي في الخادم';
+    if (status >= 500) {
+      logs.error('server', 'خطأ في الطلب', { path: req.url, error: error.message, stack: error.stack?.split('\n').slice(0, 4) });
+    } else {
+      logs.warn('server', 'طلب مرفوض', { path: req.url, code, message });
+    }
+    if (res.headersSent) return;
+    return sendJson(res, status, { ok: false, error: { code, message, details: error.details || null }, path: req.url });
+  }
+
+  function sendJson(res, status, payload) {
+    const data = JSON.stringify(payload);
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(data), 'Cache-Control': 'no-store' });
+    res.end(data);
+  }
+
+  function serveStatic(pathname, res) {
+    const file = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    const full = path.join(dashboardDir, file);
+    if (!full.startsWith(dashboardDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Not found');
+    }
+    const ext = path.extname(full);
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    return fs.createReadStream(full).pipe(res);
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((error) => handleError(error, req, res));
+  });
+
+  const wss = new WebSocketServer({ server, path: '/ws' });
+  wss.on('connection', (ws, req) => {
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const token = url.searchParams.get('token');
+      const employee = services.auth.authenticate(token);
+      ws.employee = employee;
+      clients.add(ws);
+      ws.send(JSON.stringify({ event: 'hello', data: { user: employee.name, time: new Date().toISOString() } }));
+      ws.on('close', () => clients.delete(ws));
+      ws.on('error', () => clients.delete(ws));
+    } catch {
+      ws.close(1008, 'Unauthorized');
+    }
+  });
+
+  events.on('broadcast', (event, data) => {
+    for (const ws of clients) {
+      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ event, data }));
+    }
+  });
+
+  return { server, wss, listen: (port, host) => new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => resolve(server.address()));
+  }), close: () => { for (const ws of clients) ws.close(); wss.close(); server.close(); } };
+}
+
+function readBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new AppError('PAYLOAD_TOO_LARGE', 'حجم الطلب كبير', 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+module.exports = { createApiServer };

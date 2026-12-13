@@ -1,0 +1,66 @@
+'use strict';
+
+const { now } = require('../backend/db');
+
+function createChannelManager({ db, channels, messaging, agent, logs, events }) {
+  async function handleInbound({ channelId, phone, name, text, meta, autoReply = true }) {
+    const { conversation, message, customer } = messaging.inbound({ channelId, phone, name, text, meta });
+    events.emit('conversation.updated', { conversationId: conversation.id });
+
+    const fresh = messaging.getConversation(conversation.id);
+    if (!autoReply || !fresh.aiEnabled || fresh.status === 'pending' || fresh.status === 'assigned') {
+      return { conversation, message, replied: false };
+    }
+
+    try {
+      const result = await agent.generateReply(conversation.id, text);
+      const saved = messaging.addMessage(conversation.id, 'assistant', result.text, {
+        provider: result.provider,
+        products: result.products || [],
+        checkoutUrl: result.checkoutUrl || null,
+        usage: result.usage || null
+      });
+      const channel = channels.getChannel(channelId);
+      let delivery = { sent: false };
+      if (channel && channel.type !== 'manual') {
+        try {
+          delivery = await channels.sendText(channel, phone, result.text);
+        } catch (error) {
+          logs.error('channels', 'تعذر إرسال رد المساعد إلى القناة', { error: error.message, conversationId: conversation.id });
+        }
+      } else {
+        delivery = { sent: true, provider: 'dashboard' };
+      }
+      events.emit('message.created', { conversationId: conversation.id, id: saved.id, role: 'assistant' });
+      return { conversation, message, reply: saved, replied: true, delivery, provider: result.provider };
+    } catch (error) {
+      logs.error('ai', 'فشل توليد رد المساعد', { error: error.message, conversationId: conversation.id });
+      messaging.addMessage(conversation.id, 'system', 'تعذر توليد رد آلي. تم تحويل المحادثة لموظف.');
+      messaging.handoff(conversation.id, 'فشل المحرك الآلي');
+      return { conversation, message, replied: false, error: error.message };
+    }
+  }
+
+  async function sendFromEmployee(conversationId, employee, text) {
+    const conversation = messaging.getConversation(conversationId);
+    if (!conversation.channelId) {
+      const saved = messaging.addMessage(conversationId, 'employee', text, { employeeId: employee.id });
+      return { message: saved, delivery: { sent: true, provider: 'dashboard' } };
+    }
+    const channel = channels.getChannel(conversation.channelId);
+    let delivery = { sent: true, provider: 'dashboard' };
+    if (channel && channel.type !== 'manual') {
+      delivery = await channels.sendText(channel, conversation.customerPhone, text);
+    }
+    const saved = messaging.addMessage(conversationId, 'employee', text, {
+      employeeId: employee.id, employeeName: employee.name, delivery
+    });
+    db.run('UPDATE conversations SET assignee_id = COALESCE(assignee_id, ?) WHERE id = ?', [employee.id, conversationId]);
+    events.emit('message.created', { conversationId, id: saved.id, role: 'employee' });
+    return { message: saved, delivery };
+  }
+
+  return { handleInbound, sendFromEmployee };
+}
+
+module.exports = { createChannelManager };

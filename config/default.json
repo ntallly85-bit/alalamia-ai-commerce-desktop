@@ -1,0 +1,36 @@
+{
+  "app": {
+    "name": "Alalamia AI Commerce System",
+    "version": "1.0.0",
+    "language": "ar",
+    "autoStart": false,
+    "minimizeToTray": true
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 4711,
+    "sessionHours": 12,
+    "maxBodyBytes": 1048576
+  },
+  "store": {
+    "baseUrl": "https://alalamia.shop/ai-agent-bridge.php",
+    "apiVersion": "v1",
+    "keyId": "windows-1",
+    "timeoutMs": 20000,
+    "retry": { "attempts": 3, "baseDelayMs": 500 },
+    "healthIntervalSec": 120
+  },
+  "ai": {
+    "enabled": true,
+    "provider": "auto",
+    "maxIterations": 6,
+    "maxContextMessages": 24,
+    "temperature": 0.3
+  },
+  "maintenance": {
+    "backupIntervalHours": 24,
+    "backupKeep": 14,
+    "logRetentionDays": 30,
+    "taskPollMs": 5000
+  }
+}

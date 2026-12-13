@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>العالمية | نظام التجارة الذكي</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="login-screen" class="login-screen">
+  <div class="login-card">
+    <div class="brand-mark">ع</div>
+    <h1>نظام العالمية للتجارة الذكي</h1>
+    <p class="muted">سجّل الدخول للوصول إلى لوحة التحكم</p>
+    <form id="login-form">
+      <label>اسم المستخدم<input id="login-username" autocomplete="username" required></label>
+      <label>كلمة المرور<input id="login-password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="btn primary block">تسجيل الدخول</button>
+      <p id="login-error" class="error-text"></p>
+    </form>
+    <p class="hint">أول تشغيل: بيانات الدخول المؤقتة في ملف INITIAL_ADMIN_PASSWORD.txt داخل مجلد بيانات البرنامج.</p>
+  </div>
+</div>
+
+<div id="app" class="app hidden">
+  <aside class="sidebar">
+    <div class="sidebar-brand"><span class="brand-mark small">ع</span><div><strong>العالمية</strong><small>AI Commerce</small></div></div>
+    <nav id="nav">
+      <button data-view="dashboard" class="nav-item active"><span>▦</span> لوحة الإحصائيات</button>
+      <button data-view="conversations" class="nav-item"><span>💬</span> المحادثات</button>
+      <button data-view="customers" class="nav-item"><span>👥</span> العملاء</button>
+      <button data-view="employees" class="nav-item" data-perm="employees.view"><span>🧑‍💼</span> الموظفون</button>
+      <button data-view="roles" class="nav-item" data-perm="employees.view"><span>🔐</span> الصلاحيات</button>
+      <button data-view="channels" class="nav-item" data-perm="channels.view"><span>📡</span> القنوات</button>
+      <button data-view="whatsapp" class="nav-item" data-perm="channels.view"><span>📱</span> حسابات واتساب</button>
+      <button data-view="campaigns" class="nav-item"><span>📣</span> الحملات</button>
+      <button data-view="ai" class="nav-item" data-perm="ai.view"><span>🤖</span> إعدادات الذكاء</button>
+      <button data-view="knowledge" class="nav-item" data-perm="knowledge.view"><span>📚</span> معرفة المتجر</button>
+      <button data-view="connection" class="nav-item" data-perm="settings.view"><span>🔌</span> الاتصال والجسر</button>
+      <button data-view="logs" class="nav-item" data-perm="logs.view"><span>🧾</span> سجل الأخطاء</button>
+      <button data-view="reports" class="nav-item" data-perm="reports.view"><span>📊</span> التقارير</button>
+      <button data-view="backup" class="nav-item" data-perm="backup.view"><span>💾</span> النسخ الاحتياطي</button>
+      <button data-view="settings" class="nav-item"><span>⚙️</span> الإعدادات</button>
+    </nav>
+    <div class="sidebar-footer">
+      <div id="bridge-pill" class="status-pill off">الجسر: غير مهيأ</div>
+      <small id="app-version"></small>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h2 id="view-title">لوحة الإحصائيات</h2>
+        <p id="view-subtitle" class="muted"></p>
+      </div>
+      <div class="topbar-actions">
+        <span id="ws-status" class="status-pill off">غير متصل</span>
+        <div class="user-chip"><span id="user-name"></span><small id="user-role"></small></div>
+        <button id="logout-btn" class="btn ghost">خروج</button>
+      </div>
+    </header>
+    <section id="content" class="content"></section>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

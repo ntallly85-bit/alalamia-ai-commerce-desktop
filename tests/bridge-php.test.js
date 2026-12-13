@@ -1,0 +1,89 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { spawn, execSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+let phpAvailable = true;
+try { execSync('php -v', { stdio: 'ignore' }); } catch { phpAvailable = false; }
+
+function sign(action, body, { timestamp, nonce, secret = 'test-secret-1234567890', keyId = 'windows-1' }) {
+  const ts = timestamp || String(Math.floor(Date.now() / 1000));
+  const n = nonce || crypto.randomBytes(16).toString('hex');
+  const bodyHash = crypto.createHash('sha256').update(body).digest('hex');
+  const canonical = ['ALAMIA1', 'POST', action, 'v1', ts, n, bodyHash].join('\n');
+  const signature = crypto.createHmac('sha256', secret).update(canonical).digest('hex');
+  return { ts, n, bodyHash, signature, keyId };
+}
+
+async function request(port, action, payload = {}, options = {}) {
+  const body = JSON.stringify(payload);
+  const signed = sign(action, body, options);
+  const res = await fetch(`http://127.0.0.1:${port}/ai-agent-bridge.php?action=${action}&v=v1`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Alamia-Key-Id': signed.keyId,
+      'X-Alamia-Timestamp': signed.ts,
+      'X-Alamia-Nonce': signed.n,
+      'X-Alamia-Signature': signed.signature,
+      'X-Alamia-Content-SHA256': signed.bodyHash,
+      'X-Alamia-Idempotency-Key': options.idempotencyKey || ''
+    },
+    body
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* ignore */ }
+  return { status: res.status, json, headers: res.headers, text };
+}
+
+test('PHP bridge enforces HMAC, replay protection and idempotency', { skip: !phpAvailable }, async (t) => {
+  const port = 8127;
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-bridge-cache-'));
+  const child = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', path.join(root, 'bridge')], {
+    env: {
+      ...process.env,
+      ALAMIA_BRIDGE_TEST: '1',
+      ALAMIA_BRIDGE_SECRET: 'test-secret-1234567890',
+      ALAMIA_BRIDGE_KEY_ID: 'windows-1',
+      ALAMIA_BRIDGE_ALLOW_HTTP: '1',
+      ALAMIA_BRIDGE_CACHE_DIR: cacheDir
+    },
+    stdio: 'ignore'
+  });
+  t.after(() => child.kill());
+  await new Promise((resolve) => setTimeout(resolve, 700));
+
+  const health = await request(port, 'health');
+  assert.equal(health.status, 200);
+  assert.equal(health.json.ok, true);
+  assert.equal(health.json.data.mode, 'test');
+
+  const bad = await request(port, 'health', {}, { secret: 'wrong-secret-000000000' });
+  assert.equal(bad.status, 401);
+  assert.equal(bad.json.error.code, 'UNAUTHORIZED');
+
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const first = await request(port, 'products.search', { query: 'هاتف' }, { nonce });
+  assert.equal(first.status, 200);
+  const replay = await request(port, 'products.search', { query: 'هاتف' }, { nonce });
+  assert.equal(replay.status, 409);
+  assert.equal(replay.json.error.code, 'REPLAY_DETECTED');
+
+  const expired = await request(port, 'health', {}, { timestamp: String(Math.floor(Date.now() / 1000) - 1000) });
+  assert.equal(expired.status, 401);
+  assert.equal(expired.json.error.code, 'TIMESTAMP_EXPIRED');
+
+  const idem = `idem_test_${Date.now()}`;
+  const one = await request(port, 'health', {}, { idempotencyKey: idem });
+  assert.equal(one.status, 200);
+  const two = await request(port, 'health', {}, { idempotencyKey: idem });
+  assert.equal(two.status, 200);
+  assert.equal(two.headers.get('x-alamia-idempotent-replay'), '1');
+});

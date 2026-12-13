@@ -1,0 +1,98 @@
+'use strict';
+
+const EventEmitter = require('events');
+const path = require('path');
+const { Database } = require('./db');
+const { loadConfig } = require('./config');
+const security = require('./security');
+const { createLogService } = require('./services/logs');
+const { createAuthService } = require('./services/auth');
+const { createAdminService } = require('./services/admin');
+const { createMessagingService } = require('./services/messaging');
+const { createChannelsService } = require('./services/channels');
+const { createBackupService, createTaskService } = require('./services/backup');
+const { createStoreService } = require('./services/store');
+const { BridgeClient } = require('../store-integration/bridge-client');
+const { createAgent } = require('../ai-engine/agent');
+const { createChannelManager } = require('../channels/manager');
+const { createApiServer } = require('./server');
+const { createBackground } = require('./background');
+
+async function start({ dataDir, port } = {}) {
+  const root = path.join(__dirname, '..', '..');
+  const resolvedDataDir = dataDir || path.join(root, 'data');
+  const config = loadConfig({ dataDir: resolvedDataDir, defaultsPath: path.join(root, 'config', 'default.json') });
+  const db = await new Database(resolvedDataDir).init();
+  const key = security.loadMachineKey(resolvedDataDir);
+  const logs = createLogService({ db, retentionDays: config.maintenance.logRetentionDays });
+
+  const events = new EventEmitter();
+  events.setMaxListeners(50);
+  const rawEmit = events.emit.bind(events);
+  events.emit = (name, payload) => {
+    rawEmit(name, payload);
+    if (name !== 'broadcast') rawEmit('broadcast', name, payload);
+    return true;
+  };
+
+  const tasks = createTaskService({ db, logs });
+  const auth = createAuthService({ db, config, logs, events });
+  const admin = createAdminService({ db, config, key, logs, events });
+  const messaging = createMessagingService({ db, logs, events });
+  const channels = createChannelsService({ db, key, logs, events });
+  const backup = createBackupService({ db, dataDir: resolvedDataDir, logs });
+
+  const bridge = new BridgeClient({
+    getConfig: () => {
+      const connection = admin.getConnectionSettings();
+      return { ...connection, secret: admin.getStoreSecret() };
+    },
+    logs
+  });
+  const store = createStoreService({ bridge, admin, db, logs });
+  const agent = createAgent({ admin, messaging, store, logs, config });
+  const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
+
+  const services = {
+    db, config, logs, events, tasks, auth, admin, messaging, channels, backup, bridge, store, agent,
+    channelManager,
+    bridgeStatus() {
+      const connection = admin.getConnectionSettings();
+      let last = null;
+      try { last = JSON.parse(db.getSetting('bridge.last_health') || 'null'); } catch { last = null; }
+      return {
+        configured: connection.hasSecret,
+        baseUrl: connection.baseUrl,
+        keyId: connection.keyId,
+        lastHealth: last,
+        lastRequest: bridge.lastHealth
+      };
+    }
+  };
+
+  const api = createApiServer({ config, db, services, logs, events });
+  const background = createBackground({ config, services, logs });
+  services.background = background;
+
+  const listenPort = Number(port || process.env.ALALAMIA_PORT || config.server.port);
+  const listenHost = process.env.ALALAMIA_HOST || config.server.host;
+  const address = await api.listen(listenPort, listenHost);
+  background.start();
+  logs.info('server', 'تشغيل النظام', { port: address.port, version: config.app.version });
+
+  let stopped = false;
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    background.stop();
+    api.close();
+    db.close();
+  }
+
+  process.on('SIGINT', () => { stop(); process.exit(0); });
+  process.on('SIGTERM', () => { stop(); process.exit(0); });
+
+  return { address, config, db, services, api, background, stop };
+}
+
+module.exports = { start };
