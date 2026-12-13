@@ -101,6 +101,9 @@ v1
 - **الجلسات:** `POST /api/auth/sessions/revoke-all` يبطل جميع جلسات الموظف الحالي، بما فيها الجلسة الحالية، ويتطلب تسجيل الدخول من جديد.
 - **المرفقات:** `POST /api/attachments/validate` يتطلب `conversations.reply` ويتحقق من الاسم والنوع والامتداد والحجم، بحد أقصى 10MB، قبل أي مسار رفع مستقبلي.
 - **إصدارات تعليمات AI:** `GET/POST /api/ai/prompts` و`POST /api/ai/prompts/{version}/activate` تتطلب صلاحيات AI المناسبة، وتحتفظ بآخر 20 إصدارًا مع إمكانية الرجوع.
+- **تسجيل Android الأولي:** `POST /api/v1/android/devices/register` مسار عام للتسجيل الأولي، ويُنشئ الجهاز بحالة `pending` دون إصدار اعتماد تشغيل.
+- **إدارة أجهزة Android:** `GET /api/android/devices` و`GET /api/android/devices/{id}` تتطلب `android_devices.view`. ومسارات `approve`, `disable`, `enable`, `revoke` تتطلب `android_devices.manage`.
+- **اعتماد Android:** الموافقة تنشئ اعتمادًا عشوائيًا مستقلًا ويُعرض مرة واحدة في Dashboard. آلية توصيل الاعتماد إلى الجهاز والتحقق من Play Integrity والمزامنة لم تُستكمل بعد.
 
 ### رموز أخطاء Windows
 

@@ -53,6 +53,14 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/auth\/totp\/enable$/, null, ({ employee, body }) => services.auth.enableTotp(employee.id, body.code));
   route('POST', /^\/api\/auth\/totp\/disable$/, null, ({ employee, body }) => services.auth.disableTotp(employee.id, body.code, body.password));
 
+  route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body }) => services.devices.register(body));
+  route('GET', /^\/api\/android\/devices$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ query }) => ({ items: services.devices.list({ status: query.status, approvalStatus: query.approvalStatus }) }));
+  route('GET', /^\/api\/android\/devices\/(\d+)$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ params }) => services.devices.get(Number(params[0])));
+  route('POST', /^\/api\/android\/devices\/(\d+)\/approve$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.approve(Number(params[0]), employee));
+  route('POST', /^\/api\/android\/devices\/(\d+)\/disable$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.setStatus(Number(params[0]), 'disabled', employee));
+  route('POST', /^\/api\/android\/devices\/(\d+)\/enable$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.setStatus(Number(params[0]), 'active', employee));
+  route('POST', /^\/api\/android\/devices\/(\d+)\/revoke$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.revoke(Number(params[0]), employee));
+
   route('GET', /^\/api\/stats$/, PERMISSIONS.DASHBOARD_VIEW, () => ({
     ...services.messaging.stats(),
     bridge: services.bridgeStatus(),
@@ -263,7 +271,7 @@ function createApiServer({ config, db, services, logs, events }) {
       try {
         let employee = null;
         let token = null;
-        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname.startsWith('/webhooks/');
+        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname.startsWith('/webhooks/');
         if (!isPublic) {
           const header = req.headers.authorization || '';
           const tokenMatch = header.match(/^Bearer\s+(.+)$/i);

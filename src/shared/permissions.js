@@ -29,7 +29,9 @@ const PERMISSIONS = Object.freeze({
   LOGS_VIEW: 'logs.view',
   REPORTS_VIEW: 'reports.view',
   BACKUP_VIEW: 'backup.view',
-  BACKUP_MANAGE: 'backup.manage'
+  BACKUP_MANAGE: 'backup.manage',
+  ANDROID_DEVICES_VIEW: 'android_devices.view',
+  ANDROID_DEVICES_MANAGE: 'android_devices.manage'
 });
 
 const ROLE_PERMISSIONS = Object.freeze({

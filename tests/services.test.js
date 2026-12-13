@@ -13,6 +13,7 @@ const { createAdminService } = require('../src/backend/services/admin');
 const { createMessagingService } = require('../src/backend/services/messaging');
 const { createBackupService } = require('../src/backend/services/backup');
 const { createStoreService } = require('../src/backend/services/store');
+const { createDeviceService } = require('../src/backend/services/devices');
 const { validateAttachment } = require('../src/shared/attachments');
 
 const config = { server: { sessionHours: 12 } };
@@ -49,6 +50,24 @@ test('revoking all sessions invalidates every session for the employee', async (
   assert.deepEqual(auth.revokeAllSessions(employee.id), { revoked: true });
   assert.throws(() => auth.authenticate(first.token), /جلسة غير صالحة/);
   assert.throws(() => auth.authenticate(second.token), /جلسة غير صالحة/);
+  db.close();
+});
+
+test('Android device registration waits for approval and supports lifecycle actions', async () => {
+  const { db, logs, events } = await setup();
+  const devices = createDeviceService({ db, logs, events });
+  const pending = devices.register({ deviceUuid: 'android-test-001', deviceName: 'هاتف الاختبار', appVersion: '0.1.0', osVersion: '14' });
+  assert.equal(pending.requiresApproval, true);
+  assert.equal(pending.device.approvalStatus, 'pending');
+  assert.equal(pending.credential, null);
+  const approved = devices.approve(pending.device.id, { id: 1 });
+  assert.match(approved.credential, /^[A-Za-z0-9_-]{30,}$/);
+  assert.equal(approved.device.status, 'active');
+  assert.equal(approved.device.approvalStatus, 'approved');
+  assert.equal(devices.setStatus(pending.device.id, 'disabled', { id: 1 }).status, 'disabled');
+  assert.equal(devices.setStatus(pending.device.id, 'active', { id: 1 }).status, 'active');
+  assert.equal(devices.revoke(pending.device.id, { id: 1 }).status, 'revoked');
+  assert.throws(() => devices.register({ deviceUuid: 'android-test-001', deviceName: 'هاتف الاختبار' }), /مبطل/);
   db.close();
 });
 

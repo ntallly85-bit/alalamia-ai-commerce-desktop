@@ -12,6 +12,7 @@ const { createMessagingService } = require('./services/messaging');
 const { createChannelsService } = require('./services/channels');
 const { createBackupService, createTaskService } = require('./services/backup');
 const { createStoreService } = require('./services/store');
+const { createDeviceService } = require('./services/devices');
 const { BridgeClient } = require('../store-integration/bridge-client');
 const { createAgent } = require('../ai-engine/agent');
 const { createChannelManager } = require('../channels/manager');
@@ -50,11 +51,12 @@ async function start({ dataDir, port } = {}) {
     logs
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
+  const devices = createDeviceService({ db, logs, events });
   const agent = createAgent({ admin, messaging, store, logs, config });
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
 
   const services = {
-    db, config, logs, events, tasks, auth, admin, messaging, channels, backup, bridge, store, agent,
+    db, config, logs, events, tasks, auth, admin, messaging, channels, backup, bridge, store, devices, agent,
     channelManager,
     bridgeStatus() {
       const connection = admin.getConnectionSettings();

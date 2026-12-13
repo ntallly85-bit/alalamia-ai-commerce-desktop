@@ -41,6 +41,23 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   assert.equal(diagnostics.status, 200);
   assert.equal(diagnostics.body.data.status, 'ok');
 
+  const device = await page.evaluate(async () => {
+    const registration = await fetch('/api/v1/android/devices/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceUuid: `e2e-${Date.now()}`, deviceName: 'جهاز E2E', appVersion: '0.1.0', osVersion: '14' })
+    });
+    const registered = await registration.json();
+    const listing = await fetch('/api/android/devices', { headers: { Authorization: `Bearer ${localStorage.getItem('alalamia_token')}` } });
+    return { registrationStatus: registration.status, registered, listingStatus: listing.status, listing: await listing.json() };
+  });
+  assert.equal(device.registrationStatus, 200);
+  assert.equal(device.registered.data.device.approvalStatus, 'pending');
+  assert.equal(device.listingStatus, 200);
+  assert.ok(device.listing.data.items.some((item) => item.id === device.registered.data.device.id));
+  await page.locator('[data-view="android-devices"]').click();
+  await page.locator('#refresh-android-devices').waitFor();
+  assert.equal(await page.locator('#view-title').textContent(), 'أجهزة Android');
+
   await page.locator('[data-view="reports"]').click();
   await page.locator('#report-days').waitFor();
   const downloadPromise = page.waitForEvent('download');

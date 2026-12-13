@@ -1,7 +1,7 @@
 # عقد التكامل المشترك — Alalamia AI Commerce
 
 **الإصدار:** 0.1-draft  
-**الحالة:** مرجع أولي للتنفيذ — لا يُعد تسجيل أجهزة Android متاحًا بعد
+**الحالة:** مرجع أولي للتنفيذ — التسجيل الأولي وإدارة الأجهزة متاحان، بينما مصادقة الجهاز والمزامنة لم تُنفذا بعد
 
 ## 1. الملكية والمعمارية
 
@@ -78,19 +78,29 @@ Authorization: Bearer <session-token>
 - دعم Android يتطلب اعتماد جهاز مستقل وتوثيق أحداثه قبل اعتباره جاهزًا.
 - لا يُعتبر WebSocket الخارجي متاحًا حتى يتم توفير عنوان WSS آمن واختباره.
 
-## 7. واجهات الأجهزة — مخطط غير منفذ
+## 7. واجهات الأجهزة — المرحلة الأولى منفذة جزئيًا
 
-المسارات التالية **مقترحة فقط وليست متاحة حاليًا**:
+تم تنفيذ التسجيل الأولي العام بحالة انتظار الموافقة:
 
-- `POST /api/v1/android/devices/register`
+- `POST /api/v1/android/devices/register` — متاح، يعيد `pending` ولا يصدر اعتمادًا.
+
+وتم تنفيذ مسارات الإدارة المحمية التالية:
+
+- `GET /api/android/devices`
+- `GET /api/android/devices/{id}`
+- `POST /api/android/devices/{id}/approve`
+- `POST /api/android/devices/{id}/disable`
+- `POST /api/android/devices/{id}/enable`
+- `POST /api/android/devices/{id}/revoke`
+
+المسارات التالية مخططة ولم تُنفذ بعد:
+
 - `POST /api/v1/android/devices/{id}/renew`
-- `GET /api/v1/android/devices/{id}`
 - `POST /api/v1/android/devices/{id}/heartbeat`
-- `POST /api/v1/android/devices/{id}/revoke`
 - `GET /api/v1/android/sync`
 - `POST /api/v1/android/sync/ack`
 
-قبل تنفيذها يجب تحديد سياسة قبول الجهاز، والتحقق من هوية التطبيق، وتخزين اعتماد مستقل، وإضافة جدول Migration باسم مثل `android_devices`.
+تُخزن الأجهزة في Migration رقم 3 بجدول `android_devices`. ما زال يلزم تنفيذ مصادقة الجهاز بعد الاعتماد، والتحقق من Play Integrity، وتجديد الاعتماد والمزامنة.
 
 ## 8. الاتصال التلقائي
 

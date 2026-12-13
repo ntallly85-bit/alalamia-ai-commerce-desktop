@@ -153,7 +153,29 @@ const now = () => new Date().toISOString();
 
 const MIGRATIONS = [
   { version: 1, name: 'baseline-and-message-meta-index', sql: 'CREATE INDEX IF NOT EXISTS idx_messages_meta_provider ON messages(meta);' },
-  { version: 2, name: 'employee-totp-fields', sql: 'ALTER TABLE employees ADD COLUMN totp_secret TEXT; ALTER TABLE employees ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;' }
+  { version: 2, name: 'employee-totp-fields', sql: 'ALTER TABLE employees ADD COLUMN totp_secret TEXT; ALTER TABLE employees ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;' },
+  { version: 3, name: 'android-device-management', sql: `
+    CREATE TABLE IF NOT EXISTS android_devices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_uuid TEXT NOT NULL UNIQUE,
+      device_name TEXT NOT NULL,
+      platform TEXT NOT NULL DEFAULT 'android',
+      app_version TEXT,
+      os_version TEXT,
+      device_public_key TEXT,
+      credential_hash TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      approval_status TEXT NOT NULL DEFAULT 'pending',
+      registered_at TEXT NOT NULL,
+      last_seen_at TEXT,
+      last_sync_at TEXT,
+      revoked_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_devices_status ON android_devices(status, approval_status);
+    CREATE INDEX IF NOT EXISTS idx_android_devices_last_seen ON android_devices(last_seen_at);
+  ` }
 ];
 
 class Database {
