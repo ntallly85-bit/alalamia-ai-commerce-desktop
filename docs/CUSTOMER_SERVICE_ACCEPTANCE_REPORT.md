@@ -15,10 +15,11 @@
 - إغلاق وإعادة فتح المحادثة عبر الحالات المعتمدة.
 - صلاحيات أدوار admin/supervisor/support/sales/followup، ومنع الموظف المعطل من الإسناد/الدخول.
 - سجل الأحداث والسجلات التشغيلية.
+- منع تكرار الرسائل الواردة عند إعادة استخدام `providerMessageId` نفسه، وبالتالي منع استجابة AI مكررة.
 
 ## الدليل
 
-اختبار `inbound message creates customer and conversation, assignment and handoff` نجح، واختبار الصلاحيات وتسجيل الدخول نجح ضمن `17/17`.
+اختبار `inbound message creates customer and conversation, assignment and handoff` واختبار منع تكرار رسالة مزود خارجي نجحا، مع اختبارات الصلاحيات وتسجيل الدخول ضمن `20/20`.
 
 ## المتبقي
 

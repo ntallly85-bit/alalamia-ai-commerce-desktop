@@ -10,7 +10,7 @@ const TABLES = [
   'ai_providers', 'settings', 'store_knowledge', 'knowledge_documents', 'logs', 'tasks', 'backups', 'cart_sessions'
 ];
 
-function createBackupService({ db, dataDir, logs }) {
+function createBackupService({ db, dataDir, logs, keep = 14 }) {
   const backupDir = path.join(dataDir, 'backups');
   fs.mkdirSync(backupDir, { recursive: true });
 
@@ -37,9 +37,8 @@ function createBackupService({ db, dataDir, logs }) {
   }
 
   function prune() {
-    const keep = 14;
     const rows = db.all('SELECT * FROM backups ORDER BY id DESC');
-    rows.slice(keep).forEach((row) => {
+    rows.slice(Math.max(1, Number(keep) || 14)).forEach((row) => {
       const file = path.join(backupDir, row.filename);
       if (fs.existsSync(file)) fs.unlinkSync(file);
       db.run('DELETE FROM backups WHERE id = ?', [row.id]);

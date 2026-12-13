@@ -4,7 +4,9 @@ const { now } = require('../backend/db');
 
 function createChannelManager({ db, channels, messaging, agent, logs, events }) {
   async function handleInbound({ channelId, phone, name, text, meta, autoReply = true }) {
-    const { conversation, message, customer } = messaging.inbound({ channelId, phone, name, text, meta });
+    const inboundResult = messaging.inbound({ channelId, phone, name, text, meta });
+    if (inboundResult.duplicate) return { ...inboundResult, replied: false };
+    const { conversation, message, customer } = inboundResult;
     events.emit('conversation.updated', { conversationId: conversation.id });
 
     const fresh = messaging.getConversation(conversation.id);

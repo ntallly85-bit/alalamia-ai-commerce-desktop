@@ -53,6 +53,7 @@ function createApiServer({ config, db, services, logs, events }) {
     knowledge: services.store.knowledgeStatus(),
     tasks: services.tasks.list(5)
   }));
+  route('GET', /^\/api\/diagnostics$/, PERMISSIONS.SETTINGS_VIEW, () => services.diagnostics());
 
   route('GET', /^\/api\/conversations$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => {
     return services.messaging.listConversations({

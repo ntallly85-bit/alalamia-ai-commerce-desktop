@@ -88,9 +88,12 @@ v1
 - **المصادقة:** `Authorization: Bearer <session token>`؛ كلمة المرور scrypt، الجلسات مخزنة كـ SHA-256 في SQLite.
 - **الردود:** `{ok:true,data}` أو `{ok:false,error:{code,message}}`.
 - **WebSocket:** `/ws?token=...` للأحداث `message.created`, `conversation.updated`, إلخ.
-- **المسارات:** `/api/auth/*`, `/api/stats`, `/api/conversations*`, `/api/customers*`, `/api/employees*`, `/api/roles`, `/api/channels*`, `/api/ai/*`, `/api/store/*`, `/api/knowledge/*`, `/api/settings/*`, `/api/bridge/*`, `/api/logs`, `/api/reports/summary`, `/api/backups*`, `/api/tasks`, `/health`.
+- **المسارات:** `/api/auth/*`, `/api/stats`, `/api/diagnostics`, `/api/conversations*`, `/api/customers*`, `/api/employees*`, `/api/roles`, `/api/channels*`, `/api/ai/*`, `/api/store/*`, `/api/knowledge/*`, `/api/settings/*`, `/api/bridge/*`, `/api/logs`, `/api/reports/summary`, `/api/backups*`, `/api/tasks`, `/health`.
 - **معرفة محلية:** `GET /api/knowledge/documents`, `POST /api/knowledge/documents` (title/kind/content، حد 200KB)، `DELETE /api/knowledge/documents/{id}`؛ الإدارة تتطلب `knowledge.manage`.
 - **Webhook WhatsApp:** `GET/POST /webhooks/whatsapp` مع التحقق من `verifyToken` وتوقيع `X-Hub-Signature-256`.
+- **التشخيص:** `GET /api/diagnostics` يتطلب `settings.view`، ويعيد حالة قاعدة البيانات والجسر وAI وآخر نسخة احتياطية دون أسرار.
+- **منع التكرار:** الرسالة الواردة التي تحتوي `meta.providerMessageId` سبق حفظه تُعاد كمكررة ولا تُحفظ أو تُرسل لها استجابة AI ثانية.
+- **النسخ الاحتياطية:** يحتفظ النظام افتراضيًا بآخر 14 نسخة، ويمكن ضبط العدد في `maintenance.backupKeep`.
 
 ### رموز أخطاء Windows
 

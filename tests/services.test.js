@@ -107,3 +107,43 @@ test('local knowledge documents can be saved, searched, updated and backed up', 
   assert.equal(store.knowledgeStatus().documents, 0);
   db.close();
 });
+
+test('duplicate provider inbound messages are ignored', async () => {
+  const { db, logs, events } = await setup();
+  const messaging = createMessagingService({ db, logs, events });
+  const first = messaging.inbound({
+    channelId: 7, phone: '970999', name: 'عميل', text: 'رسالة',
+    meta: { providerMessageId: 'wamid-123', source: 'whatsapp_cloud' }
+  });
+  const duplicate = messaging.inbound({
+    channelId: 7, phone: '970999', name: 'عميل', text: 'رسالة',
+    meta: { providerMessageId: 'wamid-123', source: 'whatsapp_cloud' }
+  });
+  assert.equal(first.duplicate, undefined);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM messages').n, 1);
+  db.close();
+});
+
+test('logs redact sensitive fields and bearer credentials', async () => {
+  const { db, logs } = await setup();
+  logs.warn('test', 'Authorization: Bearer abc123 secret=hidden', {
+    accessToken: 'token-value', safe: 'visible'
+  });
+  const row = db.get('SELECT message, meta FROM logs ORDER BY id DESC LIMIT 1');
+  assert.match(row.message, /REDACTED/);
+  assert.doesNotMatch(row.message, /abc123|hidden/);
+  assert.match(row.meta, /REDACTED/);
+  assert.match(row.meta, /visible/);
+  db.close();
+});
+
+test('backup retention keeps the configured number of snapshots', async () => {
+  const { dir, db, logs } = await setup();
+  const backup = createBackupService({ db, dataDir: dir, logs, keep: 2 });
+  backup.createBackup('one');
+  backup.createBackup('two');
+  backup.createBackup('three');
+  assert.equal(backup.listBackups().length, 2);
+  db.close();
+});

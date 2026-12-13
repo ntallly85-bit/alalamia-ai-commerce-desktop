@@ -168,6 +168,23 @@ function createMessagingService({ db, logs, events, channels }) {
 
   function inbound({ channelId, phone, name, text, meta }) {
     if (!text || !String(text).trim()) throw badRequest('نص الرسالة الواردة مطلوب');
+    const providerMessageId = meta?.providerMessageId ? String(meta.providerMessageId) : null;
+    if (providerMessageId) {
+      const duplicate = db.get(
+        `SELECT m.*, c.id AS conversation_id FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.meta LIKE ? ORDER BY m.id DESC LIMIT 1`,
+        [`%"providerMessageId":"${providerMessageId.replace(/[%_]/g, '')}"%`]
+      );
+      if (duplicate) {
+        return {
+          duplicate: true,
+          customer: null,
+          conversation: getConversation(duplicate.conversation_id),
+          message: duplicate
+        };
+      }
+    }
     const customer = upsertCustomer({ name, phone, channelId });
     const conversation = findOrCreateConversation({ customerId: customer.id, channelId });
     const message = addMessage(conversation.id, 'user', text, meta);

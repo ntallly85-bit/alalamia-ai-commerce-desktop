@@ -40,7 +40,7 @@ async function start({ dataDir, port } = {}) {
   const admin = createAdminService({ db, config, key, logs, events });
   const messaging = createMessagingService({ db, logs, events });
   const channels = createChannelsService({ db, key, logs, events });
-  const backup = createBackupService({ db, dataDir: resolvedDataDir, logs });
+  const backup = createBackupService({ db, dataDir: resolvedDataDir, logs, keep: config.maintenance.backupKeep });
 
   const bridge = new BridgeClient({
     getConfig: () => {
@@ -66,6 +66,19 @@ async function start({ dataDir, port } = {}) {
         keyId: connection.keyId,
         lastHealth: last,
         lastRequest: bridge.lastHealth
+      };
+    },
+    diagnostics() {
+      const bridge = this.bridgeStatus();
+      const lastBackup = db.get('SELECT created_at, size FROM backups ORDER BY id DESC LIMIT 1');
+      return {
+        status: 'ok',
+        time: new Date().toISOString(),
+        database: { ready: !!db.db, file: db.file },
+        bridge: { configured: bridge.configured, lastHealth: bridge.lastHealth?.status || null },
+        ai: { configured: admin.listAiProviders().some((provider) => provider.enabled) },
+        backup: { lastCreatedAt: lastBackup?.created_at || null, lastSize: lastBackup?.size || null },
+        background: { running: background?.isRunning?.() ?? null }
       };
     }
   };

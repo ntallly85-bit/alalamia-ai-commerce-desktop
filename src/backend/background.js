@@ -60,7 +60,7 @@ function createBackground({ config, services, logs }) {
     timers.length = 0;
   }
 
-  return { start, stop, checkBridge, processTasks, maintenance };
+  return { start, stop, checkBridge, processTasks, maintenance, isRunning: () => running };
 }
 
 module.exports = { createBackground };

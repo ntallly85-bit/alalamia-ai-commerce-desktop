@@ -88,9 +88,11 @@ docs/              الوثائق
 | [docs/AI_ENGINE_ACCEPTANCE_REPORT.md](docs/AI_ENGINE_ACCEPTANCE_REPORT.md) | قبول محرك AI |
 | [docs/KNOWLEDGE_ACCEPTANCE_REPORT.md](docs/KNOWLEDGE_ACCEPTANCE_REPORT.md) | قبول قاعدة المعرفة |
 | [docs/CUSTOMER_SERVICE_ACCEPTANCE_REPORT.md](docs/CUSTOMER_SERVICE_ACCEPTANCE_REPORT.md) | قبول خدمة العملاء |
+| [docs/CUSTOMER_SERVICE_REPORT.md](docs/CUSTOMER_SERVICE_REPORT.md) | تقرير خدمة العملاء التفصيلي |
 | [docs/CHANNELS_ACCEPTANCE_REPORT.md](docs/CHANNELS_ACCEPTANCE_REPORT.md) | قبول القنوات |
 | [docs/STABILITY_REPORT.md](docs/STABILITY_REPORT.md) | قبول الاستقرار |
 | [docs/SECURITY_ACCEPTANCE_REPORT.md](docs/SECURITY_ACCEPTANCE_REPORT.md) | قبول الأمن |
+| [docs/SECURITY_AUDIT_REPORT.md](docs/SECURITY_AUDIT_REPORT.md) | المراجعة الأمنية التفصيلية |
 | [docs/FINAL_ACCEPTANCE_REPORT.md](docs/FINAL_ACCEPTANCE_REPORT.md) | الاعتماد النهائي وحواجزه |
 
 ## الترخيص
