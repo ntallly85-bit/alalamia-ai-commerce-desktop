@@ -27,6 +27,7 @@ const TITLES = {
   channels: ['القنوات', 'قنوات التواصل وربط واتساب'],
   whatsapp: ['حسابات واتساب', 'أرقام واتساب المرتبطة بالقنوات'],
   campaigns: ['الحملات', 'الرسائل الجماعية تتطلب موافقة صريحة'],
+  'command-center': ['مركز قيادة الذكاء الاصطناعي', 'أرسل أوامر عربية، راجع الخطة، ووافق على العمليات الحساسة'],
   ai: ['إعدادات الذكاء الاصطناعي', 'مزودات النماذج المحلية والتحقق منها'],
   knowledge: ['معرفة المتجر', 'التصنيفات والعلامات والبائعون'],
   connection: ['الاتصال والجسر', 'عنوان جسر Laravel ومفتاح الأمان'],
@@ -539,10 +540,94 @@ function renderCampaigns() {
     <button class="btn" disabled style="margin-top:14px">إرسال الحملة</button></div>`;
 }
 
+/* -------------------------- command center -------------------------- */
+
+async function renderCommandCenter() {
+  const [commands, agents, automations] = await Promise.all([api('/api/ai/commands?limit=30'), api('/api/ai/agents'), api('/api/ai/automations')]);
+  const monitoring = await api('/api/ai/monitoring');
+  const commandRows = commands.items.map((command) => `<div class="list-item command-item">
+    <div><strong>${esc(command.text)}</strong><div class="small muted">${esc(command.agent.name)} · ${fmt(command.createdAt)}</div>
+    <div class="small" style="margin-top:6px">${command.plan.map((step, index) => `${index + 1}. ${esc(step)}`).join(' · ')}</div>
+    ${command.result?.message ? `<div class="note ${command.status === 'rejected' ? 'danger' : ''}" style="margin-top:8px">${esc(command.result.message)}</div>` : ''}
+    </div><div class="actions"><span class="badge ${command.status === 'completed' ? 'active' : command.status === 'awaiting_approval' ? 'pending' : command.status === 'rejected' ? 'error' : 'inactive'}">${esc(command.status)}</span>
+    ${command.status === 'awaiting_approval' ? `<button class="btn sm primary" data-approve-command="${command.id}">موافقة</button><button class="btn sm danger" data-reject-command="${command.id}">رفض</button>` : ''}</div></div>`).join('');
+  $('#content').innerHTML = `<div class="two-col">
+    <div class="card"><div class="toolbar"><div><h3>أرسل أمرًا للنظام</h3><p class="muted small">يتم فهم الأمر، إعداد خطة، تحديد الوكيل، ثم تنفيذ الاستعلامات الآمنة فقط مباشرة.</p></div></div>
+      <label class="field">الأمر باللغة العربية<textarea id="command-text" rows="4" placeholder="مثال: حلل مبيعات اليوم"></textarea></label>
+      <div class="actions" style="margin-top:12px"><button class="btn primary" id="run-command">تحليل وتنفيذ</button><button class="btn" id="plan-command">عرض الخطة فقط</button><button class="btn" id="understand-command">اختبار الفهم فقط</button></div>
+      <div class="small muted" style="margin-top:14px">أمثلة: اعرض أكثر المنتجات مبيعًا، أنشئ تقريرًا عن أداء المتجر خلال الأسبوع، جهز حملة للمنتجات الجديدة.</div>
+      <div id="command-result" class="note" style="margin-top:14px;display:none"></div>
+    </div>
+    <div class="card"><div class="toolbar"><h3>الوكلاء المتاحون</h3><button class="btn sm" id="new-agent">إضافة وكيل</button></div><div class="list">${agents.items.map((agent) => `<div class="list-row"><div><strong>${esc(agent.name)}</strong><div class="small muted">${esc(agent.capabilities.join(' · '))} · استقلالية: ${esc(agent.autonomy)}</div></div><div class="actions"><span class="badge ${agent.enabled ? 'active' : 'inactive'}">${agent.enabled ? 'جاهز' : 'متوقف'}</span><button class="btn sm" data-edit-agent="${agent.id}">تعديل</button></div></div>`).join('')}</div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>الأتمتة الآمنة</h3><p class="muted small">الاستعلامات للقراءة فقط؛ العمليات الحساسة مرفوضة من Backend.</p></div><button class="btn sm primary" id="new-automation">إضافة أتمتة</button></div><div class="list">${automations.items.map((item) => `<div class="list-row"><div><strong>${esc(item.name)}</strong><div class="small muted">${esc(item.commandText)} · كل ${item.intervalMinutes} دقيقة${item.lastStatus ? ` · ${esc(item.lastStatus)}` : ''}</div></div><div class="actions"><span class="badge ${item.enabled ? 'active' : 'inactive'}">${item.enabled ? 'مفعّلة' : 'متوقفة'}</span><button class="btn sm" data-run-automation="${item.id}">تشغيل</button><button class="btn sm" data-edit-automation="${item.id}">تعديل</button><button class="btn sm danger" data-delete-automation="${item.id}">حذف</button></div></div>`).join('') || '<div class="empty">لا توجد أتمتة بعد</div>'}</div></div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>مراقبة الذكاء الاصطناعي</h3><p class="muted small">${monitoring.providers.filter((provider) => provider.enabled).length} مزودًا مفعّلًا · ${monitoring.aiLogs.length} سجلًا حديثًا</p></div><button class="btn sm" id="refresh-monitoring">تحديث</button></div><div class="list">${monitoring.aiLogs.slice(0, 12).map((log) => `<div class="list-item"><div><strong>${esc(log.action || log.message || 'نشاط AI')}</strong><div class="small muted">${esc(log.source || '')} · ${fmt(log.createdAt)}</div></div><span class="badge inactive">${esc(log.level || 'info')}</span></div>`).join('') || '<div class="empty">لا توجد سجلات مراقبة بعد</div>'}</div></div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><h3>سجل الأوامر والموافقات</h3><button class="btn sm" id="refresh-commands">تحديث</button></div><div class="list">${commandRows || '<div class="empty">لا توجد أوامر بعد</div>'}</div></div>`;
+
+  async function submitCommand(execute) {
+    const text = $('#command-text').value.trim();
+    if (!text) return toast('اكتب الأمر أولًا', 'error');
+    const box = $('#command-result'); box.style.display = 'block'; box.textContent = 'جارٍ تحليل الأمر…';
+    try {
+      const command = await api('/api/ai/commands', { method: 'POST', body: { text, execute } });
+      box.innerHTML = `<strong>${esc(command.agent.name)}</strong> — ${esc(command.status)}<br>${command.plan.map((step, index) => `${index + 1}. ${esc(step)}`).join('<br>')}${command.result?.summary ? `<hr>${esc(command.result.summary)}` : ''}${command.result?.message ? `<br>${esc(command.result.message)}` : ''}`;
+      await renderCommandCenter();
+    } catch (error) { box.textContent = error.message; }
+  }
+  $('#understand-command').onclick = async () => {
+    const text = $('#command-text').value.trim();
+    if (!text) return toast('اكتب الأمر أولًا', 'error');
+    const box = $('#command-result'); box.style.display = 'block'; box.textContent = 'جارٍ اختبار الفهم…';
+    try {
+      const result = await api('/api/ai/understand', { method: 'POST', body: { text } });
+      box.innerHTML = `<strong>${esc(result.label)}</strong><br>الوكيل: ${esc(result.agent.name)}<br>المصدر: ${esc(result.understanding)}${result.model ? ` · النموذج: ${esc(result.model)}` : ''}<br>الثقة: ${result.confidence === null ? 'غير متاحة' : `${Math.round(result.confidence * 100)}%`}${result.clarification ? `<br>سؤال التوضيح: ${esc(result.clarification)}` : ''}`;
+    } catch (error) { box.textContent = error.message; }
+  };
+  $('#run-command').onclick = () => submitCommand(true);
+  $('#plan-command').onclick = () => submitCommand(false);
+  $('#refresh-commands').onclick = () => renderCommandCenter();
+  $('#refresh-monitoring').onclick = () => renderCommandCenter();
+  $('#new-agent').onclick = () => agentModal();
+  $('#new-automation').onclick = () => automationModal();
+  $$('[data-edit-agent]').forEach((button) => { button.onclick = () => agentModal(agents.items.find((item) => item.id === Number(button.dataset.editAgent))); });
+  $$('[data-approve-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/commands/${button.dataset.approveCommand}/approve`, { method: 'POST' }); toast('تم تسجيل الموافقة دون تنفيذ خارجي', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
+  $$('[data-reject-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/commands/${button.dataset.rejectCommand}/reject`, { method: 'POST', body: { reason: 'رفض من مركز الأوامر' } }); toast('تم رفض العملية', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
+  $$('[data-run-automation]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/automations/${button.dataset.runAutomation}/run`, { method: 'POST' }); toast('تم تشغيل الأتمتة', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
+  $$('[data-delete-automation]').forEach((button) => { button.onclick = async () => { if (!confirm('حذف هذه الأتمتة؟')) return; try { await api(`/api/ai/automations/${button.dataset.deleteAutomation}`, { method: 'DELETE' }); toast('تم حذف الأتمتة', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
+  $$('[data-edit-automation]').forEach((button) => { button.onclick = () => automationModal(automations.items.find((item) => item.id === Number(button.dataset.editAutomation))); });
+}
+
+function agentModal(agent) {
+  modal(agent ? `تعديل ${agent.name}` : 'إضافة وكيل AI', `<div class="form-grid">
+    <label class="field">المفتاح<input name="agentKey" required pattern="[a-z][a-z0-9_]{2,40}" value="${esc(agent?.key || '')}" ${agent ? 'readonly' : ''}></label>
+    <label class="field">الاسم<input name="name" required value="${esc(agent?.name || '')}"></label>
+    <label class="field">الاستقلالية<select name="autonomy">${Object.entries({ assistant: 'مساعد فقط', approval: 'تنفيذ بعد الموافقة', limited: 'تنفيذ محدود', automatic_limited: 'تشغيل تلقائي محدود' }).map(([key, label]) => `<option value="${key}" ${agent?.autonomy === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    <label class="field">المهارات مفصولة بفواصل<input name="capabilities" value="${esc(agent?.capabilities?.join(', ') || '')}"></label>
+    <label class="field" style="grid-column:1/-1">تعليمات خاصة بالوكيل<textarea name="instructions" rows="5">${esc(agent?.instructions || '')}</textarea></label>
+    <label class="field"><span><input type="checkbox" name="enabled" ${agent?.enabled !== false ? 'checked' : ''} style="width:auto"> مفعّل</span></label>
+  </div>`, async (data) => {
+    const payload = { ...data, id: agent?.id, capabilities: String(data.capabilities || '').split(',').map((item) => item.trim()).filter(Boolean), enabled: data.enabled === 'on' };
+    await api(agent ? `/api/ai/agents/${agent.id}` : '/api/ai/agents', { method: agent ? 'PATCH' : 'POST', body: payload });
+    toast('تم حفظ الوكيل', 'ok'); renderCommandCenter();
+  }, { wide: true });
+}
+
+function automationModal(item) {
+  modal(item ? `تعديل ${item.name}` : 'إضافة أتمتة آمنة', `<div class="form-grid">
+    <label class="field">الاسم<input name="name" required value="${esc(item?.name || '')}"></label>
+    <label class="field">الفاصل بالدقائق<input name="intervalMinutes" type="number" min="5" max="10080" value="${item?.intervalMinutes || 60}"></label>
+    <label class="field" style="grid-column:1/-1">الأمر الآمن<textarea name="commandText" rows="3" required>${esc(item?.commandText || '')}</textarea><span class="small muted">مثال: حلل مبيعات اليوم. الأوامر الحساسة مرفوضة تلقائيًا.</span></label>
+    <label class="field"><span><input type="checkbox" name="enabled" ${item?.enabled ? 'checked' : ''} style="width:auto"> مفعّلة</span></label>
+  </div>`, async (data) => {
+    await api(item ? `/api/ai/automations/${item.id}` : '/api/ai/automations', { method: item ? 'PATCH' : 'POST', body: { ...data, id: item?.id, intervalMinutes: Number(data.intervalMinutes), enabled: data.enabled === 'on' } });
+    toast('تم حفظ الأتمتة', 'ok'); renderCommandCenter();
+  }, { wide: true });
+}
+
 /* ----------------------------- AI ----------------------------- */
 
 async function renderAI() {
-  const [providers, settings, prompts] = await Promise.all([api('/api/ai/providers'), api('/api/settings/general'), api('/api/ai/prompts')]);
+  const [providers, settings, prompts, persona] = await Promise.all([api('/api/ai/providers'), api('/api/settings/general'), api('/api/ai/prompts'), api('/api/ai/persona')]);
   $('#content').innerHTML = `<div class="two-col">
     <div class="card"><div class="toolbar"><h3>مزودات النماذج</h3><button class="btn primary" id="add-provider">إضافة مزود</button></div>
       <div class="list">${providers.items.map((p) => `<div class="list-item"><div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.type)} · ${esc(p.model || 'بدون نموذج')} · أولوية ${p.priority}</div></div>
@@ -557,6 +642,12 @@ async function renderAI() {
     <div class="card"><div class="toolbar"><h3>إصدارات تعليمات AI</h3><button class="btn primary" id="new-prompt">إصدار جديد</button></div>
       <p class="muted small">الإصدار النشط: <strong>${prompts.active ? `v${prompts.active}` : 'لا يوجد'}</strong>. يمكن الاحتفاظ بآخر 20 إصدارًا والرجوع إلى أي إصدار محفوظ.</p>
       <div class="list">${prompts.versions.map((item) => `<div class="list-item"><div><strong>v${item.version}</strong><div class="small muted">${fmt(item.updatedAt)}</div><div class="small" style="white-space:pre-wrap;margin-top:5px">${esc(item.content.slice(0, 220))}${item.content.length > 220 ? '…' : ''}</div></div><div class="actions"><span class="badge ${item.version === prompts.active ? 'active' : 'inactive'}">${item.version === prompts.active ? 'نشط' : 'محفوظ'}</span><button class="btn sm" data-edit-prompt="${item.version}">تعديل</button>${item.version === prompts.active ? '' : `<button class="btn sm" data-activate-prompt="${item.version}">تفعيل</button>`}</div></div>`).join('') || '<div class="empty">لا توجد تعليمات محفوظة بعد</div>'}</div>
+    </div>
+    <div class="card"><div class="toolbar"><h3>شخصية المساعد</h3><button class="btn primary" id="save-persona">حفظ الشخصية</button></div>
+      <div class="form-grid"><label class="field">اللهجة<select id="persona-dialect"><option value="fusha" ${persona.dialect === 'fusha' ? 'selected' : ''}>فصحى</option><option value="gulf" ${persona.dialect === 'gulf' ? 'selected' : ''}>خليجية</option><option value="egyptian" ${persona.dialect === 'egyptian' ? 'selected' : ''}>مصرية</option><option value="levantine" ${persona.dialect === 'levantine' ? 'selected' : ''}>شامية</option></select></label>
+      <label class="field">الأسلوب<select id="persona-tone"><option value="professional" ${persona.tone === 'professional' ? 'selected' : ''}>عملي</option><option value="friendly" ${persona.tone === 'friendly' ? 'selected' : ''}>ودود</option><option value="formal" ${persona.tone === 'formal' ? 'selected' : ''}>رسمي</option></select></label>
+      <label class="field">التفصيل<select id="persona-verbosity"><option value="concise" ${persona.verbosity === 'concise' ? 'selected' : ''}>مختصر</option><option value="balanced" ${persona.verbosity === 'balanced' ? 'selected' : ''}>متوازن</option><option value="detailed" ${persona.verbosity === 'detailed' ? 'selected' : ''}>مفصل</option></select></label>
+      <label class="field" style="grid-column:1/-1">قواعد التعامل مع العملاء<textarea id="persona-rules" rows="3">${esc(persona.customerRules || '')}</textarea></label></div>
     </div>
   </div>`;
   $('#add-provider').onclick = () => providerModal();
@@ -579,6 +670,12 @@ async function renderAI() {
       const res = await api('/api/ai/preview', { method: 'POST', body: { text: $('#preview-text').value } });
       box.innerHTML = `<strong>المزود: ${esc(res.provider || '—')}</strong><br>${esc(res.text)}`;
     } catch (error) { box.textContent = error.message; }
+  };
+  $('#save-persona').onclick = async () => {
+    try {
+      await api('/api/ai/persona', { method: 'PUT', body: { dialect: $('#persona-dialect').value, tone: $('#persona-tone').value, verbosity: $('#persona-verbosity').value, customerRules: $('#persona-rules').value } });
+      toast('تم حفظ شخصية المساعد', 'ok');
+    } catch (error) { toast(error.message, 'error'); }
   };
   $('#new-prompt').onclick = () => promptModal();
   $$('[data-edit-prompt]').forEach((button) => {
@@ -875,6 +972,7 @@ const RENDERERS = {
   channels: renderChannels,
   whatsapp: renderWhatsapp,
   campaigns: renderCampaigns,
+  'command-center': renderCommandCenter,
   ai: renderAI,
   knowledge: renderKnowledge,
   connection: renderConnection,

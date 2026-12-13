@@ -27,7 +27,7 @@ function buildHistory(conversation, maxMessages) {
   return messages;
 }
 
-function createAgent({ admin, messaging, store, logs, config }) {
+function createAgent({ admin, messaging, store, logs, config, commandCenter }) {
   const tools = createToolExecutor({ store, messaging, conversationId: null });
 
   async function generateReply(conversationId, userText) {
@@ -49,8 +49,11 @@ function createAgent({ admin, messaging, store, logs, config }) {
     const knowledgeLine = localKnowledge.length
       ? `\nمعلومات موثوقة من قاعدة معرفة المتجر، استخدمها عند انطباقها ولا تضف عليها:\n${localKnowledge.map((doc) => `### ${doc.title}\n${doc.content}`).join('\n').slice(0, 12000)}`
       : '';
+    const persona = admin.getAiPersona?.() || {};
+    const personaLine = `\nإعدادات الشخصية: اللغة العربية، اللهجة ${persona.dialect || 'fusha'}، الأسلوب ${persona.tone || 'professional'}، مستوى التفصيل ${persona.verbosity || 'concise'}.\nقاعدة العملاء: ${persona.customerRules || 'لا تخترع الأسعار أو المخزون.'}`;
+    const agentInstruction = commandCenter?.agents?.().find?.((item) => item.key === 'customer_service')?.instructions;
     const messages = [
-      { role: 'system', content: `${admin.getActiveAiPrompt?.() || SYSTEM_PROMPT}\n${customerLine}${knowledgeLine}` },
+      { role: 'system', content: `${admin.getActiveAiPrompt?.() || SYSTEM_PROMPT}${personaLine}${agentInstruction ? `\nتعليمات وكيل خدمة العملاء:\n${agentInstruction}` : ''}\n${customerLine}${knowledgeLine}` },
       ...history,
       { role: 'user', content: userText }
     ];

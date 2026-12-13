@@ -257,6 +257,24 @@ function createAdminService({ db, config, key, logs, events }) {
     return current.versions.find((row) => row.version === current.active)?.content || null;
   }
 
+  function getAiPersona() {
+    return readJsonSetting('ai.persona') || { language: 'ar', dialect: 'fusha', tone: 'professional', verbosity: 'concise', customerRules: 'لا تخترع الأسعار أو المخزون أو مواصفات المنتجات.' };
+  }
+
+  function saveAiPersona(patch) {
+    const current = getAiPersona();
+    const next = {
+      language: 'ar',
+      dialect: ['fusha', 'gulf', 'egyptian', 'levantine'].includes(patch.dialect) ? patch.dialect : current.dialect,
+      tone: ['professional', 'friendly', 'formal'].includes(patch.tone) ? patch.tone : current.tone,
+      verbosity: ['concise', 'balanced', 'detailed'].includes(patch.verbosity) ? patch.verbosity : current.verbosity,
+      customerRules: String(patch.customerRules ?? current.customerRules).trim().slice(0, 5000)
+    };
+    db.setSetting('ai.persona', JSON.stringify(next));
+    logs.info('ai', 'تحديث شخصية مساعد AI', { dialect: next.dialect, tone: next.tone, verbosity: next.verbosity });
+    return next;
+  }
+
   function readJsonSetting(key) {
     const raw = db.getSetting(key);
     if (!raw) return null;
@@ -271,7 +289,7 @@ function createAdminService({ db, config, key, logs, events }) {
     listEmployees, getEmployee, createEmployee, updateEmployee, resetPassword, roles,
     getGeneralSettings, updateGeneralSettings, getConnectionSettings, updateConnectionSettings,
     getStoreSecret, listAiProviders, saveAiProvider, deleteAiProvider,
-    listLogs, reportSummary, reportCsv, listAiPrompts, saveAiPrompt, activateAiPrompt, getActiveAiPrompt
+    listLogs, reportSummary, reportCsv, listAiPrompts, saveAiPrompt, activateAiPrompt, getActiveAiPrompt, getAiPersona, saveAiPersona
   };
 }
 

@@ -131,6 +131,12 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/channels\/(\d+)\/accounts$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.addAccount(Number(params[0]), body));
 
   route('GET', /^\/api\/ai\/providers$/, PERMISSIONS.AI_VIEW, () => ({ items: services.admin.listAiProviders() }));
+  route('GET', /^\/api\/ai\/persona$/, PERMISSIONS.AI_VIEW, () => services.admin.getAiPersona());
+  route('PUT', /^\/api\/ai\/persona$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.admin.saveAiPersona(body));
+  route('GET', /^\/api\/ai\/monitoring$/, PERMISSIONS.AI_VIEW, () => ({
+    providers: services.admin.listAiProviders(),
+    aiLogs: ['ai', 'ai_command', 'ai_approval', 'ai_agents', 'ai_automation'].flatMap((source) => services.admin.listLogs({ source, limit: 50 }).items).sort((a, b) => b.id - a.id).slice(0, 200)
+  }));
   route('GET', /^\/api\/ai\/prompts$/, PERMISSIONS.AI_VIEW, () => services.admin.listAiPrompts());
   route('POST', /^\/api\/ai\/prompts$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.admin.saveAiPrompt(body));
   route('POST', /^\/api\/ai\/prompts\/(\d+)\/activate$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.admin.activateAiPrompt(Number(params[0])));
@@ -146,6 +152,22 @@ function createApiServer({ config, db, services, logs, events }) {
     }
     return services.agent.generateReply(conversationId, body.text || 'مرحبًا');
   });
+  route('GET', /^\/api\/ai\/agents$/, PERMISSIONS.AI_VIEW, () => ({ items: services.commandCenter.agents() }));
+  route('POST', /^\/api\/ai\/agents$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.commandCenter.saveAgent(body));
+  route('PATCH', /^\/api\/ai\/agents\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.commandCenter.saveAgent({ ...body, id: Number(params[0]) }));
+  route('DELETE', /^\/api\/ai\/agents\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.commandCenter.deleteAgent(Number(params[0])));
+  route('POST', /^\/api\/ai\/understand$/, PERMISSIONS.AI_VIEW, ({ body }) => services.commandCenter.understand(body.text));
+  route('GET', /^\/api\/ai\/commands$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.commandCenter.list(Number(query.limit) || 50) }));
+  route('POST', /^\/api\/ai\/commands$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.commandCenter.submit({ text: body.text, execute: body.execute !== false, employeeId: employee.id }));
+  route('GET', /^\/api\/ai\/commands\/(\d+)$/, PERMISSIONS.AI_VIEW, ({ params }) => services.commandCenter.get(Number(params[0])));
+  route('GET', /^\/api\/ai\/approvals$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.commandCenter.approvals(Number(query.limit) || 50) }));
+  route('POST', /^\/api\/ai\/commands\/(\d+)\/approve$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.commandCenter.approve(Number(params[0]), employee.id));
+  route('POST', /^\/api\/ai\/commands\/(\d+)\/reject$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.commandCenter.reject(Number(params[0]), employee.id, body.reason));
+  route('GET', /^\/api\/ai\/automations$/, PERMISSIONS.AI_VIEW, () => ({ items: services.automation.list() }));
+  route('POST', /^\/api\/ai\/automations$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.automation.save(body, employee.id));
+  route('PATCH', /^\/api\/ai\/automations\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.automation.save({ ...body, id: Number(params[0]) }, employee.id));
+  route('DELETE', /^\/api\/ai\/automations\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.automation.remove(Number(params[0])));
+  route('POST', /^\/api\/ai\/automations\/(\d+)\/run$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.run(Number(params[0]), employee.id));
 
   route('GET', /^\/api\/store\/health$/, PERMISSIONS.STORE_VIEW, () => services.store.health());
   route('GET', /^\/api\/store\/capabilities$/, PERMISSIONS.STORE_VIEW, () => services.bridge.capabilities());

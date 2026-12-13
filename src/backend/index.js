@@ -19,6 +19,8 @@ const { createSyncService } = require('./services/sync');
 const { createAndroidMessagesService } = require('./services/android-messages');
 const { BridgeClient } = require('../store-integration/bridge-client');
 const { createAgent } = require('../ai-engine/agent');
+const { createCommandCenter } = require('./services/command-center');
+const { createAutomationCenter } = require('./services/automation-center');
 const { createChannelManager } = require('../channels/manager');
 const { createApiServer } = require('./server');
 const { createBackground } = require('./background');
@@ -59,12 +61,14 @@ async function start({ dataDir, port } = {}) {
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens });
-  const agent = createAgent({ admin, messaging, store, logs, config });
+  const commandCenter = createCommandCenter({ db, logs, admin, messaging, store });
+  const agent = createAgent({ admin, messaging, store, logs, config, commandCenter });
+  const automation = createAutomationCenter({ db, logs, commandCenter });
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
 
   const services = {
-    db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, admin, messaging, channels, backup, bridge, store, devices, agent,
+    db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, admin, messaging, channels, backup, bridge, store, devices, agent, commandCenter, automation,
     channelManager,
     bridgeStatus() {
       const connection = admin.getConnectionSettings();

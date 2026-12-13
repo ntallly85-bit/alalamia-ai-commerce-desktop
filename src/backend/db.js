@@ -232,6 +232,71 @@ const MIGRATIONS = [
       FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_android_device_push_tokens_device ON android_device_push_tokens(device_id);
+  ` },
+  { version: 8, name: 'ai-command-center', sql: `
+    CREATE TABLE IF NOT EXISTS ai_commands (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      text TEXT NOT NULL,
+      intent TEXT NOT NULL,
+      agent TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'planned',
+      plan TEXT,
+      result TEXT,
+      employee_id INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_commands_status ON ai_commands(status, id);
+    CREATE TABLE IF NOT EXISTS ai_approvals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      command_id INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reason TEXT,
+      requested_by INTEGER,
+      approved_by INTEGER,
+      rejection_reason TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (command_id) REFERENCES ai_commands(id) ON DELETE CASCADE,
+      FOREIGN KEY (requested_by) REFERENCES employees(id) ON DELETE SET NULL,
+      FOREIGN KEY (approved_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_approvals_status ON ai_approvals(status, id);
+  ` },
+  { version: 9, name: 'ai-agent-registry', sql: `
+    CREATE TABLE IF NOT EXISTS ai_agents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_key TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      capabilities TEXT NOT NULL DEFAULT '[]',
+      instructions TEXT,
+      autonomy TEXT NOT NULL DEFAULT 'assistant',
+      model_provider_id INTEGER,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (model_provider_id) REFERENCES ai_providers(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_agents_enabled ON ai_agents(enabled, agent_key);
+  ` },
+  { version: 10, name: 'ai-automations', sql: `
+    CREATE TABLE IF NOT EXISTS ai_automations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      command_text TEXT NOT NULL,
+      interval_minutes INTEGER NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      next_run_at TEXT,
+      last_run_at TEXT,
+      last_status TEXT,
+      last_error TEXT,
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_automations_due ON ai_automations(enabled, next_run_at);
   ` }
 ];
 
