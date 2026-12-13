@@ -85,6 +85,9 @@ function createStoreService({ bridge, admin, db, logs }) {
   async function addToCart(conversationId, args) {
     const guestId = await ensureCart(conversationId);
     const result = await bridge.addToCart(guestId, Number(args.product_id), Number(args.quantity) || 1, args.color || null, {
+      options: args.options || {},
+      variations: args.variations,
+      buy_now: Boolean(args.buy_now),
       idempotencyKey: `cart_add_${conversationId}_${args.product_id}_${Date.now()}`
     });
     return result.data;

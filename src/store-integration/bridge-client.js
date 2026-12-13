@@ -130,18 +130,26 @@ class BridgeClient {
   listVendors() { return this.request('catalog.vendors'); }
   listOffers(params = {}) { return this.request('catalog.offers', params); }
   createCart(params = {}) { return this.request('cart.create', params); }
-  getCart(sessionId) { return this.request('cart.get', { session: sessionId }); }
-  addToCart(sessionId, productId, quantity = 1, variant = null, options = {}) {
-    return this.request('cart.add', { session: sessionId, product_id: productId, quantity, variant }, options);
+  getCart(guestId) { return this.request('cart.get', { guest_id: guestId }); }
+  addToCart(guestId, productId, quantity = 1, color = null, options = {}) {
+    return this.request('cart.add', {
+      guest_id: guestId,
+      product_id: productId,
+      quantity,
+      color: color || undefined,
+      options: options.options || {},
+      variations: options.variations || undefined,
+      buy_now: Boolean(options.buy_now)
+    }, { idempotencyKey: options.idempotencyKey });
   }
-  updateCartQuantity(sessionId, itemId, quantity, options = {}) {
-    return this.request('cart.update', { session: sessionId, item_id: itemId, quantity }, options);
+  updateCartQuantity(guestId, itemId, quantity, options = {}) {
+    return this.request('cart.update', { guest_id: guestId, item_id: itemId, quantity }, options);
   }
-  removeCartItem(sessionId, itemId, options = {}) {
-    return this.request('cart.remove', { session: sessionId, item_id: itemId }, options);
+  removeCartItem(guestId, itemId, options = {}) {
+    return this.request('cart.remove', { guest_id: guestId, item_id: itemId }, options);
   }
-  checkoutLink(sessionId, params = {}) {
-    return this.request('checkout.link', { session: sessionId, ...params }, { idempotencyKey: params.idempotencyKey });
+  checkoutLink(guestId, params = {}) {
+    return this.request('checkout.link', { guest_id: guestId, ...params }, { idempotencyKey: params.idempotencyKey });
   }
   getOrderStatus(params) { return this.request('orders.status', params); }
 }

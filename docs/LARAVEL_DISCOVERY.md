@@ -72,5 +72,7 @@ ProductSuggestionInterface::similar(int $productId, int $limit = 5): array
 
 ## حالة الجسر
 
-- الملف مرفوع ويعمل؛ استجابة `POST /ai-agent-bridge.php?action=health` حاليًا **503 BRIDGE_NOT_CONFIGURED** لأن ملف السر لم يُنشأ بعد (بانتظار موافقة المستخدم).
-- السر الافتراضي المتوقع: `/home/u581192920/alalamia-bridge-secret.php` يعيد `['key_id' => 'windows-1', 'secret' => '<random>']`، بصلاحيات 0600، خارج `public_html`.
+- الملف مرفوع ويعمل، والسر مضبوط. `health` يعيد `laravel=12.66.0` و`php=8.4.28` و`guest_checkout=true`.
+- السر الفعلي: `/home/u581192920/domains/alalamia.shop/alalamia-bridge-secret.php` يعيد `['key_id' => 'windows-1', 'secret' => '<random>']`، بصلاحيات 0600، خارج `public_html`. لم يعمل المسار `/home/u581192920/alalamia-bridge-secret.php` لأن PHP-FPM لا يمرر `HOME`، فيستخدم الجسر `dirname(__DIR__)` (جذر مشروع Laravel).
+- نجح الاختبار الحي لـ`capabilities` و`products.search` و`products.get` و`products.similar` و`catalog.categories` و`cart.create/get/add/update/remove` و`checkout.link`، ورابط `cart.open` يعيد 302 إلى `/checkout-details` مع كوكي جلسة.
+- اكتُشف أثناء الاختبار أن عميل الجسر كان يرسل `session` بدل `guest_id`، وتم إصلاحه وإضافة اختبار انحدار.

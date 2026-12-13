@@ -70,3 +70,22 @@ test('bridge client rejects bad configuration', async () => {
   assert.equal(result.code, 'BRIDGE_NOT_CONFIGURED');
   assert.match(result.error, /غير مهيأ/);
 });
+
+test('bridge client sends guest_id for cart actions', async () => {
+  const { server, seen } = createMockBridge();
+  const port = await listen(server);
+  const client = new BridgeClient({
+    getConfig: () => ({ baseUrl: `http://127.0.0.1:${port}/bridge.php`, keyId: 'windows-1', secret: 'test-secret', retry: { attempts: 1 } }),
+    logs: { warn: () => {} }
+  });
+  await client.getCart(123);
+  await client.addToCart(123, 34, 2, 'أحمر', { options: { size: 'L' }, buy_now: true });
+  assert.deepEqual(JSON.parse(seen[0].body), { guest_id: 123 });
+  const added = JSON.parse(seen[1].body);
+  assert.equal(added.guest_id, 123);
+  assert.equal(added.product_id, 34);
+  assert.equal(added.color, 'أحمر');
+  assert.deepEqual(added.options, { size: 'L' });
+  assert.equal(added.buy_now, true);
+  server.close();
+});

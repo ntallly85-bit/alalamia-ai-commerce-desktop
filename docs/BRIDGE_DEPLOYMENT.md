@@ -22,9 +22,11 @@ ssh -p 65002 -i ~/.ssh/alalamia_hostinger u581192920@147.93.88.146 \
 
 ## السر (بانتظار موافقة المستخدم)
 
-الملف الافتراضي المتوقع خارج `public_html`:
+الملف الفعلي المستخدم خارج `public_html`:
 
-`/home/u581192920/alalamia-bridge-secret.php`
+`/home/u581192920/domains/alalamia.shop/alalamia-bridge-secret.php`
+
+> مهم: PHP-FPM على الاستضافة لا يمرر متغير `HOME`، لذلك لا يجد الجسر الملف في `/home/u581192920/`، بل يستخدم `dirname(__DIR__)` أي جذر مشروع Laravel `~/domains/alalamia.shop/`. هذا المسار خارج `public_html` وغير قابل للوصول من الويب.
 
 المحتوى:
 
@@ -36,7 +38,16 @@ return [
 ];
 ```
 
-الصلاحيات: `chmod 600` والمالك المستخدم نفسه.
+الصلاحيات: `chmod 600` والمالك المستخدم نفسه. مثال النشر:
+
+```bash
+scp -P 65002 -i ~/.ssh/alalamia_hostinger \
+  /tmp/alalamia-bridge-secret.php \
+  u581192920@147.93.88.146:~/domains/alalamia.shop/alalamia-bridge-secret.php
+
+ssh -p 65002 -i ~/.ssh/alalamia_hostinger u581192920@147.93.88.146 \
+  'chmod 600 ~/domains/alalamia.shop/alalamia-bridge-secret.php && php -l ~/domains/alalamia.shop/alalamia-bridge-secret.php'
+```
 
 بدائل مدعومة:
 
