@@ -10,7 +10,7 @@
     "start": "electron .",
     "server": "node scripts/run-server.js",
     "test": "node --test tests/*.test.js",
-    "test:bridge": "php tests/bridge/hmac_test.php",
+    "test:bridge": "node --test tests/bridge-php.test.js",
     "package:win": "node scripts/package-win.js",
     "build:installer": "bash scripts/build-installer.sh"
   },

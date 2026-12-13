@@ -11,6 +11,7 @@
 - Webhook GET يتحقق من `verifyToken`.
 - Webhook POST يتحقق من `X-Hub-Signature-256` عند وجود App Secret.
 - تحليل رسائل النص وربط `phone_number_id` و`providerMessageId` بالمحادثة.
+- منع تكرار الحدث عند إعادة استخدام `providerMessageId` نفسه قبل إنشاء رسالة أو تشغيل رد AI.
 - إرسال Cloud يحد النص إلى 4096 حرفًا ويعيد provider message ID.
 - WhatsApp Web والحملات الجماعية محجوبان بموافقة صريحة.
 

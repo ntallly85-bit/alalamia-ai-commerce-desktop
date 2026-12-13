@@ -5,6 +5,7 @@ function createBackground({ config, services, logs }) {
   let running = false;
 
   async function checkBridge() {
+    if (!running) return;
     try {
       const health = await services.store.health();
       services.db.setSetting('bridge.last_health', JSON.stringify(health));
@@ -14,6 +15,7 @@ function createBackground({ config, services, logs }) {
   }
 
   async function processTasks() {
+    if (!running) return;
     const tasks = services.tasks.due(5);
     for (const task of tasks) {
       try {
@@ -29,6 +31,7 @@ function createBackground({ config, services, logs }) {
   }
 
   async function maintenance() {
+    if (!running) return;
     services.auth.cleanupSessions();
     logs.prune();
     const last = services.db.getSetting('maintenance.last_backup_at');
@@ -50,8 +53,8 @@ function createBackground({ config, services, logs }) {
     timers.push(setInterval(checkBridge, healthMs));
     timers.push(setInterval(processTasks, config.maintenance.taskPollMs || 5000));
     timers.push(setInterval(maintenance, 3600000));
-    setTimeout(checkBridge, 3000);
-    setTimeout(maintenance, 8000);
+    timers.push(setTimeout(checkBridge, 3000));
+    timers.push(setTimeout(maintenance, 8000));
   }
 
   function stop() {
