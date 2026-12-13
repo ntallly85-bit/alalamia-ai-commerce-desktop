@@ -39,6 +39,19 @@ test('login, authenticate, wrong password and logout', async () => {
   db.close();
 });
 
+test('revoking all sessions invalidates every session for the employee', async () => {
+  const { db, logs, events } = await setup();
+  const auth = createAuthService({ db, config, logs, events });
+  const first = auth.login('admin', 'AdminPass1!');
+  const second = auth.login('admin', 'AdminPass1!');
+  const employee = auth.authenticate(first.token);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM sessions WHERE employee_id = ?', [employee.id]).n, 2);
+  assert.deepEqual(auth.revokeAllSessions(employee.id), { revoked: true });
+  assert.throws(() => auth.authenticate(first.token), /جلسة غير صالحة/);
+  assert.throws(() => auth.authenticate(second.token), /جلسة غير صالحة/);
+  db.close();
+});
+
 test('TOTP setup encrypts secret and protects login until valid code is supplied', async () => {
   const { db, logs, events } = await setup();
   const key = Buffer.alloc(32, 9);

@@ -42,6 +42,7 @@ function createApiServer({ config, db, services, logs, events }) {
     services.auth.logout(token);
     return { ok: true };
   });
+  route('POST', /^\/api\/auth\/sessions\/revoke-all$/, null, ({ employee }) => services.auth.revokeAllSessions(employee.id));
   route('GET', /^\/api\/auth\/me$/, null, ({ employee }) => ({ user: employee, permissions: services.auth.permissionsFor(employee) }));
   route('POST', /^\/api\/auth\/change-password$/, null, ({ employee, body }) => {
     services.auth.changePassword(employee.id, body.currentPassword, body.newPassword);

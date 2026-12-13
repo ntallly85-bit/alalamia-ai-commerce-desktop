@@ -758,6 +758,10 @@ async function renderSettings() {
       <p class="muted">الحالة: ${totp.enabled ? 'مفعّلة' : 'غير مفعّلة'}</p>
       ${totp.enabled ? '<button class="btn danger" id="disable-totp">تعطيل المصادقة الثنائية</button>' : '<button class="btn primary" id="setup-totp">إعداد المصادقة الثنائية</button>'}
     </div>
+    <div class="card"><h3>جلسات الدخول</h3>
+      <p class="muted small">إبطال جميع الجلسات يسجل خروج هذا الجهاز وكل الأجهزة الأخرى، ثم يتطلب تسجيل الدخول من جديد.</p>
+      <button class="btn danger" id="revoke-sessions">إبطال جميع الجلسات</button>
+    </div>
   </div>`;
   $('#general-form').onsubmit = async (event) => {
     event.preventDefault();
@@ -797,6 +801,14 @@ async function renderSettings() {
       await api('/api/auth/totp/disable', { method: 'POST', body: { password } });
       toast('تم تعطيل المصادقة الثنائية', 'ok');
       renderSettings();
+    } catch (error) { toast(error.message, 'error'); }
+  });
+  $('#revoke-sessions')?.addEventListener('click', async () => {
+    if (!confirm('إبطال جميع جلسات الدخول؟ سيتم تسجيل خروجك الآن.')) return;
+    try {
+      await api('/api/auth/sessions/revoke-all', { method: 'POST' });
+      toast('تم إبطال جميع الجلسات', 'ok');
+      setTimeout(logout, 500);
     } catch (error) { toast(error.message, 'error'); }
   });
 }

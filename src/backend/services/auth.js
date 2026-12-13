@@ -67,6 +67,13 @@ function createAuthService({ db, config, logs, events, key }) {
     db.run('DELETE FROM sessions WHERE token_hash = ?', [security.sha256(token)]);
   }
 
+  function revokeAllSessions(employeeId) {
+    if (!employeeId) throw unauthorized();
+    db.run('DELETE FROM sessions WHERE employee_id = ?', [employeeId]);
+    logs?.info('auth', 'إبطال جميع جلسات الموظف', { employeeId });
+    return { revoked: true };
+  }
+
   function changePassword(employeeId, currentPassword, newPassword) {
     if (!newPassword || String(newPassword).length < 8) throw badRequest('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل');
     const employee = db.get('SELECT * FROM employees WHERE id = ?', [employeeId]);
@@ -131,7 +138,7 @@ function createAuthService({ db, config, logs, events, key }) {
     return employee ? permissionsForRole(employee.role) : [];
   }
 
-  return { login, authenticate, logout, changePassword, requirePermission, cleanupSessions, publicEmployee, permissionsFor,
+  return { login, authenticate, logout, revokeAllSessions, changePassword, requirePermission, cleanupSessions, publicEmployee, permissionsFor,
     getTotpStatus, setupTotp, enableTotp, disableTotp };
 }
 

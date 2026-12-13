@@ -97,6 +97,7 @@ v1
 - **النسخ الاحتياطية:** يحتفظ النظام افتراضيًا بآخر 14 نسخة، ويمكن ضبط العدد في `maintenance.backupKeep`.
 - **قاعدة البيانات:** تُسجل الترحيلات المطبقة في `schema_migrations` وتُنفذ مرة واحدة فقط عند بدء التشغيل.
 - **TOTP:** `GET /api/auth/totp`, `POST /api/auth/totp/setup`, `POST /api/auth/totp/enable` و`POST /api/auth/totp/disable` تتطلب جلسة مصادقًا عليها. عند تفعيلها يتطلب login حقل `totpCode` من ستة أرقام، ويُخزن السر مشفرًا بمفتاح الجهاز.
+- **الجلسات:** `POST /api/auth/sessions/revoke-all` يبطل جميع جلسات الموظف الحالي، بما فيها الجلسة الحالية، ويتطلب تسجيل الدخول من جديد.
 - **المرفقات:** `POST /api/attachments/validate` يتطلب `conversations.reply` ويتحقق من الاسم والنوع والامتداد والحجم، بحد أقصى 10MB، قبل أي مسار رفع مستقبلي.
 - **إصدارات تعليمات AI:** `GET/POST /api/ai/prompts` و`POST /api/ai/prompts/{version}/activate` تتطلب صلاحيات AI المناسبة، وتحتفظ بآخر 20 إصدارًا مع إمكانية الرجوع.
 
