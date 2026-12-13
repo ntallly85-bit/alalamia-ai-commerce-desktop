@@ -96,6 +96,27 @@ test('Android device authentication is isolated, short-lived and rotates credent
   db.close();
 });
 
+test('Android heartbeat updates presence and throttles repeated updates', async () => {
+  const { db, logs, events } = await setup();
+  const deviceAuth = createDeviceAuthService({ db, config, logs, events });
+  const devices = createDeviceService({ db, logs, events, deviceAuth });
+  const pending = devices.register({ deviceUuid: 'android-heartbeat-001', deviceName: 'هاتف النبض' });
+  const approved = devices.approve(pending.device.id, { id: 1 });
+  const session = deviceAuth.authenticate(pending.device.deviceUuid, approved.credential);
+
+  const first = deviceAuth.heartbeat(session.token, { appVersion: '1.2.0', osVersion: '14' });
+  assert.equal(first.accepted, true);
+  assert.equal(first.throttled, false);
+  assert.equal(first.device.appVersion, '1.2.0');
+  assert.equal(first.device.osVersion, '14');
+  const second = deviceAuth.heartbeat(session.token, { appVersion: '1.2.1', osVersion: '15' });
+  assert.equal(second.accepted, true);
+  assert.equal(second.throttled, true);
+  assert.equal(second.device.appVersion, '1.2.0');
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM android_device_sessions').n, 1);
+  db.close();
+});
+
 test('TOTP setup encrypts secret and protects login until valid code is supplied', async () => {
   const { db, logs, events } = await setup();
   const key = Buffer.alloc(32, 9);

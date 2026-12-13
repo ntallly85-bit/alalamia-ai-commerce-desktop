@@ -6,6 +6,8 @@ const { badRequest, unauthorized } = require('../../shared/errors');
 
 function createDeviceAuthService({ db, config, logs, events }) {
   const sessionMinutes = Math.max(5, Number(config.server.deviceSessionMinutes) || 30);
+  const heartbeatMinIntervalMs = Math.max(1, Number(config.server.heartbeatMinIntervalSec) || 10) * 1000;
+  const lastHeartbeats = new Map();
 
   function sessionExpiry() {
     return new Date(Date.now() + sessionMinutes * 60 * 1000).toISOString();
@@ -105,6 +107,27 @@ function createDeviceAuthService({ db, config, logs, events }) {
     return { ok: true };
   }
 
+  function heartbeat(sessionToken, payload = {}) {
+    const session = authenticateSession(sessionToken);
+    const nowMs = Date.now();
+    const last = lastHeartbeats.get(session.deviceId) || 0;
+    if (nowMs - last < heartbeatMinIntervalMs) {
+      const current = db.get('SELECT * FROM android_devices WHERE id = ?', [session.deviceId]);
+      return { accepted: true, throttled: true, device: publicDevice(current) };
+    }
+
+    const appVersion = String(payload.appVersion || payload.app_version || '').trim().slice(0, 40) || null;
+    const osVersion = String(payload.osVersion || payload.os_version || '').trim().slice(0, 80) || null;
+    const timestamp = now();
+    db.run(
+      'UPDATE android_devices SET app_version = COALESCE(?, app_version), os_version = COALESCE(?, os_version), last_seen_at = ?, updated_at = ? WHERE id = ?',
+      [appVersion, osVersion, timestamp, timestamp, session.deviceId]
+    );
+    lastHeartbeats.set(session.deviceId, nowMs);
+    const current = db.get('SELECT * FROM android_devices WHERE id = ?', [session.deviceId]);
+    return { accepted: true, throttled: false, device: publicDevice(current) };
+  }
+
   function revokeSessions(deviceId) {
     db.run('DELETE FROM android_device_sessions WHERE device_id = ?', [Number(deviceId)]);
   }
@@ -113,7 +136,7 @@ function createDeviceAuthService({ db, config, logs, events }) {
     db.run('DELETE FROM android_device_sessions WHERE expires_at < ?', [now()]);
   }
 
-  return { authenticate, authenticateSession, renew, logout, revokeSessions, cleanupSessions };
+  return { authenticate, authenticateSession, renew, logout, heartbeat, revokeSessions, cleanupSessions };
 }
 
 module.exports = { createDeviceAuthService };

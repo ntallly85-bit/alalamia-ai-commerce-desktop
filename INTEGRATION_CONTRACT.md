@@ -1,7 +1,7 @@
 # عقد التكامل المشترك — Alalamia AI Commerce
 
 **الإصدار:** 0.1-draft  
-**الحالة:** التسجيل الأولي وإدارة الأجهزة ومصادقة الجهاز متاحة؛ المزامنة ما زالت غير منفذة
+**الحالة:** التسجيل الأولي وإدارة الأجهزة ومصادقة الجهاز وHeartbeat متاحة؛ سياسة العناوين مهيأة دون عناوين معتمدة، والمزامنة ما زالت غير منفذة
 
 ## 1. الملكية والمعمارية
 
@@ -101,6 +101,8 @@ Authorization: Bearer <session-token>
 
 تُرسل جلسات الأجهزة في `Authorization: Bearer <device-session-token>`، وهي مخزنة كـ hash في جدول منفصل ولا تُقبل على أنها جلسة موظف.
 
+تم تنفيذ `POST /api/v1/android/devices/heartbeat` بجلسة الجهاز. يحدّث `last_seen_at` وإصداري التطبيق وAndroid، ويعيد حالة `throttled` عند التكرار الأسرع من الحد المسموح دون إنشاء سجلات أو جلسات جديدة.
+
 المسارات التالية مخططة ولم تُنفذ بعد:
 
 - `POST /api/v1/android/devices/{id}/renew`
@@ -109,6 +111,8 @@ Authorization: Bearer <session-token>
 - `POST /api/v1/android/sync/ack`
 
 تُخزن الأجهزة في Migration رقم 3 بجدول `android_devices`، وجلساتها في Migration رقم 4 بجدول `android_device_sessions`. يتم إبطال جلسات الجهاز عند تعطيله أو إبطاله أو تدوير اعتماده. ما زال يلزم تنفيذ التحقق من Play Integrity والمزامنة.
+
+إعدادات الاتصال في `config/default.json` تحتوي `localBaseUrl` و`externalBaseUrl` بقيمة `null` عمدًا. لا يتم تفعيل عنوان محلي أو خارجي قبل اعتماده واختباره؛ العنوان الخارجي يشترط HTTPS، وفحص الصحة يستخدم `/health`.
 
 ## 8. الاتصال التلقائي
 

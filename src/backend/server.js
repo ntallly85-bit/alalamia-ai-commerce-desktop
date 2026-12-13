@@ -55,6 +55,7 @@ function createApiServer({ config, db, services, logs, events }) {
 
   route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body }) => services.devices.register(body));
   route('POST', /^\/api\/v1\/android\/devices\/authenticate$/, null, ({ body }) => services.deviceAuth.authenticate(body.deviceUuid || body.device_uuid, body.credential));
+  route('POST', /^\/api\/v1\/android\/devices\/heartbeat$/, null, ({ body, token }) => services.deviceAuth.heartbeat(token, body));
   route('POST', /^\/api\/v1\/android\/devices\/(\d+)\/renew$/, null, ({ params, deviceSession, token }) => services.deviceAuth.renew(Number(params[0]), token));
   route('POST', /^\/api\/v1\/android\/devices\/(\d+)\/logout$/, null, ({ params, deviceSession, token }) => {
     if (deviceSession.deviceId !== Number(params[0])) throw unauthorized('جلسة الجهاز لا تطابق الجهاز المطلوب');
@@ -279,7 +280,8 @@ function createApiServer({ config, db, services, logs, events }) {
         let deviceSession = null;
         let token = null;
         const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname === '/api/v1/android/devices/authenticate' || url.pathname.startsWith('/webhooks/');
-        const isDeviceSessionRoute = /^\/api\/v1\/android\/devices\/\d+\/(renew|logout)$/.test(url.pathname);
+        const isDeviceSessionRoute = url.pathname === '/api/v1/android/devices/heartbeat'
+          || /^\/api\/v1\/android\/devices\/\d+\/(renew|logout)$/.test(url.pathname);
         if (isDeviceSessionRoute) {
           const header = req.headers.authorization || '';
           const tokenMatch = header.match(/^Bearer\s+(.+)$/i);

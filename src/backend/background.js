@@ -33,6 +33,7 @@ function createBackground({ config, services, logs }) {
   async function maintenance() {
     if (!running) return;
     services.auth.cleanupSessions();
+    services.deviceAuth?.cleanupSessions();
     services.store.cleanupCartSessions();
     logs.prune();
     const last = services.db.getSetting('maintenance.last_backup_at');
