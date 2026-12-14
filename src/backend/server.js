@@ -58,6 +58,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/auth\/totp\/disable$/, null, ({ employee, body }) => services.auth.disableTotp(employee.id, body.code, body.password));
 
   route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body }) => services.devices.register(body));
+  route('POST', /^\/api\/v1\/android\/devices\/pair$/, null, ({ body }) => services.devices.pair(body.deviceUuid || body.device_uuid, body.pairingCode || body.pairing_code));
   route('POST', /^\/api\/v1\/android\/devices\/authenticate$/, null, ({ body }) => services.deviceAuth.authenticate(body.deviceUuid || body.device_uuid, body.credential));
   route('POST', /^\/api\/v1\/android\/devices\/heartbeat$/, null, ({ body, token }) => services.deviceAuth.heartbeat(token, body));
   route('POST', /^\/api\/v1\/android\/devices\/push-token$/, null, ({ body, deviceSession }) => services.pushTokens.register(deviceSession.deviceId, body.token));
@@ -313,7 +314,7 @@ function createApiServer({ config, db, services, logs, events }) {
         let employee = null;
         let deviceSession = null;
         let token = null;
-        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname === '/api/v1/android/devices/authenticate' || url.pathname.startsWith('/webhooks/');
+        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname === '/api/v1/android/devices/pair' || url.pathname === '/api/v1/android/devices/authenticate' || url.pathname.startsWith('/webhooks/');
         const isDeviceSessionRoute = url.pathname === '/api/v1/android/devices/heartbeat'
           || url.pathname === '/api/v1/android/devices/push-token'
           || url.pathname === '/api/v1/android/sync'

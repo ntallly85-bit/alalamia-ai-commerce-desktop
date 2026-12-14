@@ -361,6 +361,10 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_android_notifications_timestamp ON android_notifications(notification_timestamp);
   ` }
+  ,{ version: 12, name: 'android-device-pairing-code', sql: `
+    ALTER TABLE android_devices ADD COLUMN pairing_code_hash TEXT;
+    ALTER TABLE android_devices ADD COLUMN pairing_expires_at TEXT;
+  ` }
 ];
 
 class Database {

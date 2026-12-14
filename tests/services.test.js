@@ -63,10 +63,15 @@ test('Android device registration waits for approval and supports lifecycle acti
   assert.equal(pending.requiresApproval, true);
   assert.equal(pending.device.approvalStatus, 'pending');
   assert.equal(pending.credential, null);
-  const approved = devices.approve(pending.device.id, { id: 1 });
-  assert.match(approved.credential, /^[A-Za-z0-9_-]{30,}$/);
-  assert.equal(approved.device.status, 'active');
-  assert.equal(approved.device.approvalStatus, 'approved');
+  const approval = devices.approve(pending.device.id, { id: 1 });
+  assert.match(approval.pairingCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.equal(approval.credential, undefined);
+  assert.equal(approval.device.status, 'active');
+  assert.equal(approval.device.approvalStatus, 'approved');
+  assert.equal(approval.device.paired, false);
+  const paired = devices.pair(pending.device.deviceUuid, approval.pairingCode);
+  assert.match(paired.credential, /^[A-Za-z0-9_-]{30,}$/);
+  assert.equal(paired.device.paired, true);
   assert.equal(devices.setStatus(pending.device.id, 'disabled', { id: 1 }).status, 'disabled');
   assert.equal(devices.setStatus(pending.device.id, 'active', { id: 1 }).status, 'active');
   assert.equal(devices.revoke(pending.device.id, { id: 1 }).status, 'revoked');
@@ -83,24 +88,59 @@ test('Android registration can auto-approve by explicit administrator policy', a
   assert.ok(registered.credential);
 });
 
+test('Android manual approval issues a one-time, expiring pairing code', async () => {
+  const { db, logs, events } = await setup();
+  const deviceAuth = createDeviceAuthService({ db, config, logs, events });
+  const devices = createDeviceService({ db, logs, events, deviceAuth });
+  const pending = devices.register({ deviceUuid: 'android-pair-001', deviceName: 'هاتف الاقتران' });
+  const approval = devices.approve(pending.device.id, { id: 1 });
+  assert.match(approval.pairingCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.equal(approval.device.paired, false);
+
+  // Codes are accepted case- and separator-insensitively.
+  const paired = devices.pair('android-pair-001', approval.pairingCode.toLowerCase().replace('-', ' '));
+  assert.match(paired.credential, /^[A-Za-z0-9_-]{30,}$/);
+  assert.equal(paired.device.paired, true);
+  assert.match(deviceAuth.authenticate('android-pair-001', paired.credential).token, /^[A-Za-z0-9_-]{30,}$/);
+
+  // A consumed code cannot be reused.
+  assert.throws(() => devices.pair('android-pair-001', approval.pairingCode), /غير صالح/);
+
+  // Wrong codes are rejected; re-approval rotates the code and drops the old credential.
+  const reissued = devices.approve(pending.device.id, { id: 1 });
+  assert.equal(devices.get(pending.device.id).paired, false);
+  assert.throws(() => devices.pair('android-pair-001', 'AAAA-BBBB'), /غير صالح/);
+
+  // Expired codes are rejected and cleared.
+  db.run('UPDATE android_devices SET pairing_expires_at = ? WHERE id = ?', ['2000-01-01T00:00:00.000Z', pending.device.id]);
+  assert.throws(() => devices.pair('android-pair-001', reissued.pairingCode), /انتهت صلاحية/);
+  assert.equal(db.get('SELECT pairing_code_hash FROM android_devices WHERE id = ?', [pending.device.id]).pairing_code_hash, null);
+
+  // A revoked device cannot be approved again.
+  devices.revoke(pending.device.id, { id: 1 });
+  assert.throws(() => devices.approve(pending.device.id, { id: 1 }), /مبطل/);
+  db.close();
+});
+
 test('Android device authentication is isolated, short-lived and rotates credentials', async () => {
   const { db, logs, events } = await setup();
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });
   const devices = createDeviceService({ db, logs, events, deviceAuth });
   const pending = devices.register({ deviceUuid: 'android-auth-001', deviceName: 'هاتف المصادقة' });
   assert.throws(() => deviceAuth.authenticate('android-auth-001', 'not-issued'), /غير صالح/);
-  const approved = devices.approve(pending.device.id, { id: 1 });
-  const authenticated = deviceAuth.authenticate('android-auth-001', approved.credential);
+  const approval = devices.approve(pending.device.id, { id: 1 });
+  const paired = devices.pair('android-auth-001', approval.pairingCode);
+  const authenticated = deviceAuth.authenticate('android-auth-001', paired.credential);
   assert.match(authenticated.token, /^[A-Za-z0-9_-]{30,}$/);
   assert.equal(deviceAuth.authenticateSession(authenticated.token).deviceId, pending.device.id);
   assert.throws(() => deviceAuth.authenticateSession(security.newToken()), /غير صالحة/);
 
   const renewed = deviceAuth.renew(pending.device.id, authenticated.token);
   assert.match(renewed.credential, /^[A-Za-z0-9_-]{30,}$/);
-  assert.notEqual(renewed.credential, approved.credential);
+  assert.notEqual(renewed.credential, paired.credential);
   assert.throws(() => deviceAuth.authenticateSession(authenticated.token), /غير صالحة/);
   assert.equal(deviceAuth.authenticateSession(renewed.token).deviceId, pending.device.id);
-  assert.throws(() => deviceAuth.authenticate('android-auth-001', approved.credential), /غير صالح/);
+  assert.throws(() => deviceAuth.authenticate('android-auth-001', paired.credential), /غير صالح/);
 
   devices.setStatus(pending.device.id, 'disabled', { id: 1 });
   assert.throws(() => deviceAuth.authenticateSession(renewed.token), /غير صالحة|معطل/);
@@ -112,8 +152,9 @@ test('Android heartbeat updates presence and throttles repeated updates', async 
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });
   const devices = createDeviceService({ db, logs, events, deviceAuth });
   const pending = devices.register({ deviceUuid: 'android-heartbeat-001', deviceName: 'هاتف النبض' });
-  const approved = devices.approve(pending.device.id, { id: 1 });
-  const session = deviceAuth.authenticate(pending.device.deviceUuid, approved.credential);
+  const approval = devices.approve(pending.device.id, { id: 1 });
+  const paired = devices.pair(pending.device.deviceUuid, approval.pairingCode);
+  const session = deviceAuth.authenticate(pending.device.deviceUuid, paired.credential);
 
   const first = deviceAuth.heartbeat(session.token, { appVersion: '1.2.0', osVersion: '14' });
   assert.equal(first.accepted, true);
