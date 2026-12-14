@@ -403,6 +403,10 @@ function createApiServer({ config, db, services, logs, events }) {
 
   function startDiscovery(port) {
     discoverySocket = dgram.createSocket('udp4');
+    discoverySocket.on('error', (error) => {
+      logs?.warn?.('server', 'تعذر تشغيل خدمة اكتشاف الأجهزة', { error: error.message });
+      try { discoverySocket.close(); } catch { /* already closed */ }
+    });
     discoverySocket.on('message', (message, remote) => {
       if (message.toString('utf8').trim() !== 'ALALAMIA_DISCOVER_V1') return;
       const interfaces = os.networkInterfaces();
@@ -425,7 +429,8 @@ function createApiServer({ config, db, services, logs, events }) {
       }));
       discoverySocket.send(payload, remote.port, remote.address);
     });
-    discoverySocket.bind(4712, '0.0.0.0');
+    try { discoverySocket.bind(4712, '0.0.0.0'); }
+    catch (error) { logs?.warn?.('server', 'تعذر ربط منفذ الاكتشاف', { error: error.message }); }
   }
 
   const wss = new WebSocketServer({ server, path: '/ws' });
@@ -480,7 +485,7 @@ function createApiServer({ config, db, services, logs, events }) {
   return { server, wss, deviceWss, listen: (port, host) => new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => { startDiscovery(server.address().port); resolve(server.address()); });
-  }), close: () => { for (const ws of clients) ws.close(); for (const ws of deviceClients) ws.close(); wss.close(); deviceWss.close(); discoverySocket?.close(); server.close(); } };
+  }), close: () => { for (const ws of clients) ws.close(); for (const ws of deviceClients) ws.close(); wss.close(); deviceWss.close(); try { discoverySocket?.close(); } catch { /* not bound */ } server.close(); } };
 }
 
 function readBody(req, maxBytes) {

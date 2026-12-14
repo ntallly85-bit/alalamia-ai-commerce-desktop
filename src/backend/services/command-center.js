@@ -3,6 +3,8 @@
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
 const { createProvider } = require('../../ai-engine/providers');
+const commandIntents = require('../../ai-engine/command-intents');
+const { productLine } = require('../../ai-engine/grounding');
 
 const AGENTS = Object.freeze([
   { key: 'analytics', name: 'وكيل التحليلات', capabilities: ['sales', 'reports', 'top_products'] },
@@ -61,113 +63,135 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     return { deleted: true };
   }
   function normalizeArabic(text) {
-    return String(text || '').trim().toLowerCase()
-      .replace(/[ًٌٍَُِّْـ]/g, '')
-      .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ئ/g, 'ي').replace(/ؤ/g, 'و')
-      .replace(/\s+/g, ' ');
+    return commandIntents.normalizeArabic(text);
   }
 
   function classify(text) {
     const value = String(text || '').trim();
-    const normalized = normalizeArabic(value);
     if (!value) throw badRequest('اكتب أمرًا باللغة العربية أولًا');
-    const rules = [
-      { type: 'weekly_report', pattern: /(تقرير|اداء|ملخص).*(اسبوع|ايام|متجر)/, agent: 'analytics', label: 'تقرير أداء المتجر الأسبوعي' },
-      { type: 'sales_analysis', pattern: /(حلل|تحليل|ملخص).*(مبيعات|متجر|اداء)/, agent: 'analytics', label: 'تحليل المبيعات' },
-      { type: 'top_products', pattern: /(اكثر|اعرض|قائمه).*(منتج|مبيع|مبيعات)/, agent: 'analytics', label: 'أكثر المنتجات مبيعًا' },
-      { type: 'unanswered_messages', pattern: /(رسائل|محادثات).*(لم يتم الرد|غير.*مجاب|بدون رد|بلا رد)/, agent: 'customer_service', label: 'الرسائل غير المجاب عنها' },
-      { type: 'customer_language', pattern: /(اجعل|خلي|غير).*(خدمه العملاء|مساعد العملاء).*(عربي)/, agent: 'customer_service', label: 'تغيير لغة مساعد خدمة العملاء', mutating: true, approval: true },
-      { type: 'price_policy', pattern: /(لا تسمح|امنع|منع).*(سعر|اسعار).*(غير موجود|قاعده البيانات)/, agent: 'customer_service', label: 'تفعيل سياسة عدم اختلاق الأسعار', mutating: true, approval: true },
-      { type: 'campaign_prepare', pattern: /(جهز|انشئ|اعد).*(حمله|حملات)/, agent: 'marketing', label: 'تجهيز حملة تسويقية', mutating: true, approval: true },
-      { type: 'pause_ai', pattern: /(اوقف|ايقاف|علق|تعليق).*(الرد|التلقائي|مساعد)/, agent: 'customer_service', label: 'إيقاف الرد التلقائي', mutating: true, approval: true },
-      { type: 'agents_review', pattern: /(راجع|مراجعه|اداء).*(الوكلاء|الوكيل)/, agent: 'system_monitor', label: 'مراجعة أداء الوكلاء' }
-    ];
-    const rule = rules.find((item) => item.pattern.test(normalized));
-    if (rule) return { ...rule, text: value };
-    return { type: 'unsupported', agent: 'system_monitor', label: 'أمر غير مصنف', text: value };
+    return commandIntents.classifyCommand(value);
   }
 
   function planFor(intent) {
-    const steps = {
-      sales_analysis: ['قراءة مؤشرات المبيعات المتاحة', 'تجميع ملخص الأداء', 'عرض النتائج للمستخدم'],
-      top_products: ['استدعاء بيانات المنتجات من خدمة المتجر', 'ترتيب النتائج حسب البيانات المتاحة', 'عرض القائمة مع مصدرها'],
-      unanswered_messages: ['فحص المحادثات المفتوحة', 'تحديد المحادثات التي لا تحتوي ردًا من المساعد أو الموظف', 'عرض القائمة'],
-      customer_language: ['قراءة تعليمات المساعد الحالية', 'اقتراح تحديث تعليمات الوكيل', 'انتظار موافقة المستخدم قبل الحفظ'],
-      price_policy: ['مراجعة تعليمات AI النشطة', 'اقتراح إضافة قاعدة منع اختلاق الأسعار', 'انتظار موافقة المستخدم قبل التفعيل'],
-      campaign_prepare: ['تحديد المنتجات الجديدة أو المستهدفة', 'إعداد مسودة الحملة', 'عرض المعاينة', 'طلب موافقة صريحة قبل أي إرسال'],
-      pause_ai: ['تحديد نطاق الرد التلقائي', 'عرض ما سيتغير', 'طلب موافقة صريحة قبل الإيقاف'],
-      agents_review: ['قراءة سجلات AI المتاحة', 'تجميع مؤشرات الوكلاء', 'عرض الحالات والأخطاء'],
-      weekly_report: ['قراءة تقرير آخر 7 أيام', 'تجميع المؤشرات اليومية', 'عرض التقرير']
-    };
-    return steps[intent.type] || ['تحليل الأمر وتحديد الخدمة المناسبة'];
+    return commandIntents.PLAN[intent.type] || commandIntents.PLAN.unsupported;
   }
 
-  function modelIntent(type, text) {
-    const metadata = {
-      sales_analysis: { agent: 'analytics', label: 'تحليل المبيعات' },
-      top_products: { agent: 'analytics', label: 'أكثر المنتجات مبيعًا' },
-      unanswered_messages: { agent: 'customer_service', label: 'الرسائل غير المجاب عنها' },
-      customer_language: { agent: 'customer_service', label: 'تغيير لغة مساعد خدمة العملاء', mutating: true, approval: true },
-      price_policy: { agent: 'customer_service', label: 'تفعيل سياسة عدم اختلاق الأسعار', mutating: true, approval: true },
-      campaign_prepare: { agent: 'marketing', label: 'تجهيز حملة تسويقية', mutating: true, approval: true },
-      pause_ai: { agent: 'customer_service', label: 'إيقاف الرد التلقائي', mutating: true, approval: true },
-      agents_review: { agent: 'system_monitor', label: 'مراجعة أداء الوكلاء' },
-      weekly_report: { agent: 'analytics', label: 'تقرير أداء المتجر الأسبوعي' }
+  function intentFromType(type, text, extra = {}) {
+    const meta = commandIntents.INTENT_META[type];
+    if (!meta) return null;
+    const approval = type === 'price_policy' ? commandIntents.isPolicyMutation(text) : meta.approval === true;
+    return {
+      type,
+      agent: meta.agent,
+      label: type === 'price_policy' && !approval ? 'عرض سياسة الأسعار' : meta.label,
+      mutating: !!meta.mutating,
+      approval,
+      text,
+      ...extra
     };
-    return metadata[type] ? { type, ...metadata[type], text } : null;
   }
 
-  function parseModelJson(content) {
-    const raw = String(content || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-    try { return JSON.parse(raw); } catch {
-      const match = raw.match(/\{[\s\S]*\}/);
-      if (!match) return null;
-      try { return JSON.parse(match[0]); } catch { return null; }
+  async function askModel(provider, text, strict = false) {
+    const response = await provider.chat({
+      messages: [
+        { role: 'system', content: `${commandIntents.modelPrompt()}${strict ? '\nأعد كائن JSON واحدًا فقط دون أي نص أو شرح.' : ''}` },
+        { role: 'user', content: String(text).slice(0, 4000) }
+      ],
+      tools: [],
+      temperature: 0,
+      format: 'json'
+    });
+    return commandIntents.parseModelOutput(response.content);
+  }
+
+  function mergeUnderstandings({ local, fields, text, model }) {
+    const localStrong = !['unsupported', 'needs_clarification'].includes(local.type) && (local.confidence || 0) >= 0.8;
+    if (fields.needsClarification && !localStrong) {
+      return {
+        type: 'needs_clarification', agent: 'system_monitor', label: 'يحتاج إلى توضيح', text,
+        clarification: fields.question || 'هل تقصد تحليل مبيعات اليوم أم تقرير الأسبوع؟',
+        confidence: fields.confidence ?? 0.4, understanding: 'model', model
+      };
     }
+    if (!fields.intent) return null;
+    if (fields.intent === 'unsupported') {
+      return localStrong
+        ? { ...local, understanding: 'hybrid', model, notice: 'لم يتعرف النموذج على الأمر، لكن المحلل المحلي فهمه ونُفّذ.' }
+        : null;
+    }
+    if (fields.intent === local.type) {
+      return {
+        ...local,
+        confidence: Math.max(local.confidence || 0, fields.confidence ?? 0),
+        period: local.period || fields.period || null,
+        understanding: 'hybrid',
+        model
+      };
+    }
+    if (['unsupported', 'needs_clarification'].includes(local.type)) {
+      if ((fields.confidence ?? 0.6) < 0.35) return null;
+      return intentFromType(fields.intent, text, {
+        confidence: fields.confidence ?? 0.6,
+        period: fields.period || local.period || null,
+        understanding: 'model',
+        model
+      });
+    }
+    if (localStrong) {
+      return { ...local, understanding: 'hybrid', model, notice: 'اعتُمد المحلل المحلي لأن الأمر واضح.' };
+    }
+    if ((fields.confidence ?? 0) >= 0.75) {
+      return intentFromType(fields.intent, text, {
+        confidence: fields.confidence, period: fields.period || local.period || null, understanding: 'model', model
+      });
+    }
+    return {
+      type: 'needs_clarification', agent: 'system_monitor', label: 'يحتاج إلى توضيح', text,
+      clarification: `هل تقصد «${local.label}» أم «${commandIntents.INTENT_META[fields.intent].label}»؟`,
+      confidence: 0.4, understanding: 'hybrid', model
+    };
   }
 
   async function understandWithModel(text) {
+    const local = commandIntents.classifyCommand(text);
     const providers = (admin.listAiProviders?.(true) || [])
       .filter((row) => row.enabled && row.model && (row.type === 'ollama' || row.type === 'openai_compatible'))
       .sort((a, b) => (a.priority - b.priority) || (a.type === 'ollama' ? -1 : 1));
-    const system = `أنت محلل نوايا لمركز أوامر عربي داخل نظام تجارة. لا تنفذ أي شيء ولا تستدع أدوات.
-أعد JSON صالحًا فقط بالشكل: {"intent":"...","confidence":0.0,"needs_clarification":false}.
-القيم المسموحة لـ intent فقط: sales_analysis, top_products, unanswered_messages, customer_language, price_policy, campaign_prepare, pause_ai, agents_review, weekly_report, unsupported.
-اختر unsupported إذا كان الأمر غامضًا أو خارج هذه القائمة. لا تضف شرحًا ولا Markdown.`;
+    if (!providers.length) {
+      return { ...local, understanding: 'deterministic', notice: 'النموذج غير متاح، استُخدم محلل الأوامر المحلي.' };
+    }
+    let failure = null;
     for (const row of providers) {
       const provider = providerFactory(row);
       if (!provider) continue;
       try {
-        const response = await provider.chat({
-          messages: [{ role: 'system', content: system }, { role: 'user', content: String(text).slice(0, 4000) }],
-          tools: [],
-          temperature: 0,
-          format: 'json'
-        });
-        const parsed = parseModelJson(response.content);
-        const confidence = Number(parsed?.confidence);
-        const intent = String(parsed?.intent || 'unsupported').trim().toLowerCase();
-        if (parsed?.needs_clarification === true) {
-          return {
-            type: 'needs_clarification', agent: 'system_monitor', label: 'يحتاج إلى توضيح', text,
-            clarification: String(parsed.clarification_question || 'ما النتيجة أو الفترة الزمنية التي تريدها تحديدًا؟').slice(0, 500),
-            understanding: 'model', model: row.model, confidence: Number.isFinite(confidence) ? confidence : null
-          };
+        let parsed = await askModel(provider, text);
+        if (!parsed.ok) {
+          logs.warn('ai_command', 'استجابة النموذج غير صالحة، إعادة المحاولة بصيغة أبسط', { provider: provider.name, model: row.model, error: parsed.error });
+          parsed = await askModel(provider, text, true);
         }
-        if (parsed && Number.isFinite(confidence) && confidence >= 0.55) {
-          const mapped = modelIntent(intent, text);
-          if (mapped) {
-            logs.info('ai_command', 'تم فهم الأمر عبر النموذج المحلي', { provider: provider.name, model: row.model, intent, confidence });
-            return { ...mapped, understanding: 'model', model: row.model, confidence };
-          }
+        if (!parsed.ok) { failure = 'تعذر تحليل استجابة النموذج'; continue; }
+        const fields = commandIntents.readModelFields(parsed.value);
+        const decision = mergeUnderstandings({ local, fields, text, model: row.model });
+        if (decision) {
+          logs.info('ai_command', 'تم فهم الأمر', {
+            provider: provider.name, model: row.model, intent: decision.type,
+            understanding: decision.understanding, confidence: decision.confidence,
+            strategy: parsed.strategy, localIntent: local.type
+          });
+          return decision;
         }
-        logs.warn('ai_command', 'نتيجة فهم النموذج غير صالحة أو منخفضة الثقة', { provider: provider.name, model: row.model, intent, confidence });
+        failure = 'نتيجة النموذج غير حاسمة';
       } catch (error) {
-        logs.warn('ai_command', 'تعذر فهم الأمر عبر المزود، استخدام البديل الحتمي', { provider: provider.name, error: error.message });
+        failure = error.message;
+        logs.warn('ai_command', 'تعذر فهم الأمر عبر المزود، تجربة البديل', { provider: provider.name, error: error.message });
       }
     }
-    const fallback = classify(text);
-    return { ...fallback, understanding: 'deterministic' };
+    return {
+      ...local,
+      understanding: 'deterministic',
+      notice: failure ? 'النموذج غير متاح أو أعاد نتيجة غير صالحة، استُخدم محلل الأوامر المحلي.' : undefined
+    };
   }
 
   async function understand(text) {
@@ -180,14 +204,18 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
       confidence: intent.confidence ?? null,
       understanding: intent.understanding,
       model: intent.model || null,
-      clarification: intent.clarification || null
+      clarification: intent.clarification || null,
+      period: intent.period || null,
+      days: intent.period?.days || null,
+      approval: intent.approval === true,
+      notice: intent.notice || null
     };
   }
 
   function createRecord(intent, actorId) {
     const normalized = normalizeArabic(intent.text);
-    const recent = db.all('SELECT id, text, employee_id FROM ai_commands WHERE employee_id = ? ORDER BY id DESC LIMIT 20', [actorId || null])
-      .find((row) => normalizeArabic(row.text) === normalized);
+    const recent = db.all('SELECT id, text, employee_id, status FROM ai_commands WHERE employee_id = ? ORDER BY id DESC LIMIT 20', [actorId || null])
+      .find((row) => normalizeArabic(row.text) === normalized && ['completed', 'awaiting_approval'].includes(row.status));
     if (recent) return { id: recent.id, reused: true };
     const plan = planFor(intent);
     db.run(`INSERT INTO ai_commands (text, intent, agent, status, plan, result, employee_id, created_at, updated_at)
@@ -197,16 +225,159 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     return { id, reused: false };
   }
 
-  async function readOnlyResult(intent) {
-    if (intent.type === 'sales_analysis') return { summary: 'ملخص مؤشرات المبيعات الحالية', data: admin.reportSummary(1) };
-    if (intent.type === 'weekly_report') return { summary: 'تقرير أداء المتجر خلال آخر 7 أيام', data: admin.reportSummary(7) };
-    if (intent.type === 'top_products') return { summary: 'بيانات المنتجات المتاحة من خدمة المتجر', data: await store.listOffers({ type: 'featured', limit: 10 }) };
-    if (intent.type === 'unanswered_messages') {
-      const conversations = messaging.listConversations({ status: 'open', limit: 100 }).items;
-      const items = conversations.filter((item) => !item.lastMessage || item.lastMessage.trim() === '').slice(0, 50);
-      return { summary: 'المحادثات المفتوحة التي لا يظهر فيها رد أخير', data: { items, total: items.length } };
+  function sumDaily(daily) {
+    return (daily || []).reduce((total, day) => ({
+      conversations: total.conversations + (day.conversations || 0),
+      messages: total.messages + (day.messages || 0),
+      aiReplies: total.aiReplies + (day.aiReplies || 0),
+      customers: total.customers + (day.customers || 0)
+    }), { conversations: 0, messages: 0, aiReplies: 0, customers: 0 });
+  }
+
+  function activityResult(intent, days, title) {
+    const report = admin.reportSummary(days);
+    const totals = sumDaily(report.daily);
+    const periodLabel = intent.period?.label || (days === 1 ? 'اليوم' : `آخر ${days} أيام`);
+    return {
+      summary: `${title} — ${periodLabel}: ${totals.conversations} محادثة، ${totals.messages} رسالة، ${totals.aiReplies} رد آلي، ${totals.customers} عميل جديد. المصدر: قاعدة بيانات التطبيق.`,
+      data: { ...report, totals, period: { days, label: periodLabel } },
+      source: 'قاعدة بيانات التطبيق'
+    };
+  }
+
+  async function topProductsResult() {
+    const collected = [];
+    for (const type of ['featured', 'flash', 'offers']) {
+      try {
+        const result = await store.listOffers({ type, limit: 8 });
+        if (result?.products?.length) collected.push(...result.products);
+      } catch (error) {
+        logs.warn('ai_command', 'تعذر جلب عروض المتجر', { type, error: error.message });
+      }
+      if (collected.length >= 8) break;
     }
-    if (intent.type === 'agents_review') return { summary: 'الوكلاء المعرّفون في مركز الأوامر', data: { agents: AGENTS, ai: messaging.stats() } };
+    if (!collected.length) {
+      let categories = [];
+      try { categories = (await store.listCategories())?.categories || []; }
+      catch (error) { logs.warn('ai_command', 'تعذر جلب أقسام المتجر', { error: error.message }); }
+      for (const category of categories.slice(0, 3)) {
+        const name = String(category.name || '').trim();
+        if (!name) continue;
+        for (const query of [name, name.split(' ')[0]]) {
+          try {
+            const result = await store.searchProducts({ query, sort: 'popularity', limit: 5 });
+            if (result?.products?.length) { collected.push(...result.products); break; }
+          } catch (error) {
+            logs.warn('ai_command', 'تعذر جلب منتجات القسم', { category: name, error: error.message });
+          }
+        }
+        if (collected.length >= 8) break;
+      }
+    }
+    const seen = new Set();
+    const products = collected.filter((product) => {
+      const id = product.id ?? product.product_id;
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    }).slice(0, 10);
+    if (!products.length) {
+      return {
+        summary: 'فهمت طلبك لأفضل المنتجات، لكن المتجر لم يُرجع بيانات منتجات أو مبيعات الآن.',
+        message: 'لا توجد بيانات منتجات متاحة من جسر المتجر حاليًا. تحقق من الاتصال أو أضف عروضًا في المتجر.',
+        data: { items: [], total: 0 },
+        source: 'جسر المتجر'
+      };
+    }
+    return {
+      summary: `أفضل المنتجات حسب بيانات المتجر:\n${products.map((product, index) => productLine(product, index)).join('\n')}`,
+      data: { items: products, total: products.length },
+      source: 'جسر المتجر'
+    };
+  }
+
+  function unansweredResult() {
+    const rows = db.all(`SELECT c.id, cu.name AS customer_name, cu.phone AS customer_phone, ch.name AS channel_name,
+      (SELECT content FROM messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1) AS last_message,
+      (SELECT created_at FROM messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1) AS last_at
+      FROM conversations c
+      JOIN customers cu ON cu.id = c.customer_id
+      LEFT JOIN channels ch ON ch.id = c.channel_id
+      WHERE c.status != 'closed'
+        AND (SELECT role FROM messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1) = 'user'
+      ORDER BY last_at DESC LIMIT 50`);
+    const preview = rows.slice(0, 5)
+      .map((row) => `• ${row.customer_name || row.customer_phone || `#${row.id}`}: ${String(row.last_message || '').slice(0, 80)}`)
+      .join('\n');
+    return {
+      summary: rows.length ? `${rows.length} محادثة بانتظار الرد:\n${preview}` : 'لا توجد محادثات مفتوحة آخر رسالة فيها من العميل دون رد.',
+      data: { items: rows, total: rows.length },
+      source: 'قاعدة بيانات المحادثات'
+    };
+  }
+
+  function agentsReviewResult() {
+    const agents = listAgents();
+    const since = new Date(Date.now() - 7 * 86400000).toISOString();
+    const commandCount = db.get('SELECT COUNT(*) AS n FROM ai_commands WHERE created_at >= ?', [since])?.n || 0;
+    const failures = db.get("SELECT COUNT(*) AS n FROM ai_commands WHERE status IN ('failed','rejected') AND created_at >= ?", [since])?.n || 0;
+    const errors = db.get("SELECT COUNT(*) AS n FROM logs WHERE level = 'error' AND created_at >= ?", [since])?.n || 0;
+    return {
+      summary: `${agents.length} وكلاء مسجلين (${agents.filter((agent) => agent.enabled).length} مفعّل). آخر 7 أيام: ${commandCount} أمر، ${failures} أمر فاشل/مرفوض، ${errors} خطأ في السجلات.`,
+      data: { agents, commands: { total: commandCount, failed: failures }, errors, ai: messaging.stats() },
+      source: 'قاعدة بيانات مركز الأوامر'
+    };
+  }
+
+  async function systemStatusResult() {
+    const health = await store.health().catch((error) => ({ ok: false, error: error.message, stage: 'internal' }));
+    const providers = (admin.listAiProviders?.() || []).map((row) => ({ name: row.name, type: row.type, model: row.model, enabled: !!row.enabled }));
+    const stats = messaging.stats();
+    const dbReady = !!db.db;
+    return {
+      summary: `قاعدة البيانات ${dbReady ? 'جاهزة' : 'غير جاهزة'} · الجسر ${health.ok ? `متصل (Laravel ${health.laravel || '—'} / PHP ${health.php || '—'})` : `غير متصل (${health.stage || 'شبكة'}: ${health.error || ''})`} · ${providers.filter((provider) => provider.enabled).length}/${providers.length} مزود AI مفعّل · ${stats.conversationsOpen} محادثة مفتوحة.`,
+      data: { database: { ready: dbReady, file: db.file || null }, bridge: health, providers, stats, uptimeSeconds: Math.round(process.uptime()) },
+      source: 'فحص حي للنظام'
+    };
+  }
+
+  async function bridgeCheckResult() {
+    const health = await store.health();
+    return {
+      summary: health.ok
+        ? `الاتصال بالمتجر سليم — Laravel ${health.laravel || '—'} — PHP ${health.php || '—'}${health.latencyMs ? ` — ${health.latencyMs}ms` : ''}.`
+        : `فشل الاتصال بالمتجر عند مرحلة ${health.stage || 'شبكة'}: ${health.error || 'سبب غير معروف'}${health.hint ? ` — ${health.hint}` : ''}`,
+      data: health,
+      ok: health.ok === true,
+      source: 'جسر Laravel'
+    };
+  }
+
+  function pricePolicyResult() {
+    const prompt = admin.getActiveAiPrompt?.() || '';
+    const persona = admin.getAiPersona?.() || {};
+    const combined = `${prompt}\n${persona.customerRules || ''}`;
+    const enabled = /لا تخترع|لا تؤكد أي سعر|الأسعار|السعر/.test(combined);
+    const excerpt = (prompt || persona.customerRules || '').trim().slice(0, 300);
+    return {
+      summary: enabled
+        ? `سياسة الأسعار مفعّلة: لا يؤكد المساعد أي سعر أو مخزون خارج بيانات المتجر.${excerpt ? `\nالنص النشط: ${excerpt}` : ''}`
+        : 'لا توجد قاعدة صريحة لمنع اختلاق الأسعار في التعليمات النشطة. يمكنك تفعيلها بأمر: «امنع تأكيد أسعار غير موجودة».',
+      data: { enabled, prompt: prompt || null, customerRules: persona.customerRules || null },
+      source: 'تعليمات AI النشطة'
+    };
+  }
+
+  async function readOnlyResult(intent) {
+    const days = intent.period?.days || (intent.type === 'weekly_report' ? 7 : 1);
+    if (intent.type === 'sales_analysis') return activityResult(intent, days, 'تحليل المبيعات');
+    if (intent.type === 'weekly_report') return activityResult(intent, 7, 'تقرير أداء المتجر');
+    if (intent.type === 'top_products') return topProductsResult();
+    if (intent.type === 'unanswered_messages') return unansweredResult();
+    if (intent.type === 'agents_review') return agentsReviewResult();
+    if (intent.type === 'system_status') return systemStatusResult();
+    if (intent.type === 'bridge_check') return bridgeCheckResult();
+    if (intent.type === 'price_policy') return pricePolicyResult();
     return null;
   }
 
@@ -215,34 +386,47 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     const record = createRecord(intent, employeeId);
     const id = record.id;
     if (record.reused) return get(id);
+    const meta = {
+      understanding: intent.understanding || 'deterministic',
+      confidence: intent.confidence ?? null,
+      intent: intent.type,
+      period: intent.period || null,
+      notice: intent.notice || null
+    };
     if (intent.type === 'needs_clarification') {
-      update(id, 'needs_clarification', { message: intent.clarification });
+      update(id, 'needs_clarification', { ...meta, message: intent.clarification || 'أحتاج توضيحًا بسيطًا لإكمال الأمر.' });
       return get(id);
     }
     if (intent.type === 'unsupported') {
-      update(id, 'rejected', { message: 'لم أتعرف على الأمر بأمان. جرّب صياغة أوضح أو اختر مهمة من الأمثلة.' });
+      update(id, 'rejected', {
+        ...meta,
+        message: 'لم أتمكن من تحديد الأمر بأمان. جرّب مثلًا: «حلل مبيعات اليوم»، «اعرض أكثر المنتجات مبيعًا»، أو «افحص اتصال المتجر».'
+      });
       return get(id);
     }
-    if (!execute) return get(id);
+    if (!execute) {
+      update(id, 'planned', { ...meta, message: 'تم إعداد الخطة فقط. اضغط «تحليل وتنفيذ» لتنفيذ العملية.' });
+      return get(id);
+    }
     if (intent.approval) {
       db.run(`INSERT INTO ai_approvals (command_id, status, reason, requested_by, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
         [id, 'pending', 'هذه العملية قد تغيّر النظام أو تؤدي إلى إرسال خارجي', employeeId || null, now(), now()]);
-      update(id, 'awaiting_approval', { message: 'تحتاج هذه العملية إلى موافقة صريحة قبل التنفيذ.' });
+      update(id, 'awaiting_approval', { ...meta, message: 'هذا الأمر يحتاج موافقة إدارية قبل التنفيذ.' });
       logs.info('ai_approval', 'طلب موافقة على أمر AI', { commandId: id, employeeId });
       return get(id);
     }
     try {
       const result = await readOnlyResult(intent);
       if (!result) {
-        update(id, 'awaiting_approval', { message: 'تم إعداد الخطة، وتحتاج العملية التعديلية إلى موافقة.' });
+        update(id, 'awaiting_approval', { ...meta, message: 'تم إعداد الخطة، وتحتاج العملية التعديلية إلى موافقة.' });
         return get(id);
       }
-      update(id, 'completed', result);
-      logs.info('ai_command', 'تنفيذ أمر AI للقراءة', { commandId: id, intent: intent.type, employeeId });
+      update(id, 'completed', { ...meta, ...result });
+      logs.info('ai_command', 'تنفيذ أمر AI للقراءة', { commandId: id, intent: intent.type, employeeId, understanding: meta.understanding });
       return get(id);
     } catch (error) {
-      const message = `تعذر تنفيذ الأمر من الخدمة الحقيقية: ${String(error.message || error).slice(0, 500)}`;
-      update(id, 'failed', { message });
+      const message = `فهمت أنك تريد ${intent.label}، لكن تعذر الوصول إلى البيانات: ${String(error.message || error).slice(0, 400)}`;
+      update(id, 'failed', { ...meta, message });
       logs.error('ai_command', 'فشل تنفيذ أمر AI للقراءة', { commandId: id, intent: intent.type, error: String(error.message || error) });
       return get(id);
     }
