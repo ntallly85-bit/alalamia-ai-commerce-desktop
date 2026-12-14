@@ -25,7 +25,7 @@ Channel Manager ──► Conversation Manager ──► SQLite المحلي
 
 | المكوّن | التنفيذ | ملاحظات |
 |---|---|---|
-| Windows Shell | Electron 33 + Node 22 | نافذة Dashboard + Tray، Backend يعمل داخل العملية الرئيسية |
+| Windows Shell | Electron 33 (Node 20 مضمّن) + Node 22 للتطوير | نافذة Dashboard + Tray، Backend يعمل داخل العملية الرئيسية |
 | Backend | Node `http` + `ws` | منفذ محلي 127.0.0.1:4711، جلسات Bearer، صلاحيات على كل مسار |
 | Database | SQLite عبر `sql.js` (WASM) | ملف واحد `data/alalamia.db`، كتابة ذرية كل 1.5 ثانية |
 | Dashboard | HTML/CSS/JS عربي RTL بلا build | 15 شاشة متصلة بواجهات حقيقية |
