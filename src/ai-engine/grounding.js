@@ -209,7 +209,7 @@ function directAnswer({ intent, products = [], query, total = 0, cart = null, ch
   return `لقيت لك هذه المنتجات:\n${products.slice(0, 5).map(productLine).join('\n')}\nتحب تعرف تفاصيل واحد منها أو تقارن بينها؟`;
 }
 
-function createGrounder({ tools, memory }) {
+function createGrounder({ tools, memory, readOnly = false }) {
   async function search(queryCandidates) {
     let lastError = null;
     for (const query of queryCandidates) {
@@ -246,8 +246,24 @@ function createGrounder({ tools, memory }) {
     const intent = detectIntent(text).kind;
     const result = { intent, products: [], facts: '', directText: null, query: null };
 
-    if (['greeting', 'thanks', 'order', 'handoff', 'empty'].includes(intent)) {
+    if (['greeting', 'thanks', 'order', 'empty'].includes(intent)) {
       result.directText = directAnswer({ intent });
+      return result;
+    }
+    if (intent === 'handoff') {
+      if (readOnly) {
+        result.directText = 'أقدر أحوّلك لموظف بشري يتابع معك. هذه معاينة فقط فلم يتم التحويل بعد؛ في المحادثة الفعلية أحوّلك فورًا.';
+        result.facts = factsBlock([], { intent, note: 'وضع المعاينة: لم يتم تحويل المحادثة.' });
+        return result;
+      }
+      try {
+        await tools('handoff_to_employee', { reason: 'طلب العميل التحويل لموظف' });
+        result.directText = directAnswer({ intent });
+        result.facts = factsBlock([], { intent, note: 'تم تحويل المحادثة إلى موظف فعليًا.' });
+      } catch (error) {
+        result.directText = `تعذر التحويل إلى موظف الآن: ${error.message}. تحب أحاول مرة أخرى؟`;
+        result.facts = factsBlock([], { intent });
+      }
       return result;
     }
     if (intent === 'cart') {
@@ -258,6 +274,13 @@ function createGrounder({ tools, memory }) {
     }
     if (intent === 'checkout') {
       const cart = await tools('get_cart', {});
+      if (readOnly) {
+        result.directText = cart?.count
+          ? `سلتك تحتوي ${cart.count} عنصرًا. هذه معاينة فقط فلن أُنشئ رابط دفع الآن؛ في المحادثة الفعلية أجهز لك الرابط.`
+          : 'سلتك فارغة حاليًا، أضف منتجًا أولًا ثم أجهز لك رابط الشراء.';
+        result.facts = factsBlock([], { intent, note: 'وضع المعاينة: لم يتم إنشاء رابط دفع.' });
+        return result;
+      }
       let checkout = null;
       if (cart?.count) {
         try { checkout = await tools('get_checkout_link', {}); } catch (error) { checkout = { result: { message: error.message } }; }
@@ -312,6 +335,12 @@ function createGrounder({ tools, memory }) {
       if (products.length > 1 && !resolved.fromMemory) {
         result.directText = `أي منتج تحب أضيفه؟\n${products.slice(0, 5).map(productLine).join('\n')}`;
         result.facts = factsBlock(products, { intent, query: result.query });
+        return result;
+      }
+      if (readOnly) {
+        const product = products[0];
+        result.directText = `هذا ${product.name} بسعر ${priceOf(product).label} — ${stockOf(product).text}. هذه معاينة فقط فلن أعدّل السلة؛ تحب أضيفه في المحادثة الفعلية؟`;
+        result.facts = factsBlock(products, { intent, note: 'وضع المعاينة: لم تُعدّل السلة.' });
         return result;
       }
       try {

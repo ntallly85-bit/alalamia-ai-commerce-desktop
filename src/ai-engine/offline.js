@@ -13,7 +13,7 @@ const {
   stockOf
 } = require('./grounding');
 
-function createOfflineEngine({ tools, store }) {
+function createOfflineEngine({ tools, store, readOnly = false }) {
   async function reply(text) {
     const message = String(text || '').trim();
     const intent = detectIntent(message).kind;
@@ -23,6 +23,9 @@ function createOfflineEngine({ tools, store }) {
     }
     if (intent === 'thanks') return { text: 'العفو، تحت أمرك في أي وقت. تحب أساعدك بشي ثاني؟', products: [] };
     if (intent === 'handoff') {
+      if (readOnly) {
+        return { text: 'أقدر أحوّلك لموظف بشري يتابع معك. هذه معاينة فقط فلم يتم التحويل بعد.', products: [] };
+      }
       await tools('handoff_to_employee', { reason: 'طلب العميل التحويل لموظف' });
       return { text: 'تم تحويل محادثتك إلى أحد الموظفين، وسيتواصل معك في أقرب وقت.', handoff: true, products: [] };
     }
@@ -38,6 +41,7 @@ function createOfflineEngine({ tools, store }) {
     if (intent === 'checkout') {
       const cart = await tools('get_cart', {});
       if (!cart.count) return { text: 'سلتك فارغة حاليًا. أخبرني عن المنتج اللي تبحث عنه وأقدر أضيفه لك.', products: [] };
+      if (readOnly) return { text: `سلتك تحتوي ${cart.count} عنصرًا. هذه معاينة فقط فلن أُنشئ رابط دفع الآن؛ في المحادثة الفعلية أجهز لك الرابط.`, products: [] };
       const link = await tools('get_checkout_link', {});
       if (link.checkout_url) return { text: `تقدر تكمل الشراء من هذا الرابط:\n${link.checkout_url}`, checkoutUrl: link.checkout_url, products: [] };
       return { text: link.result?.message || 'تعذر تجهيز رابط الشراء حاليًا.', products: [] };
@@ -91,6 +95,12 @@ function createOfflineEngine({ tools, store }) {
       };
     }
     if (intent === 'add' && products.length === 1) {
+      if (readOnly) {
+        return {
+          text: `هذا ${products[0].name} بسعر ${priceOf(products[0]).label} — ${stockOf(products[0]).text}. هذه معاينة فقط فلن أعدّل السلة؛ تحب أضيفه في المحادثة الفعلية؟`,
+          products
+        };
+      }
       const added = await tools('add_to_cart', { product_id: Number(products[0].id), quantity: 1 });
       return {
         text: `أضفت ${products[0].name} إلى سلتك. مجموع المنتجات: ${added?.cart?.subtotal ?? '—'}. تحب أجهز لك رابط الشراء؟`,

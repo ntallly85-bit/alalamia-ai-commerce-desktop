@@ -189,9 +189,11 @@ async function createHarness({ ollamaPort, aiConfig = {}, prompt } = {}) {
   });
   const store = createStoreService({ bridge: bridgeClient, admin: realAdmin, db, logs: silentLogs, config: {} });
   const history = [];
+  const messagingCalls = { handoff: 0, messages: 0 };
   const messaging = {
     getConversation: () => ({ id: 1, customer: { name: 'سارة' }, messages: history.slice() }),
-    handoff: () => ({ id: 1 })
+    handoff: () => { messagingCalls.handoff += 1; return { id: 1 }; },
+    addMessage: () => { messagingCalls.messages += 1; return { id: 1 }; }
   };
   const agent = createAgent({
     admin,
@@ -201,7 +203,7 @@ async function createHarness({ ollamaPort, aiConfig = {}, prompt } = {}) {
     config: { ai: { maxIterations: 2, maxContextMessages: 10, temperature: 0, verifyPrices: true, ...aiConfig } },
     commandCenter: { agents: () => [] }
   });
-  return { agent, admin, realAdmin, bridge, bridgeClient, store, history, db, key, close: () => bridge.server.close() };
+  return { agent, admin, realAdmin, bridge, bridgeClient, store, history, messagingCalls, db, key, close: () => bridge.server.close() };
 }
 
 test('price question returns the real product price and currency', async (t) => {
@@ -458,4 +460,94 @@ test('grounding helpers understand dialects, synonyms and definite articles', ()
   assert.equal(priceOf(product).label, 'YER3,500');
   assert.equal(stockOf(product).available, true);
   assert.equal(stockOf(PRODUCTS[0]).available, false);
+});
+
+/* ------------------- language safety and preview isolation ------------------- */
+
+test('a Chinese model reply is replaced by an Arabic grounded answer', async (t) => {
+  const ollama = createFakeOllama(() => ({ content: '对不起，我无法执行这个请求' }));
+  const port = await listen(ollama.server);
+  const h = await createHarness({ ollamaPort: port });
+  t.after(() => { ollama.server.close(); h.close(); });
+
+  const reply = await h.agent.generateReply(1, 'كم سعر شوكو رويال 200جرام؟');
+  assert.match(reply.text, /[\u0600-\u06FF]/, 'الرد يجب أن يكون عربيًا');
+  assert.doesNotMatch(reply.text, /[\u4E00-\u9FFF]/, 'لا يجوز تسريب الصينية للعميل');
+  assert.match(reply.text, /3,500/);
+  assert.ok(ollama.state.requests.length >= 2, 'يجب إعادة المحاولة بتعليمات عربية قبل الاستبدال');
+  const status = await h.agent.status();
+  assert.equal(status.ollama.ok, true, 'رد غير مفهوم لا يعني أن Ollama متوقف');
+});
+
+test('an empty model reply falls back to real Arabic data', async (t) => {
+  const ollama = createFakeOllama(() => ({ content: '' }));
+  const port = await listen(ollama.server);
+  const h = await createHarness({ ollamaPort: port });
+  t.after(() => { ollama.server.close(); h.close(); });
+
+  const reply = await h.agent.generateReply(1, 'هل شوكو رويال 200جرام متوفر؟');
+  assert.match(reply.text, /[\u0600-\u06FF]/);
+  assert.match(reply.text, /متوفر/);
+  assert.match(reply.text, /923/);
+});
+
+test('a refusal reply is replaced by a useful Arabic answer', async (t) => {
+  const ollama = createFakeOllama(() => ({ content: 'عذراً، لا أستطيع تنفيذ الطلب.' }));
+  const port = await listen(ollama.server);
+  const h = await createHarness({ ollamaPort: port });
+  t.after(() => { ollama.server.close(); h.close(); });
+
+  const reply = await h.agent.generateReply(1, 'كم سعر شوكو رويال 200جرام؟');
+  assert.match(reply.text, /[\u0600-\u06FF]/);
+  assert.match(reply.text, /3,500/);
+  assert.doesNotMatch(reply.text, /لا أستطيع تنفيذ الطلب/);
+});
+
+test('preview handoff does not claim or perform a real transfer', async (t) => {
+  const h = await createHarness({});
+  t.after(() => h.close());
+
+  const reply = await h.agent.generateReply(1, 'حولني لموظف بشري', { preview: true });
+  assert.match(reply.text, /معاينة/);
+  assert.equal(h.messagingCalls.handoff, 0, 'المعاينة لا تحوّل المحادثة');
+  assert.equal(h.messagingCalls.messages, 0, 'المعاينة لا تكتب رسائل');
+});
+
+test('live handoff performs the transfer instead of only claiming it', async (t) => {
+  const h = await createHarness({});
+  t.after(() => h.close());
+
+  const reply = await h.agent.generateReply(1, 'حولني لموظف بشري');
+  assert.equal(h.messagingCalls.handoff, 1);
+  assert.match(reply.text, /تم تحويل/);
+});
+
+test('preview add and checkout never touch the store or create a payment link', async (t) => {
+  const h = await createHarness({});
+  t.after(() => h.close());
+
+  const add = await h.agent.generateReply(1, 'أضف شوكو رويال 200جرام', { preview: true });
+  assert.match(add.text, /معاينة/);
+  assert.match(add.text, /3,500/);
+  assert.equal(h.bridge.calls.some((call) => call.action === 'cart.add'), false, 'المعاينة لا تعدّل السلة');
+
+  const checkout = await h.agent.generateReply(1, 'أريد إتمام الشراء', { preview: true });
+  assert.match(checkout.text, /معاينة|سلتك/);
+  assert.equal(h.bridge.calls.some((call) => call.action === 'checkout.link'), false, 'المعاينة لا تنشئ رابط دفع');
+});
+
+test('Arabic price and availability questions use the real store values', async (t) => {
+  const h = await createHarness({});
+  t.after(() => h.close());
+
+  const price = await h.agent.generateReply(1, 'بكم عسل سهيل بالزنجبيل 100 جرام؟');
+  assert.match(price.text, /YER2,500/);
+  assert.match(price.text, /غير متوفر/);
+
+  const stock = await h.agent.generateReply(1, 'هل شوكو رويال 400 جرام متوفر؟');
+  assert.match(stock.text, /متوفر/);
+  assert.match(stock.text, /802/);
+
+  const general = await h.agent.generateReply(1, 'مرحبا');
+  assert.match(general.text, /أهلًا|السلام/);
 });

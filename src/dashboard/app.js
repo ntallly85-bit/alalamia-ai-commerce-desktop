@@ -11,6 +11,7 @@ const S = {
   wsGeneration: 0,
   wsReconnectTimer: null,
   wsReconnectDelay: 1000,
+  wsState: { label: 'غير متصل', state: 'off' },
   employees: [],
   statusTimer: null,
   pillTimer: null
@@ -185,11 +186,31 @@ function connectWs() {
 }
 
 function setWsStatus(label, state) {
+  S.wsState = { label, state };
   const pill = $('#ws-status');
-  if (!pill) return;
-  pill.textContent = label;
-  pill.className = `status-pill ${state}`;
+  if (pill) {
+    pill.textContent = label;
+    pill.className = `status-pill ${state}`;
+    pill.title = state === 'ok'
+      ? 'الخادم المحلي متصل — قناة التحديث الفوري تعمل'
+      : 'الخادم المحلي غير متصل — تُعاد المحاولة تلقائيًا';
+  }
+  const local = $('#local-server-pill');
+  if (local) {
+    local.textContent = label;
+    local.className = `status-pill ${state}`;
+  }
 }
+
+function ensureWs() {
+  if (!S.token) return;
+  if (S.ws && (S.ws.readyState === WebSocket.OPEN || S.ws.readyState === WebSocket.CONNECTING)) return;
+  connectWs();
+}
+
+setInterval(ensureWs, 15000);
+window.addEventListener('online', ensureWs);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureWs(); });
 
 async function refreshBridgePill() {
   try {
@@ -255,6 +276,7 @@ async function renderDashboard() {
       <div class="card">
         <h3>حالة الاتصال</h3>
         <div class="kv">
+          <dt>الخادم المحلي</dt><dd><span class="status-pill ${S.wsState?.state || 'off'}" id="local-server-pill">${esc(S.wsState?.label || 'غير متصل')}</span></dd>
           <dt>الجسر</dt><dd><span class="status-pill ${bridgeClass}">${bridgeText}</span></dd>
           <dt>عنوان الجسر</dt><dd class="small">${esc(bridge.baseUrl || '—')}</dd>
           <dt>آخر فحص</dt><dd>${fmt(bridge.lastCheckAt)}</dd>

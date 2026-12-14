@@ -172,8 +172,15 @@ const TOOL_DEFINITIONS = [
   }
 ];
 
-function createToolExecutor({ store, messaging, conversationId }) {
+const PREVIEW_BLOCKED_TOOLS = new Set([
+  'add_to_cart', 'update_cart_quantity', 'remove_from_cart', 'get_checkout_link', 'handoff_to_employee'
+]);
+
+function createToolExecutor({ store, messaging, conversationId, readOnly = false }) {
   return async function execute(name, args = {}) {
+    if (readOnly && PREVIEW_BLOCKED_TOOLS.has(name)) {
+      return { preview: true, status: 'preview_only', message: 'وضع المعاينة: لم يتم تنفيذ أي تغيير على المتجر أو المحادثة.' };
+    }
     switch (name) {
       case 'search_products':
         return store.searchProducts(args);

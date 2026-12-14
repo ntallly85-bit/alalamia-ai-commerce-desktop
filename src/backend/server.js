@@ -174,7 +174,7 @@ function createApiServer({ config, db, services, logs, events }) {
       const conversation = services.messaging.findOrCreateConversation({ customerId: customer.id, channelId: null, subject: 'معاينة' });
       conversationId = conversation.id;
     }
-    return services.agent.generateReply(conversationId, body.text || 'مرحبًا');
+    return services.agent.generateReply(conversationId, body.text || 'مرحبًا', { preview: true });
   });
   route('GET', /^\/api\/ai\/agents$/, PERMISSIONS.AI_VIEW, () => ({ items: services.commandCenter.agents() }));
   route('POST', /^\/api\/ai\/agents$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.commandCenter.saveAgent(body));
@@ -433,7 +433,19 @@ function createApiServer({ config, db, services, logs, events }) {
     catch (error) { logs?.warn?.('server', 'تعذر ربط منفذ الاكتشاف', { error: error.message }); }
   }
 
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  // A single upgrade router is required: attaching two WebSocketServer
+  // instances to the same HTTP server makes the non-matching one abort the
+  // socket with HTTP 400 after the handshake, corrupting the WebSocket stream.
+  const wss = new WebSocketServer({ noServer: true });
+  const deviceWss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    let pathname = '';
+    try { pathname = new URL(req.url, 'http://127.0.0.1').pathname; } catch { pathname = ''; }
+    const target = pathname === '/ws' ? wss : pathname === '/ws/android' ? deviceWss : null;
+    if (!target) { socket.destroy(); return; }
+    target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
+  });
+
   wss.on('connection', (ws, req) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -450,7 +462,6 @@ function createApiServer({ config, db, services, logs, events }) {
     }
   });
 
-  const deviceWss = new WebSocketServer({ server, path: '/ws/android' });
   deviceWss.on('connection', (ws, req) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
