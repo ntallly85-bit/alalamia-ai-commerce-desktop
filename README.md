@@ -42,7 +42,7 @@ npm run release:checksums
 تحقق من سلامة الملفات قبل التوزيع:
 
 ```bash
-sha256sum -c release/SHA256SUMS.txt
+cd release && sha256sum -c SHA256SUMS.txt
 ```
 
 أحدث مثبّت متاح أيضًا من [GitHub Releases — v1.1.0](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.1.0).
