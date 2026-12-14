@@ -75,6 +75,10 @@ test('stage 11: Android local/external connection and secret-protection invarian
   const server = fs.readFileSync(path.join(__dirname, '../src/backend/server.js'), 'utf8');
   assert.match(connection, /BuildConfig\.BACKEND_BASE_URL/);
   assert.match(connection, /require\(local \|\| uri\.scheme == "https"\)/);
+  // The Windows hub is reached over the LAN, so private ranges must count as local.
+  assert.match(connection, /a == 192 && b == 168/);
+  assert.match(connection, /a == 172 && b in 16\.\.31/);
+  assert.match(connection, /a == 10\b/);
   assert.match(connection, /healthPath/);
   assert.doesNotMatch(connection, /DatagramSocket|discover\(\)/);
   assert.match(client, /push-token/);
