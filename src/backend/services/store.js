@@ -6,6 +6,7 @@ const { badRequest, AppError, ERROR_CODES } = require('../../shared/errors');
 
 function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {} }) {
   const searchCache = new Map();
+  let searchState = { ok: null, query: null, count: null, at: null, error: null };
 
   function config() {
     const connection = admin.getConnectionSettings();
@@ -20,8 +21,12 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   }
 
   async function health() {
-    if (!admin.getStoreSecret()) {
-      return { ok: false, error: 'لم يتم ضبط سر الجسر بعد', code: ERROR_CODES.BRIDGE_CONFIG };
+    try {
+      if (!admin.getStoreSecret()) {
+        return { ok: false, error: 'لم يتم ضبط سر الجسر بعد', code: ERROR_CODES.BRIDGE_CONFIG, stage: 'config', checkedAt: new Date().toISOString() };
+      }
+    } catch (error) {
+      return { ok: false, error: error.message, code: error.code, stage: 'config', checkedAt: new Date().toISOString() };
     }
     return bridge.health();
   }
@@ -57,10 +62,20 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     const key = JSON.stringify(params);
     const cached = searchCache.get(key);
     if (cached && cached.expires > Date.now()) return cached.data;
-    const result = await bridge.searchProducts(params);
-    searchCache.set(key, { data: result.data, expires: Date.now() + 120000 });
-    if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
-    return result.data;
+    try {
+      const result = await bridge.searchProducts(params);
+      searchCache.set(key, { data: result.data, expires: Date.now() + 120000 });
+      if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
+      searchState = { ok: true, query: params?.query || '', count: result.data?.total ?? result.data?.products?.length ?? 0, at: new Date().toISOString(), error: null };
+      return result.data;
+    } catch (error) {
+      searchState = { ok: false, query: params?.query || '', count: 0, at: new Date().toISOString(), error: error.message, code: error.code };
+      throw error;
+    }
+  }
+
+  function searchStatus() {
+    return searchState;
   }
 
   async function getProduct(id) {
@@ -212,7 +227,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
     checkoutLink, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
-    saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge
+    saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }
 

@@ -1,89 +1,107 @@
 'use strict';
 
 /**
- * Deterministic fallback used when no local model is configured or reachable.
- * It never invents products or prices; every fact comes from a tool call.
+ * Deterministic Arabic fallback used when no local model is configured or
+ * reachable. It never invents products or prices: every fact comes from a tool
+ * call, and the wording stays useful instead of a generic refusal.
  */
-const GREETING = /^(مرحبا|مرحباً|هلا|أهلا|اهلا|السلام عليكم|سلام|صباح الخير|مساء الخير|hi|hello)[\s!،.؟]*$/i;
-const HANDOFF = /(موظف|بشري|انسان|إنسان|مسؤول حقيقي|حولني|تحويل)/i;
-const ORDER = /(طلبي|طلبيتي|طلباتي|الشحنة|شحنتي|تتبع|وين طلبي|أين طلبي|حالة الطلب)/i;
-const CHECKOUT = /(إتمام|اتمام|ادفع|أدفع|دفع|اشتري|أشتري|شراء|checkout|اطلب|أطلب)/i;
-const CART = /(السلة|سلة|سلتي|الكارت|عربة|cart)/i;
-const ADD = /(أضف|اضف|أضيف|اضيف|أريد|اريد)\s+/i;
-const PRICE = /(سعر|بكم|كم سعر|تكلفة|ميزانية|رخيص|أرخص|ارخص|غالي)/i;
-
-function stripPoliteness(text) {
-  return text
-    .replace(/^(لو سمحت|من فضلك|أرجوك|ارجوك|ممكن|هل يمكن|ابغى|أبغى|أريد|اريد)\s*/i, '')
-    .replace(/\s*(لو سمحت|من فضلك|أرجوك|ارجوك)[\s؟!.]*$/i, '')
-    .replace(/[؟?].*$/, '')
-    .trim();
-}
-
-function formatProducts(products) {
-  if (!products?.length) return '';
-  const lines = products.slice(0, 5).map((p) => {
-    const price = p.unit_price ?? p.price ?? p.sale_price;
-    const currency = p.currency || '';
-    return `• ${p.name}${price !== undefined && price !== null ? ` — ${price} ${currency}`.trimEnd() : ''}`;
-  });
-  return `\n${lines.join('\n')}`;
-}
+const {
+  detectIntent,
+  buildSearchQueries,
+  productLine,
+  priceOf,
+  stockOf
+} = require('./grounding');
 
 function createOfflineEngine({ tools, store }) {
   async function reply(text) {
     const message = String(text || '').trim();
-    if (!message) return { text: 'أهلًا بك، كيف أستطيع مساعدتك؟', products: [] };
-    if (GREETING.test(message)) {
-      return { text: 'وعليكم السلام، أهلًا بك في العالمية. أقدر أساعدك في البحث عن منتج، معرفة السعر أو المخزون، أو تجهيز السلة والشراء. وش اللي تبحث عنه؟', products: [] };
+    const intent = detectIntent(message).kind;
+
+    if (!message || intent === 'greeting') {
+      return { text: 'وعليكم السلام، أهلًا بك في العالمية. أقدر أساعدك بالبحث عن منتج، معرفة السعر أو التوفر، أو تجهيز السلة والشراء. وش تبحث عنه؟', products: [] };
     }
-    if (HANDOFF.test(message)) {
+    if (intent === 'thanks') return { text: 'العفو، تحت أمرك في أي وقت. تحب أساعدك بشي ثاني؟', products: [] };
+    if (intent === 'handoff') {
       await tools('handoff_to_employee', { reason: 'طلب العميل التحويل لموظف' });
       return { text: 'تم تحويل محادثتك إلى أحد الموظفين، وسيتواصل معك في أقرب وقت.', handoff: true, products: [] };
     }
-    if (ORDER.test(message)) {
-      return { text: 'حالة الطلبات الخاصة تتطلب التحقق من هويتك أولًا. هذه الخدمة ستتوفر في مرحلة لاحقة بعد ربط تسجيل دخول العملاء. هل تحب أحوّلك لموظف لمتابعة طلبك؟', products: [] };
+    if (intent === 'order') {
+      return { text: 'حالة الطلبات تحتاج التحقق من هويتك أولًا، وهذه الخدمة غير مفعّلة بعد. تحب أحوّلك لموظف يتابع طلبك؟', products: [] };
     }
-    if (CHECKOUT.test(message) && !PRICE.test(message)) {
+    if (intent === 'cart') {
+      const cart = await tools('get_cart', {});
+      if (!cart.count) return { text: 'سلتك فارغة حاليًا. أخبرني بالمنتج اللي تبحث عنه وأقدر أضيفه لك.', products: [] };
+      const lines = (cart.items || []).map((item) => `• ${item.name} × ${item.quantity} = ${item.line_total}`).join('\n');
+      return { text: `سلتك تحتوي:\n${lines}\nمجموع المنتجات التقريبي: ${cart.subtotal}`, products: [], cart };
+    }
+    if (intent === 'checkout') {
       const cart = await tools('get_cart', {});
       if (!cart.count) return { text: 'سلتك فارغة حاليًا. أخبرني عن المنتج اللي تبحث عنه وأقدر أضيفه لك.', products: [] };
-      if (cart.minimum_order_blocked?.length) {
-        const shops = cart.minimum_order_blocked.map((s) => `${s.shop}: المطلوب ${s.required}، الحالي ${s.current}، الناقص ${s.shortfall}`).join('\n');
-        return { text: `لم يكتمل الحد الأدنى للطلب بعد:\n${shops}`, products: [] };
-      }
       const link = await tools('get_checkout_link', {});
       if (link.checkout_url) return { text: `تقدر تكمل الشراء من هذا الرابط:\n${link.checkout_url}`, checkoutUrl: link.checkout_url, products: [] };
       return { text: link.result?.message || 'تعذر تجهيز رابط الشراء حاليًا.', products: [] };
     }
-    if (CART.test(message) && !ADD.test(message)) {
-      const cart = await tools('get_cart', {});
-      if (!cart.count) return { text: 'سلتك فارغة حاليًا. هل تبحث عن منتج معين؟', products: [] };
-      const lines = cart.items.map((i) => `• ${i.name} × ${i.quantity} = ${i.line_total}`).join('\n');
-      return { text: `سلتك تحتوي:\n${lines}\nمجموع المنتجات التقريبي: ${cart.subtotal}`, products: [], cart };
+    if (intent === 'offers') {
+      const offers = (await tools('list_offers', { limit: 6 }))?.products || [];
+      if (!offers.length) return { text: 'ما فيه عروض أو خصومات منشورة في المتجر حاليًا. تحب أدور لك على منتج معين؟', products: [] };
+      return { text: `العروض المتاحة حاليًا:\n${offers.map(productLine).join('\n')}`, products: offers };
     }
 
-    const addMatch = message.match(/(?:أضف|اضف|أضيف|اضيف)\s+(?:منتج\s+)?(\d+)/i);
-    if (addMatch) {
-      const result = await tools('add_to_cart', { product_id: Number(addMatch[1]), quantity: 1 });
-      const status = result?.result?.status;
-      if (status === 'added' || status === 'success' || status === 'added_to_cart') {
-        return { text: `أضفت المنتج إلى سلتك. مجموع المنتجات الآن: ${result.cart?.subtotal}`, cart: result.cart, products: [] };
-      }
-      return { text: result?.result?.message || 'تعذر إضافة المنتج. تأكد من رقم المنتج أو أخبرني بالاسم.', products: [] };
+    const queries = buildSearchQueries(message);
+    if (!queries.length) return { text: 'أخبرني باسم المنتج أو نوعه اللي تبحث عنه.', products: [] };
+
+    let products = [];
+    let usedQuery = queries[0];
+    for (const query of queries) {
+      const result = await tools('search_products', { query, limit: 6 });
+      usedQuery = query;
+      products = result?.products || [];
+      if (products.length) break;
     }
 
-    const query = stripPoliteness(message);
-    if (query.length < 2) return { text: 'أخبرني باسم المنتج أو نوعه اللي تبحث عنه.', products: [] };
-
-    const search = await tools('search_products', { query, limit: 5 });
-    const products = search?.products || [];
     if (!products.length) {
-      return { text: `ما لقيت نتائج مطابقة لـ«${query}». جرّب اسمًا آخر أو صف المنتج بشكل أقصر.`, products: [] };
+      return {
+        text: `ما لقيت نتائج مطابقة لـ«${usedQuery}». جرّب اسمًا آخر أو نوع المنتج (مثل: عسل، شوكو، شامبو).`,
+        products: []
+      };
+    }
+
+    if (intent === 'cheapest') {
+      const sorted = [...products].sort((a, b) => (priceOf(a).value ?? Infinity) - (priceOf(b).value ?? Infinity));
+      return { text: `أرخص منتج وجدته: ${sorted[0].name} بسعر ${priceOf(sorted[0]).label} — ${stockOf(sorted[0]).text}.`, products: sorted };
+    }
+    if (intent === 'price' && products.length === 1) {
+      return { text: `سعر ${products[0].name} هو ${priceOf(products[0]).label} — ${stockOf(products[0]).text}.`, products };
+    }
+    if (intent === 'stock' && products.length === 1) {
+      const stock = stockOf(products[0]);
+      return {
+        text: stock.available
+          ? `${products[0].name} متوفر حاليًا (${stock.count} قطعة) بسعر ${priceOf(products[0]).label}.`
+          : `${products[0].name} غير متوفر حاليًا. تحب أدور لك بديل؟`,
+        products
+      };
+    }
+    if (intent === 'compare' && products.length >= 2) {
+      const [a, b] = products;
+      return {
+        text: `الفرق بين:\n• ${a.name} — ${priceOf(a).label} — ${stockOf(a).text}\n• ${b.name} — ${priceOf(b).label} — ${stockOf(b).text}`,
+        products: [a, b]
+      };
+    }
+    if (intent === 'add' && products.length === 1) {
+      const added = await tools('add_to_cart', { product_id: Number(products[0].id), quantity: 1 });
+      return {
+        text: `أضفت ${products[0].name} إلى سلتك. مجموع المنتجات: ${added?.cart?.subtotal ?? '—'}. تحب أجهز لك رابط الشراء؟`,
+        products,
+        cart: added?.cart
+      };
     }
     return {
-      text: `لقيت لك هذه المنتجات${formatProducts(products)}\nتحب تعرف تفاصيل واحد منها أو تقارن بينها؟`,
+      text: `لقيت لك هذه المنتجات:\n${products.slice(0, 5).map(productLine).join('\n')}\nتحب تعرف تفاصيل واحد منها أو تقارن بينها؟`,
       products,
-      total: search.total
+      total: products.length
     };
   }
 

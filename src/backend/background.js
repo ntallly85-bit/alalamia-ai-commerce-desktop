@@ -3,15 +3,41 @@
 function createBackground({ config, services, logs }) {
   const timers = [];
   let running = false;
+  let healthTimer = null;
+  let checking = false;
+  let failures = 0;
 
   async function checkBridge() {
-    if (!running) return;
+    if (!running || checking) return;
+    checking = true;
     try {
       const health = await services.store.health();
       services.db.setSetting('bridge.last_health', JSON.stringify(health));
+      if (health.ok) {
+        if (failures) logs.info('background', 'عاد الجسر للعمل', { afterFailures: failures });
+        failures = 0;
+      } else {
+        failures += 1;
+        logs.warn('background', 'فحص الجسر لم ينجح', { stage: health.stage, code: health.code, error: health.error, failures });
+      }
     } catch (error) {
-      logs.warn('background', 'فشل فحص الجسر', { error: error.message });
+      failures += 1;
+      logs.warn('background', 'فشل فحص الجسر', { error: error.message, failures });
+    } finally {
+      checking = false;
+      scheduleHealth();
     }
+  }
+
+  /** Polls slowly while healthy and backs off exponentially while the server is down. */
+  function scheduleHealth() {
+    if (!running) return;
+    const base = Math.max(30, config.store.healthIntervalSec || 120) * 1000;
+    const max = Math.max(base, (config.store.healthMaxBackoffSec || 600) * 1000);
+    const delay = failures ? Math.min(max, base * 2 ** Math.min(failures, 4)) : base;
+    clearTimeout(healthTimer);
+    healthTimer = setTimeout(checkBridge, delay);
+    if (healthTimer.unref) healthTimer.unref();
   }
 
   async function processTasks() {
@@ -57,19 +83,19 @@ function createBackground({ config, services, logs }) {
   function start() {
     if (running) return;
     running = true;
-    const healthMs = Math.max(30, config.store.healthIntervalSec || 120) * 1000;
-    timers.push(setInterval(checkBridge, healthMs));
     timers.push(setInterval(processTasks, config.maintenance.taskPollMs || 5000));
     timers.push(setInterval(processAutomations, Math.max(30000, config.maintenance.taskPollMs || 5000)));
     timers.push(setInterval(maintenance, 3600000));
-    timers.push(setTimeout(checkBridge, 3000));
     timers.push(setTimeout(maintenance, 8000));
+    // First check runs shortly after boot, then backs off while the host is down.
+    timers.push(setTimeout(checkBridge, 3000));
   }
 
   function stop() {
     running = false;
-    timers.forEach((t) => clearInterval(t));
+    timers.forEach((timer) => clearInterval(timer));
     timers.length = 0;
+    clearTimeout(healthTimer);
   }
 
   return { start, stop, checkBridge, processTasks, processAutomations, maintenance, isRunning: () => running };

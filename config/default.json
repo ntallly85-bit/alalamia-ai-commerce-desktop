@@ -40,15 +40,19 @@
     "apiVersion": "v1",
     "keyId": "windows-1",
     "timeoutMs": 20000,
+    "connectTimeoutMs": 8000,
     "retry": { "attempts": 3, "baseDelayMs": 500 },
-    "healthIntervalSec": 120
+    "healthIntervalSec": 120,
+    "healthMaxBackoffSec": 600
   },
   "ai": {
     "enabled": true,
     "provider": "auto",
     "maxIterations": 6,
     "maxContextMessages": 24,
-    "temperature": 0.3
+    "temperature": 0.3,
+    "grounding": true,
+    "verifyPrices": true
   },
   "maintenance": {
     "backupIntervalHours": 24,

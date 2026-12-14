@@ -29,6 +29,42 @@ class OllamaProvider {
     this.baseUrl = (config.baseUrl || 'http://127.0.0.1:11434').replace(/\/$/, '');
     this.model = config.model;
     this.name = config.name || 'Ollama';
+    this.timeoutMs = Number(config.timeoutMs) || 120000;
+  }
+
+  /** Detects whether the local Ollama server answers and whether the model is pulled. */
+  async health({ timeoutMs = 4000 } = {}) {
+    const started = Date.now();
+    try {
+      const res = await fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return { ok: false, error: `Ollama أعاد HTTP ${res.status}`, checkedAt: new Date().toISOString(), latencyMs: Date.now() - started };
+      const data = await res.json().catch(() => ({}));
+      const models = (data.models || []).map((item) => item.name).filter(Boolean);
+      const base = String(this.model || '').split(':')[0];
+      const hasModel = models.some((name) => name === this.model || name.split(':')[0] === base);
+      return {
+        ok: true,
+        reachable: true,
+        hasModel,
+        model: this.model,
+        models: models.slice(0, 20),
+        error: hasModel ? null : `النموذج ${this.model} غير منزّل. نفّذ: ollama pull ${this.model}`,
+        checkedAt: new Date().toISOString(),
+        latencyMs: Date.now() - started
+      };
+    } catch (error) {
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      return {
+        ok: false,
+        reachable: false,
+        hasModel: false,
+        model: this.model,
+        error: timedOut ? 'انتهت مهلة الاتصال بـ Ollama' : `Ollama غير متاح على ${this.baseUrl}: ${error.message}`,
+        code: timedOut ? 'TIMEOUT' : 'UNREACHABLE',
+        checkedAt: new Date().toISOString(),
+        latencyMs: Date.now() - started
+      };
+    }
   }
 
   async chat({ messages, tools, temperature = 0.3, format }) {
@@ -56,7 +92,7 @@ class OllamaProvider {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120000)
+        signal: AbortSignal.timeout(this.timeoutMs)
       });
     } catch (error) {
       throw new ProviderError(`تعذر الاتصال بـ Ollama: ${error.message}`);
@@ -87,6 +123,23 @@ class OpenAICompatibleProvider {
     this.model = config.model;
     this.apiKey = config.apiKey || null;
     this.name = config.name || 'OpenAI Compatible';
+    this.timeoutMs = Number(config.timeoutMs) || 120000;
+  }
+
+  async health({ timeoutMs = 4000 } = {}) {
+    const started = Date.now();
+    const headers = this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {};
+    try {
+      const res = await fetch(`${this.baseUrl}/models`, { headers, signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return { ok: false, error: `المزود أعاد HTTP ${res.status}`, checkedAt: new Date().toISOString(), latencyMs: Date.now() - started };
+      const data = await res.json().catch(() => ({}));
+      const models = (data.data || []).map((item) => item.id).filter(Boolean);
+      const hasModel = !models.length || models.some((name) => name === this.model);
+      return { ok: true, reachable: true, hasModel, model: this.model, models: models.slice(0, 20), error: hasModel ? null : `النموذج ${this.model} غير متاح`, checkedAt: new Date().toISOString(), latencyMs: Date.now() - started };
+    } catch (error) {
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      return { ok: false, reachable: false, hasModel: false, model: this.model, error: timedOut ? 'انتهت مهلة الاتصال بالمزود' : `المزود غير متاح: ${error.message}`, code: timedOut ? 'TIMEOUT' : 'UNREACHABLE', checkedAt: new Date().toISOString(), latencyMs: Date.now() - started };
+    }
   }
 
   async chat({ messages, tools, temperature = 0.3, format }) {
@@ -115,7 +168,7 @@ class OpenAICompatibleProvider {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120000)
+        signal: AbortSignal.timeout(this.timeoutMs)
       });
     } catch (error) {
       throw new ProviderError(`تعذر الاتصال بمزود النموذج: ${error.message}`);

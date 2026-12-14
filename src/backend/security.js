@@ -53,14 +53,23 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-/** Machine-local key for encrypting stored secrets. Never committed or uploaded. */
+/**
+ * Machine-local key for encrypting stored secrets. Never committed or uploaded.
+ * The key lives next to the database so it survives restarts; if the file is
+ * missing while encrypted secrets exist, callers get `created: true` and can
+ * warn instead of silently losing the stored secret.
+ */
 function loadMachineKey(dataDir) {
   const file = path.join(dataDir, '.machine.key');
-  if (!fs.existsSync(file)) {
-    fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(file, crypto.randomBytes(32), { mode: 0o600 });
+  if (fs.existsSync(file)) {
+    const key = fs.readFileSync(file);
+    if (key.length !== 32) return { key: null, created: false, error: 'MACHINE_KEY_INVALID', file };
+    return { key, created: false, file };
   }
-  return fs.readFileSync(file);
+  fs.mkdirSync(dataDir, { recursive: true });
+  const key = crypto.randomBytes(32);
+  fs.writeFileSync(file, key, { mode: 0o600 });
+  return { key, created: true, file };
 }
 
 function encryptSecret(plaintext, key) {

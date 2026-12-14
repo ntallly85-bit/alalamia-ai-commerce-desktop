@@ -35,8 +35,20 @@ async function start({ dataDir, port } = {}) {
   if (process.env.ALALAMIA_ANDROID_EXTERNAL_URL) config.androidConnection.externalBaseUrl = process.env.ALALAMIA_ANDROID_EXTERNAL_URL;
   if (process.env.ALALAMIA_ANDROID_PROFILE) config.androidConnection.profile = process.env.ALALAMIA_ANDROID_PROFILE;
   const db = await new Database(resolvedDataDir).init();
-  const key = security.loadMachineKey(resolvedDataDir);
   const logs = createLogService({ db, retentionDays: config.maintenance.logRetentionDays });
+  const machineKey = security.loadMachineKey(resolvedDataDir);
+  const key = machineKey.key;
+  const storedSecrets = ['store.secret', 'channels.secrets', 'employees.totp']
+    .filter((name) => db.getSetting(name));
+  const keyProblem = machineKey.error
+    || (!key && storedSecrets.length)
+    || (machineKey.created && storedSecrets.length);
+  if (keyProblem) {
+    logs.warn('security', 'مفتاح التشفير المحلي غير متاح أو أُنشئ حديثًا مع وجود أسرار مشفّرة', {
+      reason: machineKey.error || (machineKey.created ? 'created_with_existing_secrets' : 'missing_key'),
+      secrets: storedSecrets
+    });
+  }
 
   const events = new EventEmitter();
   events.setMaxListeners(50);
@@ -63,7 +75,12 @@ async function start({ dataDir, port } = {}) {
       const connection = admin.getConnectionSettings();
       return { ...connection, secret: admin.getStoreSecret() };
     },
-    logs
+    logs,
+    connectTimeoutMs: config.store.connectTimeoutMs,
+    timeoutMs: config.store.timeoutMs,
+    onStatus: (status) => {
+      try { db.setSetting('bridge.status', JSON.stringify(status)); } catch { /* ignore */ }
+    }
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
@@ -80,25 +97,62 @@ async function start({ dataDir, port } = {}) {
     channelManager,
     bridgeStatus() {
       const connection = admin.getConnectionSettings();
-      let last = null;
-      try { last = JSON.parse(db.getSetting('bridge.last_health') || 'null'); } catch { last = null; }
+      let persisted = null;
+      try { persisted = JSON.parse(db.getSetting('bridge.status') || 'null'); } catch { persisted = null; }
+      let secretError = null;
+      try { admin.getStoreSecret(); } catch (error) { secretError = error.message; }
+      const live = bridge.status();
+      const lastHealth = bridge.lastHealth || persisted?.lastHealth || null;
       return {
         configured: connection.hasSecret,
+        secretReadable: connection.hasSecret && !secretError,
+        secretError,
         baseUrl: connection.baseUrl,
         keyId: connection.keyId,
-        lastHealth: last,
-        lastRequest: bridge.lastHealth
+        connected: live.ok === true,
+        stage: live.stage || persisted?.stage || null,
+        lastSuccessAt: live.lastSuccessAt || persisted?.lastSuccessAt || null,
+        lastError: live.lastError || persisted?.lastError || null,
+        lastErrorStage: live.lastErrorStage || persisted?.lastErrorStage || null,
+        lastCheckAt: live.lastCheckAt || persisted?.lastCheckAt || null,
+        consecutiveFailures: live.consecutiveFailures || 0,
+        versions: live.versions?.laravel ? live.versions : (persisted?.versions || { laravel: null, php: null }),
+        addresses: live.addresses?.length ? live.addresses : (persisted?.addresses || []),
+        lastHealth
       };
     },
-    diagnostics() {
-      const bridge = this.bridgeStatus();
+    async diagnose() {
+      const report = await bridge.diagnose();
+      return {
+        ...report,
+        machineKey: { available: !!key, file: machineKey.file, created: !!machineKey.created, error: machineKey.error || null },
+        ai: await agent.status(),
+        search: store.searchStatus?.() || null
+      };
+    },
+    async diagnostics() {
+      const bridgeStatus = this.bridgeStatus();
       const lastBackup = db.get('SELECT created_at, size FROM backups ORDER BY id DESC LIMIT 1');
+      const ai = await agent.status();
       return {
         status: 'ok',
         time: new Date().toISOString(),
         database: { ready: !!db.db, file: db.file },
-        bridge: { configured: bridge.configured, lastHealth: bridge.lastHealth?.status || null },
-        ai: { configured: admin.listAiProviders().some((provider) => provider.enabled) },
+        bridge: {
+          configured: bridgeStatus.configured,
+          secretReadable: bridgeStatus.secretReadable,
+          connected: bridgeStatus.connected,
+          stage: bridgeStatus.stage,
+          lastSuccessAt: bridgeStatus.lastSuccessAt,
+          lastError: bridgeStatus.lastError,
+          lastErrorStage: bridgeStatus.lastErrorStage,
+          lastCheckAt: bridgeStatus.lastCheckAt,
+          laravel: bridgeStatus.connected ? bridgeStatus.versions?.laravel : null,
+          php: bridgeStatus.connected ? bridgeStatus.versions?.php : null
+        },
+        auth: { keyId: bridgeStatus.keyId, secretConfigured: bridgeStatus.configured, secretReadable: bridgeStatus.secretReadable, error: bridgeStatus.secretError },
+        ai: { configured: ai.providers.some((provider) => provider.enabled), ...ai },
+        search: store.searchStatus?.() || null,
         backup: { lastCreatedAt: lastBackup?.created_at || null, lastSize: lastBackup?.size || null },
         background: { running: background?.isRunning?.() ?? null }
       };

@@ -3,7 +3,7 @@
 const { now } = require('../db');
 const security = require('../security');
 const { ROLES, LOG_LEVELS } = require('../../shared/constants');
-const { badRequest, notFound, conflict, forbidden } = require('../../shared/errors');
+const { badRequest, notFound, conflict, forbidden, AppError, ERROR_CODES } = require('../../shared/errors');
 const { publicEmployee } = require('./auth');
 
 function createAdminService({ db, config, key, logs, events }) {
@@ -131,10 +131,22 @@ function createAdminService({ db, config, key, logs, events }) {
     return getConnectionSettings();
   }
 
+  function hasStoreSecret() {
+    return !!db.getSetting('store.secret');
+  }
+
   function getStoreSecret() {
     const encrypted = db.getSetting('store.secret');
     if (!encrypted) return null;
-    return security.decryptSecret(encrypted, key);
+    const secret = key ? security.decryptSecret(encrypted, key) : null;
+    if (!secret) {
+      throw new AppError(
+        ERROR_CODES.STORE_SECRET_UNREADABLE,
+        'تعذر فك تشفير سر الجسر: مفتاح التشفير المحلي مفقود أو تغيّر. أعد إدخال السر مرة واحدة من الإعدادات ← الاتصال والمتجر.',
+        500
+      );
+    }
+    return secret;
   }
 
   function listAiProviders(includeSecrets = false) {
@@ -235,14 +247,19 @@ function createAdminService({ db, config, key, logs, events }) {
     return { active: config.active || null, versions: config.versions || [] };
   }
 
-  function saveAiPrompt({ content, version }) {
+  function saveAiPrompt({ content, version, activate }) {
     if (!content || String(content).trim().length < 20) throw badRequest('تعليمات AI قصيرة جدًا');
     const current = listAiPrompts();
+    const isNew = !Number(version);
     const nextVersion = Number(version) || (current.versions.reduce((max, row) => Math.max(max, Number(row.version) || 0), 0) + 1);
     const item = { version: nextVersion, content: String(content).trim().slice(0, 20000), updatedAt: now() };
     const versions = [...current.versions.filter((row) => row.version !== nextVersion), item].sort((a, b) => b.version - a.version).slice(0, 20);
-    db.setSetting('ai.prompts', JSON.stringify({ active: current.active || nextVersion, versions }));
-    logs.info('ai', 'حفظ إصدار تعليمات AI', { version: nextVersion });
+    // Only one version is active at a time: saving a new version activates it unless
+    // the caller explicitly asks to keep the previous one active.
+    const keepActive = activate === false || (activate === undefined && !isNew && current.active !== nextVersion);
+    const active = keepActive ? (current.active || nextVersion) : nextVersion;
+    db.setSetting('ai.prompts', JSON.stringify({ active, versions }));
+    logs.info('ai', 'حفظ إصدار تعليمات AI', { version: nextVersion, active });
     return listAiPrompts();
   }
 
@@ -257,6 +274,17 @@ function createAdminService({ db, config, key, logs, events }) {
   function getActiveAiPrompt() {
     const current = listAiPrompts();
     return current.versions.find((row) => row.version === current.active)?.content || null;
+  }
+
+  function getActiveAiPromptInfo() {
+    const current = listAiPrompts();
+    const active = current.versions.find((row) => row.version === current.active) || null;
+    return {
+      active: current.active || null,
+      content: active?.content || null,
+      updatedAt: active?.updatedAt || null,
+      count: current.versions.length
+    };
   }
 
   function getAiPersona() {
@@ -290,8 +318,8 @@ function createAdminService({ db, config, key, logs, events }) {
   return {
     listEmployees, getEmployee, createEmployee, updateEmployee, resetPassword, roles,
     getGeneralSettings, updateGeneralSettings, getConnectionSettings, updateConnectionSettings,
-    getStoreSecret, listAiProviders, saveAiProvider, deleteAiProvider,
-    listLogs, reportSummary, reportCsv, listAiPrompts, saveAiPrompt, activateAiPrompt, getActiveAiPrompt, getAiPersona, saveAiPersona
+    getStoreSecret, hasStoreSecret, listAiProviders, saveAiProvider, deleteAiProvider,
+    listLogs, reportSummary, reportCsv, listAiPrompts, saveAiPrompt, activateAiPrompt, getActiveAiPrompt, getActiveAiPromptInfo, getAiPersona, saveAiPersona
   };
 }
 

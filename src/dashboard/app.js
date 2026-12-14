@@ -11,7 +11,9 @@ const S = {
   wsGeneration: 0,
   wsReconnectTimer: null,
   wsReconnectDelay: 1000,
-  employees: []
+  employees: [],
+  statusTimer: null,
+  pillTimer: null
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -137,6 +139,8 @@ async function boot() {
     connectWs();
     await navigate('dashboard');
     refreshBridgePill();
+    if (S.pillTimer) clearInterval(S.pillTimer);
+    S.pillTimer = setInterval(refreshBridgePill, 60000);
   } catch {
     logout();
   }
@@ -192,7 +196,8 @@ async function refreshBridgePill() {
     const status = await api('/api/bridge/status');
     const pill = $('#bridge-pill');
     if (!status.configured) { pill.textContent = 'الجسر: غير مهيأ'; pill.className = 'status-pill off'; }
-    else if (status.lastHealth?.ok) { pill.textContent = 'الجسر: متصل'; pill.className = 'status-pill ok'; }
+    else if (status.connected) { pill.textContent = 'الجسر: متصل'; pill.className = 'status-pill ok'; }
+    else if (status.secretError || status.stage === 'config') { pill.textContent = 'الجسر: مشكلة بالسر'; pill.className = 'status-pill warn'; }
     else { pill.textContent = 'الجسر: غير متصل'; pill.className = 'status-pill warn'; }
   } catch { /* ignore */ }
 }
@@ -207,6 +212,7 @@ $('#nav').addEventListener('click', (event) => {
 
 async function navigate(view) {
   S.view = view;
+  if (S.statusTimer) { clearInterval(S.statusTimer); S.statusTimer = null; }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   const [title, subtitle] = TITLES[view] || ['', ''];
   $('#view-title').textContent = title;
@@ -235,8 +241,8 @@ async function renderDashboard() {
     ['عناصر المعرفة', stats.knowledge.total, '📚']
   ];
   const bridge = stats.bridge;
-  const bridgeClass = !bridge.configured ? 'off' : bridge.lastHealth?.ok ? 'ok' : 'warn';
-  const bridgeText = !bridge.configured ? 'غير مهيأ' : bridge.lastHealth?.ok ? 'متصل' : 'غير متصل';
+  const bridgeClass = !bridge.configured ? 'off' : bridge.connected ? 'ok' : 'warn';
+  const bridgeText = !bridge.configured ? 'غير مهيأ' : bridge.connected ? 'متصل' : 'غير متصل';
   $('#content').innerHTML = `
     <div class="grid cards">${cards.map(([label, value, icon]) => `<div class="card stat"><div><div class="num">${esc(value)}</div><div class="lbl">${label}</div></div><div class="ico">${icon}</div></div>`).join('')}</div>
     <div class="two-col" style="margin-top:16px">
@@ -251,12 +257,13 @@ async function renderDashboard() {
         <div class="kv">
           <dt>الجسر</dt><dd><span class="status-pill ${bridgeClass}">${bridgeText}</span></dd>
           <dt>عنوان الجسر</dt><dd class="small">${esc(bridge.baseUrl || '—')}</dd>
-          <dt>آخر فحص</dt><dd>${fmt(bridge.lastHealth?.checkedAt)}</dd>
+          <dt>آخر فحص</dt><dd>${fmt(bridge.lastCheckAt)}</dd>
+          <dt>آخر خطأ</dt><dd class="small">${esc(bridge.lastError || '—')}</dd>
           <dt>آخر مزامنة معرفة</dt><dd>${fmt(stats.knowledge.lastSync)}</dd>
           <dt>المهام الأخيرة</dt><dd>${stats.tasks.length ? esc(stats.tasks[0].status) : '—'}</dd>
         </div>
         <div class="actions" style="margin-top:14px">
-          <button class="btn sm" onclick="checkBridge()">فحص الآن</button>
+          <button class="btn sm" onclick="checkBridge()">إعادة الاتصال والفحص</button>
           <button class="btn sm" onclick="navigate('connection')">الإعدادات</button>
         </div>
       </div>
@@ -265,8 +272,11 @@ async function renderDashboard() {
 
 async function checkBridge() {
   try {
-    const health = await api('/api/store/health');
-    toast(health.ok ? 'الجسر متصل ويعمل' : `الجسر غير متصل: ${health.error || ''}`, health.ok ? 'ok' : 'error');
+    const health = await api('/api/bridge/check', { method: 'POST' });
+    const detail = health.ok
+      ? `الجسر متصل — Laravel ${health.laravel || '—'} — PHP ${health.php || '—'}`
+      : `الجسر غير متصل (${health.stage || 'شبكة'}): ${health.error || ''}${health.hint ? ` — ${health.hint}` : ''}`;
+    toast(detail, health.ok ? 'ok' : 'error');
     refreshBridgePill();
   } catch (error) { toast(error.message, 'error'); }
 }
@@ -693,21 +703,37 @@ function automationModal(item) {
 /* ----------------------------- AI ----------------------------- */
 
 async function renderAI() {
-  const [providers, settings, prompts, persona] = await Promise.all([api('/api/ai/providers'), api('/api/settings/general'), api('/api/ai/prompts'), api('/api/ai/persona')]);
+  const [providers, settings, prompts, persona, activePrompt, aiStatus] = await Promise.all([
+    api('/api/ai/providers'),
+    api('/api/settings/general'),
+    api('/api/ai/prompts'),
+    api('/api/ai/persona'),
+    api('/api/ai/prompts/active').catch(() => ({})),
+    api('/api/ai/status').catch(() => ({ providers: [] }))
+  ]);
+  const ollama = aiStatus.ollama;
+  const modelLine = ollama
+    ? `${esc(ollama.model || 'بدون نموذج')} — ${ollama.ok && ollama.hasModel ? 'جاهز' : `غير جاهز: ${esc(ollama.error || '')}`}`
+    : 'لا يوجد مزود Ollama مُعد';
   $('#content').innerHTML = `<div class="two-col">
     <div class="card"><div class="toolbar"><h3>مزودات النماذج</h3><button class="btn primary" id="add-provider">إضافة مزود</button></div>
+      <p class="muted small">حالة النموذج المحلي: <strong>${modelLine}</strong></p>
       <div class="list">${providers.items.map((p) => `<div class="list-item"><div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.type)} · ${esc(p.model || 'بدون نموذج')} · أولوية ${p.priority}</div></div>
       <div class="actions"><span class="badge ${p.enabled ? 'active' : 'inactive'}">${p.enabled ? 'مفعّل' : 'متوقف'}</span><button class="btn sm" data-test-ai="${p.id}">اختبار</button><button class="btn sm" data-edit-ai="${p.id}">تعديل</button><button class="btn sm danger" data-del-ai="${p.id}">حذف</button></div></div>`).join('') || '<div class="empty">لا مزودات. أضف Ollama محلي أو مزودًا متوافقًا مع OpenAI.</div>'}</div>
       <div class="note" style="margin-top:12px">لا يتم استخدام أي API مدفوع تلقائيًا. Ollama يعمل محليًا على ‎http://127.0.0.1:11434‎ بعد تثبيته وتنزيل نموذج مناسب.</div>
     </div>
     <div class="card"><h3>معاينة المحادثة</h3><p class="muted small">تجرب الرد الآلي عبر الأدوات الحقيقية دون إرسال رسالة فعلية.</p>
-      <label class="field" style="margin-top:10px">رسالة العميل<textarea id="preview-text">أبحث عن هاتف بسعر مناسب</textarea></label>
+      <label class="field" style="margin-top:10px">رسالة العميل<textarea id="preview-text">كم سعر الشوكو؟</textarea></label>
       <button class="btn primary" id="preview-btn" style="margin-top:10px">توليد رد</button>
       <div id="preview-result" class="note" style="margin-top:12px;display:none"></div>
     </div>
     <div class="card"><div class="toolbar"><h3>إصدارات تعليمات AI</h3><button class="btn primary" id="new-prompt">إصدار جديد</button></div>
-      <p class="muted small">الإصدار النشط: <strong>${prompts.active ? `v${prompts.active}` : 'لا يوجد'}</strong>. يمكن الاحتفاظ بآخر 20 إصدارًا والرجوع إلى أي إصدار محفوظ.</p>
+      <p class="muted small">الإصدار النشط: <strong>${prompts.active ? `v${prompts.active}` : 'لا يوجد'}</strong>. حفظ إصدار جديد يفعّله ويعطّل السابق. يُحتفظ بآخر 20 إصدارًا.</p>
       <div class="list">${prompts.versions.map((item) => `<div class="list-item"><div><strong>v${item.version}</strong><div class="small muted">${fmt(item.updatedAt)}</div><div class="small" style="white-space:pre-wrap;margin-top:5px">${esc(item.content.slice(0, 220))}${item.content.length > 220 ? '…' : ''}</div></div><div class="actions"><span class="badge ${item.version === prompts.active ? 'active' : 'inactive'}">${item.version === prompts.active ? 'نشط' : 'محفوظ'}</span><button class="btn sm" data-edit-prompt="${item.version}">تعديل</button>${item.version === prompts.active ? '' : `<button class="btn sm" data-activate-prompt="${item.version}">تفعيل</button>`}</div></div>`).join('') || '<div class="empty">لا توجد تعليمات محفوظة بعد</div>'}</div>
+    </div>
+    <div class="card"><div class="toolbar"><h3>التعليمات النشطة</h3><span class="badge ${activePrompt.content ? 'active' : 'inactive'}">${activePrompt.content ? `v${activePrompt.active}` : 'لا يوجد'}</span></div>
+      <p class="muted small">هذه التعليمات تُدمج مع قواعد المساعد الأساسية. لا يمكنها إلغاء منع اختلاق الأسعار أو المخزون.</p>
+      <div class="note" style="white-space:pre-wrap;margin-top:10px">${esc(activePrompt.content || 'لا توجد تعليمات مخصصة نشطة؛ تُطبق القواعد الأساسية فقط.')}</div>
     </div>
     <div class="card"><div class="toolbar"><h3>شخصية المساعد</h3><button class="btn primary" id="save-persona">حفظ الشخصية</button></div>
       <div class="form-grid"><label class="field">اللهجة<select id="persona-dialect"><option value="fusha" ${persona.dialect === 'fusha' ? 'selected' : ''}>فصحى</option><option value="gulf" ${persona.dialect === 'gulf' ? 'selected' : ''}>خليجية</option><option value="egyptian" ${persona.dialect === 'egyptian' ? 'selected' : ''}>مصرية</option><option value="levantine" ${persona.dialect === 'levantine' ? 'selected' : ''}>شامية</option></select></label>
@@ -734,7 +760,8 @@ async function renderAI() {
     box.style.display = 'block'; box.textContent = 'جارٍ التوليد…';
     try {
       const res = await api('/api/ai/preview', { method: 'POST', body: { text: $('#preview-text').value } });
-      box.innerHTML = `<strong>المزود: ${esc(res.provider || '—')}</strong><br>${esc(res.text)}`;
+      const products = (res.products || []).map((p) => `<li>${esc(p.name)}</li>`).join('');
+      box.innerHTML = `<strong>المزود: ${esc(res.provider || '—')}</strong>${res.grounded ? ' · مؤرّض ببيانات المتجر' : ''}<br><span style="white-space:pre-wrap">${esc(res.text)}</span>${products ? `<hr><div class="small">منتجات من المتجر:</div><ul>${products}</ul>` : ''}`;
     } catch (error) { box.textContent = error.message; }
   };
   $('#save-persona').onclick = async () => {
@@ -759,9 +786,10 @@ async function renderAI() {
 
 function promptModal(promptVersion) {
   modal(promptVersion ? `تعديل تعليمات AI v${promptVersion.version}` : 'إصدار تعليمات AI جديد', `
-    <label class="field">التعليمات<textarea name="content" required minlength="20" rows="14">${esc(promptVersion?.content || '')}</textarea></label>`, async (data) => {
-    await api('/api/ai/prompts', { method: 'POST', body: { content: data.content, version: promptVersion?.version } });
-    toast('تم حفظ إصدار تعليمات AI', 'ok'); renderAI();
+    <label class="field">التعليمات<textarea name="content" required minlength="20" rows="14">${esc(promptVersion?.content || '')}</textarea></label>
+    <div class="note" style="margin-top:10px">الحفظ يُفعّل هذا الإصدار ويعطّل السابق. التعليمات تُدمج مع قواعد المساعد الأساسية ولا يمكنها إلغاء منع اختلاق الأسعار أو المخزون.</div>`, async (data) => {
+    await api('/api/ai/prompts', { method: 'POST', body: { content: data.content, version: promptVersion?.version, activate: true } });
+    toast('تم حفظ إصدار تعليمات AI وتفعيله', 'ok'); renderAI();
   }, { wide: true });
 }
 
@@ -830,31 +858,78 @@ async function renderKnowledge() {
 
 /* ----------------------------- connection ----------------------------- */
 
+function stageLabel(stage) {
+  return {
+    dns: 'DNS', tcp: 'اتصال TCP', tls: 'TLS', timeout: 'مهلة', http: 'استجابة Laravel',
+    config: 'الإعدادات', network: 'شبكة', ok: 'سليم'
+  }[stage] || stage || '—';
+}
+
+function statusBadge(ok, text) {
+  const cls = ok === true ? 'active' : ok === false ? 'inactive' : 'pending';
+  return `<span class="badge ${cls}">${esc(text)}</span>`;
+}
+
+function componentTable(diag) {
+  const ai = diag.ai || {};
+  const bridge = diag.bridge || {};
+  const auth = diag.auth || {};
+  const search = diag.search || {};
+  const ollama = ai.ollama || null;
+  const rows = [
+    ['Ollama', ollama ? statusBadge(ollama.ok, ollama.ok ? 'متصل' : 'غير متصل') : statusBadge(null, 'لا يوجد مزود'), ollama?.error || ollama?.baseUrl || ''],
+    ['النموذج المحلي', statusBadge(ai.model?.ready, ai.model?.ready ? 'جاهز' : 'غير جاهز'), ai.model?.name || ''],
+    ['جسر Laravel', statusBadge(bridge.connected, bridge.connected ? 'متصل' : 'غير متصل'), bridge.stage ? `المرحلة: ${stageLabel(bridge.stage)}` : ''],
+    ['المصادقة والمفتاح', statusBadge(auth.secretReadable, auth.secretReadable ? 'السر مقروء' : auth.secretConfigured ? 'السر غير قابل للفك' : 'لا يوجد سر'), auth.keyId ? `Key ID: ${auth.keyId}` : ''],
+    ['آخر اتصال ناجح', null, fmt(bridge.lastSuccessAt)],
+    ['آخر خطأ', bridge.lastError ? statusBadge(false, 'خطأ') : statusBadge(true, 'لا يوجد'), bridge.lastError ? `${bridge.lastError}${bridge.lastErrorStage ? ` (${stageLabel(bridge.lastErrorStage)})` : ''}` : ''],
+    ['آخر فحص', null, fmt(bridge.lastCheckAt)],
+    ['Laravel / PHP', null, bridge.connected ? `${bridge.laravel || '—'} / ${bridge.php || '—'}` : 'يظهر بعد نجاح الاتصال فقط'],
+    ['البحث عن المنتجات', statusBadge(search.ok, search.ok === true ? 'يعمل' : search.ok === false ? 'فشل' : 'لم يُستخدم بعد'), search.query ? `«${search.query}» → ${search.count} نتيجة` : (search.error || '')]
+  ];
+  return `<div class="table-wrap"><table><thead><tr><th>المكوّن</th><th>الحالة</th><th>التفاصيل</th></tr></thead><tbody>${rows.map(([name, badge, detail]) => `<tr><td>${esc(name)}</td><td>${badge || '—'}</td><td class="small">${esc(detail || '')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function connectionKv(status) {
+  return `
+    <dt>السر مضبوط</dt><dd>${status.configured ? 'نعم' : 'لا'}</dd>
+    <dt>السر قابل للفك</dt><dd>${status.secretReadable ? 'نعم' : (status.secretError ? esc(status.secretError) : 'لا')}</dd>
+    <dt>الحالة</dt><dd>${status.connected ? statusBadge(true, 'متصل') : statusBadge(false, 'غير متصل')}</dd>
+    <dt>مرحلة الفشل</dt><dd>${status.connected ? '—' : esc(stageLabel(status.stage))}</dd>
+    <dt>آخر اتصال ناجح</dt><dd>${fmt(status.lastSuccessAt)}</dd>
+    <dt>آخر خطأ</dt><dd class="small">${esc(status.lastError || '—')}</dd>
+    <dt>آخر فحص</dt><dd>${fmt(status.lastCheckAt)}</dd>
+    <dt>Laravel</dt><dd>${status.connected ? esc(status.versions?.laravel || '—') : '—'}</dd>
+    <dt>PHP</dt><dd>${status.connected ? esc(status.versions?.php || '—') : '—'}</dd>
+    <dt>عناوين DNS</dt><dd class="small" dir="ltr">${esc((status.addresses || []).join(', ') || '—')}</dd>`;
+}
+
 async function renderConnection() {
-  const [settings, status] = await Promise.all([api('/api/settings/connection'), api('/api/bridge/status')]);
+  const [settings, status, diag] = await Promise.all([
+    api('/api/settings/connection'),
+    api('/api/bridge/status'),
+    api('/api/diagnostics').catch(() => ({}))
+  ]);
   $('#content').innerHTML = `<div class="two-col">
     <div class="card"><h3>إعدادات جسر Laravel</h3>
       <form id="connection-form" class="grid" style="margin-top:12px">
         <label class="field">عنوان الجسر<input name="baseUrl" dir="ltr" value="${esc(settings.baseUrl)}"></label>
         <div class="form-grid">
           <label class="field">Key ID<input name="keyId" dir="ltr" value="${esc(settings.keyId)}"></label>
-          <label class="field">السر (اتركه فارغًا للإبقاء)<input name="secret" type="password" dir="ltr" placeholder="${settings.hasSecret ? '••••••••' : 'لم يُضبط'}"></label>
+          <label class="field">السر (اتركه فارغًا للإبقاء على المحفوظ)<input name="secret" type="password" dir="ltr" placeholder="${settings.hasSecret ? '•••••••• محفوظ' : 'لم يُضبط'}"></label>
           <label class="field">مهلة الاتصال (ms)<input name="timeoutMs" type="number" value="${settings.timeoutMs}"></label>
           <label class="field">محاولات إعادة الاتصال<input name="retry" type="number" value="${settings.retry?.attempts || 3}"></label>
         </div>
-        <div class="actions"><button class="btn primary" type="submit">حفظ الاتصال</button><button class="btn" type="button" id="check-connection">فحص الجسر</button><button class="btn" type="button" id="show-capabilities">القدرات المكتشفة</button></div>
+        <div class="actions"><button class="btn primary" type="submit">حفظ الاتصال</button><button class="btn" type="button" id="check-connection">فحص الآن</button><button class="btn" type="button" id="diagnose-connection">تشخيص كامل</button><button class="btn" type="button" id="show-capabilities">القدرات المكتشفة</button></div>
       </form>
       <div id="connection-result" style="margin-top:12px"></div>
+      <div class="note" style="margin-top:14px">السر يُخزَّن مشفرًا بـ AES-256-GCM على هذا الجهاز فقط، ولا يظهر في الواجهة ولا في السجلات ولا GitHub. حفظ عنوان أو مهلة جديدة لا يمسح السر.</div>
     </div>
-    <div class="card"><h3>حالة الجسر</h3>
-      <div class="kv" style="margin-top:10px">
-        <dt>السر مضبوط</dt><dd>${status.configured ? 'نعم' : 'لا'}</dd>
-        <dt>آخر فحص</dt><dd>${fmt(status.lastHealth?.checkedAt)}</dd>
-        <dt>النتيجة</dt><dd>${status.lastHealth?.ok ? 'متصل' : status.lastHealth ? `خطأ: ${esc(status.lastHealth.error || '')}` : 'لم يُفحص'}</dd>
-        <dt>Laravel</dt><dd>${esc(status.lastHealth?.laravel || '—')}</dd>
-        <dt>PHP</dt><dd>${esc(status.lastHealth?.php || '—')}</dd>
-      </div>
-      <div class="note" style="margin-top:14px">السر يُخزَّن مشفرًا بـ AES-256-GCM على هذا الجهاز فقط، ولا يظهر في الواجهة ولا في السجلات ولا GitHub.</div>
+    <div class="card"><h3>حالة الاتصال</h3>
+      <div class="kv" id="conn-kv" style="margin-top:10px">${connectionKv(status)}</div>
+    </div>
+    <div class="card" style="grid-column:1/-1"><div class="toolbar"><div><h3>حالة المكوّنات</h3><p class="muted small">تحديث تلقائي كل 30 ثانية — لا يُظهر «متصل» إلا بعد نجاح طلب فعلي موقّع.</p></div><button class="btn sm" id="refresh-status">تحديث الآن</button></div>
+      <div id="components">${diag.bridge ? componentTable(diag) : '<div class="empty">جارٍ جمع الحالة…</div>'}</div>
     </div>
   </div>`;
   $('#connection-form').onsubmit = async (event) => {
@@ -868,8 +943,23 @@ async function renderConnection() {
   $('#check-connection').onclick = async () => {
     const box = $('#connection-result');
     box.innerHTML = 'جارٍ الفحص…';
-    try { const res = await api('/api/store/health'); box.innerHTML = `<div class="note ${res.ok ? '' : 'danger'}">${esc(res.ok ? `متصل — Laravel ${res.laravel || ''} — PHP ${res.php || ''}` : res.error || 'فشل الاتصال')}</div>`; refreshBridgePill(); }
-    catch (error) { box.innerHTML = `<div class="note danger">${esc(error.message)}</div>`; }
+    try {
+      const res = await api('/api/bridge/check', { method: 'POST' });
+      box.innerHTML = `<div class="note ${res.ok ? '' : 'danger'}">${esc(res.ok ? `متصل — Laravel ${res.laravel || ''} — PHP ${res.php || ''}` : `${res.error || 'فشل الاتصال'}${res.hint ? ` — ${res.hint}` : ''}`)}</div>`;
+      refreshBridgePill(); refreshConnectionStatus();
+    } catch (error) { box.innerHTML = `<div class="note danger">${esc(error.message)}</div>`; }
+  };
+  $('#diagnose-connection').onclick = async () => {
+    const box = $('#connection-result');
+    box.innerHTML = 'جارٍ التشخيص على مراحل…';
+    try {
+      const report = await api('/api/bridge/diagnose');
+      box.innerHTML = `<div class="note ${report.ok ? '' : 'danger'}">
+        <strong>${report.ok ? 'كل المراحل ناجحة' : 'توقف التشخيص عند مرحلة فاشلة'}</strong>
+        <div class="small" style="margin-top:6px">${report.steps.map((step) => `${step.ok ? '✓' : '✗'} ${esc(step.name)}${step.ms !== undefined ? ` (${step.ms}ms)` : ''}${step.detail ? ` — ${esc(step.detail)}` : ''}${step.code ? ` — ${esc(step.code)}` : ''}${step.hint ? `<br><span class="muted">${esc(step.hint)}</span>` : ''}`).join('<br>')}</div>
+      </div>`;
+      refreshConnectionStatus();
+    } catch (error) { box.innerHTML = `<div class="note danger">${esc(error.message)}</div>`; }
   };
   $('#show-capabilities').onclick = async () => {
     const box = $('#connection-result');
@@ -879,6 +969,20 @@ async function renderConnection() {
       box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>الخدمة</th><th>متوفرة</th></tr></thead><tbody>${Object.entries(services).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v ? '✓' : '✗'}</td></tr>`).join('')}</tbody></table></div>`;
     } catch (error) { box.innerHTML = `<div class="note danger">${esc(error.message)}</div>`; }
   };
+  $('#refresh-status').onclick = () => refreshConnectionStatus();
+  refreshConnectionStatus();
+  S.statusTimer = setInterval(() => { if (S.view === 'connection') refreshConnectionStatus(); }, 30000);
+}
+
+async function refreshConnectionStatus() {
+  try {
+    const [status, diag] = await Promise.all([api('/api/bridge/status'), api('/api/diagnostics')]);
+    const kv = $('#conn-kv');
+    if (kv) kv.innerHTML = connectionKv(status);
+    const box = $('#components');
+    if (box) box.innerHTML = componentTable(diag);
+    refreshBridgePill();
+  } catch { /* keep the last known state */ }
 }
 
 /* ----------------------------- logs ----------------------------- */

@@ -37,9 +37,15 @@ function createChannelManager({ db, channels, messaging, agent, logs, events }) 
       return { conversation, message, reply: saved, replied: true, delivery, provider: result.provider };
     } catch (error) {
       logs.error('ai', 'فشل توليد رد المساعد', { error: error.message, conversationId: conversation.id });
-      messaging.addMessage(conversation.id, 'system', 'تعذر توليد رد آلي. تم تحويل المحادثة لموظف.');
-      messaging.handoff(conversation.id, 'فشل المحرك الآلي');
-      return { conversation, message, replied: false, error: error.message };
+      const fallbackText = 'تعذر تجهيز رد الآن بسبب مشكلة مؤقتة في المحرك الآلي. تحب أحوّلك لموظف بشري يكمل معك؟';
+      const saved = messaging.addMessage(conversation.id, 'assistant', fallbackText, { provider: 'unavailable', error: error.message });
+      const channel = channels.getChannel(channelId);
+      if (channel && channel.type !== 'manual') {
+        try { await channels.sendText(channel, phone, fallbackText); }
+        catch (sendError) { logs.warn('channels', 'تعذر إرسال الرد الاحتياطي', { error: sendError.message }); }
+      }
+      events.emit('message.created', { conversationId: conversation.id, id: saved.id, role: 'assistant' });
+      return { conversation, message, reply: saved, replied: true, provider: 'unavailable', error: error.message };
     }
   }
 

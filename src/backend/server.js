@@ -41,13 +41,17 @@ function createApiServer({ config, db, services, logs, events }) {
   const routes = [];
   const route = (method, pattern, permission, handler) => routes.push({ method, pattern, permission, handler });
 
-  route('GET', /^\/health$/, null, () => ({
-    status: 'ok',
-    app: 'Alalamia AI Commerce System',
-    version: APP_VERSION,
-    time: new Date().toISOString(),
-    bridgeConfigured: !!services.admin.getStoreSecret()
-  }));
+  route('GET', /^\/health$/, null, () => {
+    let bridgeConfigured = false;
+    try { bridgeConfigured = !!services.admin.getStoreSecret(); } catch { bridgeConfigured = false; }
+    return {
+      status: 'ok',
+      app: 'Alalamia AI Commerce System',
+      version: APP_VERSION,
+      time: new Date().toISOString(),
+      bridgeConfigured
+    };
+  });
 
   route('POST', /^\/api\/auth\/login$/, null, ({ body, req }) => {
     return services.auth.login(body.username, body.password, { ip: req.socket.remoteAddress, totpCode: body.totpCode });
@@ -223,7 +227,10 @@ function createApiServer({ config, db, services, logs, events }) {
   route('PUT', /^\/api\/settings\/connection$/, PERMISSIONS.SETTINGS_MANAGE, ({ body }) => services.admin.updateConnectionSettings(body));
 
   route('GET', /^\/api\/bridge\/status$/, PERMISSIONS.SETTINGS_VIEW, () => services.bridgeStatus());
+  route('GET', /^\/api\/bridge\/diagnose$/, PERMISSIONS.SETTINGS_VIEW, () => services.diagnose());
   route('POST', /^\/api\/bridge\/check$/, PERMISSIONS.SETTINGS_VIEW, () => services.store.health());
+  route('GET', /^\/api\/ai\/status$/, PERMISSIONS.AI_VIEW, () => services.agent.status());
+  route('GET', /^\/api\/ai\/prompts\/active$/, PERMISSIONS.AI_VIEW, () => services.admin.getActiveAiPromptInfo());
 
   route('GET', /^\/api\/logs$/, PERMISSIONS.LOGS_VIEW, ({ query }) => services.admin.listLogs({
     level: query.level, source: query.source, limit: Number(query.limit) || 100, offset: Number(query.offset) || 0
