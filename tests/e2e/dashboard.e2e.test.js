@@ -93,7 +93,7 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   assert.match(await page.locator('#view-title').textContent(), /الذكاء الاصطناعي/);
 });
 
-test('TOTP setup requires the current password and activates with a valid code', async () => {
+test('TOTP setup and disable require password confirmation and a valid code', async () => {
   await page.locator('[data-view="settings"]').click();
   await page.locator('#setup-totp').waitFor();
   await page.locator('#setup-totp').click();
@@ -106,4 +106,11 @@ test('TOTP setup requires the current password and activates with a valid code',
   await page.locator('#modal-form input[name="code"]').fill(security.totpCode(secret));
   await page.locator('#modal-form button[type="submit"]').click();
   await page.locator('#disable-totp').waitFor({ timeout: 5000 });
+
+  await page.locator('#disable-totp').click();
+  await page.locator('#modal-form input[name="password"]').fill('E2EAdminPass1!');
+  await page.locator('#modal-form button[type="submit"]').click();
+  await page.locator('#modal-form input[name="code"]').fill(security.totpCode(secret));
+  await page.locator('#modal-form button[type="submit"]').click();
+  await page.locator('#setup-totp').waitFor({ timeout: 5000 });
 });
