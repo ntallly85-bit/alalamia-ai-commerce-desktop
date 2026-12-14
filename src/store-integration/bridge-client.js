@@ -126,8 +126,8 @@ class BridgeClient {
   getProduct(id) { return this.request('products.get', { id }); }
   similarProducts(id) { return this.request('products.similar', { id }); }
   listCategories() { return this.request('catalog.categories'); }
-  listBrands() { return this.request('catalog.brands'); }
-  listVendors() { return this.request('catalog.vendors'); }
+  listBrands(params = {}) { return this.request('catalog.brands', params); }
+  listVendors(params = {}) { return this.request('catalog.vendors', params); }
   listOffers(params = {}) { return this.request('catalog.offers', params); }
   createCart(params = {}) { return this.request('cart.create', params); }
   getCart(guestId) { return this.request('cart.get', { guest_id: guestId }); }

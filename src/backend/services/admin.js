@@ -112,7 +112,7 @@ function createAdminService({ db, config, key, logs, events }) {
     const next = {
       baseUrl: patch.baseUrl !== undefined ? String(patch.baseUrl).trim() : current.baseUrl,
       apiVersion: patch.apiVersion || current.apiVersion,
-      keyId: patch.keyId || current.keyId,
+      keyId: patch.keyId !== undefined ? String(patch.keyId).trim() || current.keyId : current.keyId,
       timeoutMs: Number(patch.timeoutMs) || current.timeoutMs,
       retry: patch.retry || current.retry,
       healthIntervalSec: Number(patch.healthIntervalSec) || current.healthIntervalSec
@@ -121,8 +121,10 @@ function createAdminService({ db, config, key, logs, events }) {
       throw badRequest('يجب استخدام HTTPS (يُسمح بـ HTTP محلي فقط للاختبار)');
     }
     db.setSetting('store.connection', JSON.stringify(next));
-    if (patch.secret) {
-      db.setSetting('store.secret', security.encryptSecret(patch.secret, key), true);
+    // Pasted secrets often carry a trailing newline or spaces, which silently breaks the HMAC.
+    const secret = patch.secret !== undefined ? String(patch.secret).trim() : '';
+    if (secret) {
+      db.setSetting('store.secret', security.encryptSecret(secret, key), true);
     }
     events.emit('settings.connection', next);
     logs.info('settings', 'تحديث إعدادات الاتصال', { baseUrl: next.baseUrl, keyId: next.keyId });

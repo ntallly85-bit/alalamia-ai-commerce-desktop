@@ -22,6 +22,16 @@ const MIME = {
   '.ico': 'image/x-icon'
 };
 
+// Route handlers read query values both as properties (query.limit) and through
+// URLSearchParams (query.get('limit')), so the context exposes both shapes.
+function queryParams(searchParams) {
+  const values = {};
+  for (const [key, value] of searchParams.entries()) {
+    if (!Object.prototype.hasOwnProperty.call(values, key)) values[key] = value;
+  }
+  return { ...values, get: (name) => searchParams.get(name) };
+}
+
 function createApiServer({ config, db, services, logs, events }) {
   const dashboardDir = path.join(__dirname, '..', 'dashboard');
   const clients = new Set();
@@ -338,7 +348,7 @@ function createApiServer({ config, db, services, logs, events }) {
           if (!employee) throw unauthorized();
           if (entry.permission) services.auth.requirePermission(employee, entry.permission);
         }
-        const result = await entry.handler({ params: match.slice(1), query: url.searchParams, body, employee, deviceSession, token, req, res, rawBody });
+        const result = await entry.handler({ params: match.slice(1), query: queryParams(url.searchParams), body, employee, deviceSession, token, req, res, rawBody });
         if (res.headersSent) return;
         if (result !== undefined) return sendJson(res, 200, { ok: true, data: result });
         return sendJson(res, 200, { ok: true });
@@ -484,4 +494,4 @@ function readBody(req, maxBytes) {
   });
 }
 
-module.exports = { createApiServer };
+module.exports = { createApiServer, queryParams };
