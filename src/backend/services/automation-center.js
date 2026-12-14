@@ -3,7 +3,11 @@
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
 
-const READ_ONLY_INTENTS = new Set(['sales_analysis', 'top_products', 'unanswered_messages', 'agents_review', 'weekly_report']);
+const READ_ONLY_INTENTS = new Set(['sales_analysis', 'top_products', 'unanswered_messages', 'agents_review', 'weekly_report', 'system_status', 'bridge_check']);
+
+function isSafeIntent(intent) {
+  return READ_ONLY_INTENTS.has(intent.type) || (intent.type === 'price_policy' && intent.approval === false);
+}
 
 function createAutomationCenter({ db, logs, commandCenter }) {
   function map(row) {
@@ -17,7 +21,7 @@ function createAutomationCenter({ db, logs, commandCenter }) {
     const intervalMinutes = Math.max(5, Math.min(10080, Number(payload.intervalMinutes) || 60));
     if (!name || !commandText) throw badRequest('اسم الأتمتة والأمر مطلوبان');
     const intent = commandCenter.classify(commandText);
-    if (!READ_ONLY_INTENTS.has(intent.type)) throw badRequest('الأتمتة التلقائية مسموحة للاستعلامات الآمنة فقط');
+    if (!isSafeIntent(intent)) throw badRequest('الأتمتة التلقائية مسموحة للاستعلامات الآمنة فقط');
     const enabled = payload.enabled === true || payload.enabled === 'on';
     const next = enabled ? new Date(Date.now() + intervalMinutes * 60000).toISOString() : null;
     if (payload.id) {
@@ -32,7 +36,7 @@ function createAutomationCenter({ db, logs, commandCenter }) {
   async function run(id, employeeId) {
     const item = get(id); if (!item) throw notFound('الأتمتة غير موجودة');
     const intent = commandCenter.classify(item.commandText);
-    if (!READ_ONLY_INTENTS.has(intent.type)) throw badRequest('تم منع تشغيل أتمتة غير آمنة');
+    if (!isSafeIntent(intent)) throw badRequest('تم منع تشغيل أتمتة غير آمنة');
     try {
       const result = await commandCenter.submit({ text: item.commandText, execute: true, employeeId });
       db.run('UPDATE ai_automations SET last_run_at=?, last_status=?, last_error=?, next_run_at=?, updated_at=? WHERE id=?', [now(), result.status, null, item.enabled ? new Date(Date.now() + item.intervalMinutes * 60000).toISOString() : null, now(), item.id]);

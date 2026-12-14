@@ -376,3 +376,29 @@ test('numeric parameters (result limit and custom days) are extracted and used',
   assert.equal(sales.result.data.period.days, 3);
 });
 
+
+test('safe automations accept monitoring intents and reject policy changes', async (t) => {
+  const { app } = await createBackend(t);
+  seedStore(app);
+
+  const bridge = app.services.automation.save({ name: 'فحص دوري', commandText: 'افحص اتصال المتجر', intervalMinutes: 60, enabled: true }, 1);
+  assert.equal(bridge.enabled, true);
+  const status = app.services.automation.save({ name: 'حالة النظام', commandText: 'ما حالة النظام؟', intervalMinutes: 60, enabled: true }, 1);
+  assert.equal(status.enabled, true);
+  const policyView = app.services.automation.save({ name: 'عرض السياسة', commandText: 'اعرض سياسة الأسعار', intervalMinutes: 60, enabled: true }, 1);
+  assert.equal(policyView.enabled, true);
+
+  assert.throws(
+    () => app.services.automation.save({ name: 'تعديل السياسة', commandText: 'امنع تأكيد أسعار غير موجودة', intervalMinutes: 60 }, 1),
+    /الآمنة فقط/
+  );
+  assert.throws(
+    () => app.services.automation.save({ name: 'إيقاف', commandText: 'أوقف المساعد مؤقتاً', intervalMinutes: 60 }, 1),
+    /الآمنة فقط/
+  );
+
+  const run = await app.services.automation.run(bridge.id, 1);
+  assert.equal(run.intent, 'bridge_check');
+  assert.equal(run.status, 'completed');
+});
+
