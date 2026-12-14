@@ -90,6 +90,29 @@ function modal(title, body, onSubmit, { wide = false } = {}) {
 
 function closeModal() { $('#modal-root').innerHTML = ''; }
 
+function askModal(title, body) {
+  return new Promise((resolve) => {
+    modal(title, body, async (data) => resolve(data));
+    $('#modal-cancel').addEventListener('click', () => resolve(null), { once: true });
+  });
+}
+
+function askPassword(title) {
+  return askModal(title, '<label class="field">كلمة المرور الحالية<input name="password" type="password" autocomplete="current-password" required></label>')
+    .then((data) => data?.password || '');
+}
+
+function askTotpCode(secret) {
+  return askModal('تفعيل المصادقة الثنائية', `<div class="note">أضف هذا السر إلى تطبيق Authenticator ثم أدخل الرمز الحالي:<br><code dir="ltr" style="word-break:break-all">${esc(secret)}</code></div>
+    <label class="field">الرمز الحالي<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>`)
+    .then((data) => data?.code || '');
+}
+
+function askOtpCode(title) {
+  return askModal(title, '<label class="field">رمز المصادقة الحالي<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>')
+    .then((data) => data?.code || '');
+}
+
 /* ----------------------------- auth ----------------------------- */
 
 $('#login-form').onsubmit = async (event) => {
@@ -241,7 +264,7 @@ async function renderDashboard() {
     <div class="grid cards">${cards.map(([label, value, icon]) => `<div class="card stat"><div><div class="num">${esc(value)}</div><div class="lbl">${label}</div></div><div class="ico">${icon}</div></div>`).join('')}</div>
     <div class="two-col" style="margin-top:16px">
       <div class="card">
-        <div class="toolbar"><h3>أحدث المحادثات</h3><button class="btn sm" onclick="navigate('conversations')">عرض الكل</button></div>
+        <div class="toolbar"><h3>أحدث المحادثات</h3><button class="btn sm" id="view-all-conversations">عرض الكل</button></div>
         <div class="table-wrap"><table><thead><tr><th>العميل</th><th>القناة</th><th>الحالة</th><th>آخر رسالة</th></tr></thead><tbody>
         ${conversations.items.map((c) => `<tr><td>${esc(c.customerName || c.customerPhone)}</td><td>${esc(c.channelName || 'محلي')}</td><td><span class="badge ${esc(c.status)}">${statusLabel(c.status)}</span></td><td>${fmt(c.lastMessageAt)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا توجد محادثات بعد</td></tr>'}
         </tbody></table></div>
@@ -256,11 +279,14 @@ async function renderDashboard() {
           <dt>المهام الأخيرة</dt><dd>${stats.tasks.length ? esc(stats.tasks[0].status) : '—'}</dd>
         </div>
         <div class="actions" style="margin-top:14px">
-          <button class="btn sm" onclick="checkBridge()">فحص الآن</button>
-          <button class="btn sm" onclick="navigate('connection')">الإعدادات</button>
+          <button class="btn sm" id="check-bridge-now">فحص الآن</button>
+          <button class="btn sm" id="open-connection-settings">الإعدادات</button>
         </div>
       </div>
     </div>`;
+  $('#view-all-conversations').onclick = () => navigate('conversations');
+  $('#check-bridge-now').onclick = checkBridge;
+  $('#open-connection-settings').onclick = () => navigate('connection');
 }
 
 async function checkBridge() {
@@ -568,9 +594,9 @@ function channelModal(channel) {
     <h4 style="margin-top:16px">WhatsApp Cloud (إن اختير)</h4>
     <div class="form-grid">
       <label class="field">Phone Number ID<input name="phoneNumberId" value="${esc(cfg.phoneNumberId || '')}"></label>
-      <label class="field">Access Token<input name="accessToken" type="password" value="${esc(cfg.accessToken || '')}"></label>
-      <label class="field">Verify Token<input name="verifyToken" value="${esc(cfg.verifyToken || '')}"></label>
-      <label class="field">App Secret<input name="appSecret" type="password" value="${esc(cfg.appSecret || '')}"></label>
+      <label class="field">Access Token<input name="accessToken" type="password" value="" placeholder="${cfg.hasAccessToken ? '•••••••• (اتركه فارغًا للإبقاء)' : 'غير مضبوط'}"></label>
+      <label class="field">Verify Token<input name="verifyToken" type="password" value="" placeholder="${cfg.hasVerifyToken ? '•••••••• (اتركه فارغًا للإبقاء)' : 'غير مضبوط'}"></label>
+      <label class="field">App Secret<input name="appSecret" type="password" value="" placeholder="${cfg.hasAppSecret ? '•••••••• (اتركه فارغًا للإبقاء)' : 'غير مضبوط'}"></label>
     </div>`, async (data) => {
     const config = { phoneNumberId: data.phoneNumberId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '' };
     const payload = { name: data.name, type: data.type, status: data.status, config };
@@ -633,8 +659,11 @@ async function renderCommandCenter() {
     const box = $('#command-result'); box.style.display = 'block'; box.textContent = 'جارٍ تحليل الأمر…';
     try {
       const command = await api('/api/ai/commands', { method: 'POST', body: { text, execute } });
-      box.innerHTML = `<strong>${esc(command.agent.name)}</strong> — ${esc(command.status)}<br>${command.plan.map((step, index) => `${index + 1}. ${esc(step)}`).join('<br>')}${command.result?.summary ? `<hr>${esc(command.result.summary)}` : ''}${command.result?.message ? `<br>${esc(command.result.message)}` : ''}`;
+      const resultHtml = `<strong>${esc(command.agent.name)}</strong> — ${esc(command.status)}<br>${command.plan.map((step, index) => `${index + 1}. ${esc(step)}`).join('<br>')}${command.result?.summary ? `<hr>${esc(command.result.summary)}` : ''}${command.result?.message ? `<br>${esc(command.result.message)}` : ''}`;
       await renderCommandCenter();
+      const freshBox = $('#command-result');
+      freshBox.style.display = 'block';
+      freshBox.innerHTML = resultHtml;
     } catch (error) { box.textContent = error.message; }
   }
   $('#understand-command').onclick = async () => {
@@ -992,9 +1021,11 @@ async function renderSettings() {
     catch (error) { toast(error.message, 'error'); }
   };
   $('#setup-totp')?.addEventListener('click', async () => {
+    const password = await askPassword('تأكيد إعداد المصادقة الثنائية');
+    if (!password) return;
     try {
-      const setup = await api('/api/auth/totp/setup', { method: 'POST' });
-      const code = prompt(`أضف هذا السر إلى تطبيق Authenticator ثم أدخل الرمز الحالي:\n\n${setup.secret}`);
+      const setup = await api('/api/auth/totp/setup', { method: 'POST', body: { password } });
+      const code = await askTotpCode(setup.secret);
       if (!code) return;
       await api('/api/auth/totp/enable', { method: 'POST', body: { code } });
       toast('تم تفعيل المصادقة الثنائية', 'ok');
@@ -1002,10 +1033,12 @@ async function renderSettings() {
     } catch (error) { toast(error.message, 'error'); }
   });
   $('#disable-totp')?.addEventListener('click', async () => {
-    const password = prompt('أدخل كلمة المرور لتأكيد تعطيل المصادقة الثنائية');
+    const password = await askPassword('تأكيد تعطيل المصادقة الثنائية');
     if (!password) return;
+    const code = await askOtpCode('أدخل رمز المصادقة الحالي');
+    if (!code) return;
     try {
-      await api('/api/auth/totp/disable', { method: 'POST', body: { password } });
+      await api('/api/auth/totp/disable', { method: 'POST', body: { password, code } });
       toast('تم تعطيل المصادقة الثنائية', 'ok');
       renderSettings();
     } catch (error) { toast(error.message, 'error'); }

@@ -7,17 +7,21 @@ const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
 const { start } = require('../../src/backend');
+const security = require('../../src/backend/security');
 
 let app;
 let browser;
 let page;
 
-// Uses the system Chromium binary; no browser download is required in the sandbox.
+// Prefer a system Chromium when present; CI installs Playwright's bundled browser.
 test.before(async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-e2e-'));
   process.env.ALALAMIA_ADMIN_PASSWORD = 'E2EAdminPass1!';
   app = await start({ dataDir, port: 0 });
-  browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
+  const executablePath = [process.env.ALALAMIA_CHROMIUM_PATH, '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome']
+    .filter(Boolean)
+    .find((candidate) => fs.existsSync(candidate));
+  browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), headless: true, args: ['--no-sandbox'] });
   page = await browser.newPage({ locale: 'ar-EG' });
   await page.goto(`http://127.0.0.1:${app.address.port}/`, { waitUntil: 'domcontentloaded' });
 });
@@ -87,4 +91,26 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   await page.locator('[data-view="ai"]').click();
   await page.locator('#new-prompt').waitFor();
   assert.match(await page.locator('#view-title').textContent(), /الذكاء الاصطناعي/);
+});
+
+test('TOTP setup and disable require password confirmation and a valid code', async () => {
+  await page.locator('[data-view="settings"]').click();
+  await page.locator('#setup-totp').waitFor();
+  await page.locator('#setup-totp').click();
+
+  await page.locator('#modal-form input[name="password"]').fill('E2EAdminPass1!');
+  await page.locator('#modal-form button[type="submit"]').click();
+
+  const secret = (await page.locator('#modal-form code').textContent()).trim();
+  assert.match(secret, /^[A-Z2-7]+$/);
+  await page.locator('#modal-form input[name="code"]').fill(security.totpCode(secret));
+  await page.locator('#modal-form button[type="submit"]').click();
+  await page.locator('#disable-totp').waitFor({ timeout: 5000 });
+
+  await page.locator('#disable-totp').click();
+  await page.locator('#modal-form input[name="password"]').fill('E2EAdminPass1!');
+  await page.locator('#modal-form button[type="submit"]').click();
+  await page.locator('#modal-form input[name="code"]').fill(security.totpCode(secret));
+  await page.locator('#modal-form button[type="submit"]').click();
+  await page.locator('#setup-totp').waitFor({ timeout: 5000 });
 });

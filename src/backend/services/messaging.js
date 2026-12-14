@@ -82,7 +82,10 @@ function createMessagingService({ db, logs, events, channels, sync }) {
       LIMIT ? OFFSET ?`;
     params.push(Number(limit), Number(offset));
     const rows = db.all(sql, params);
-    const total = db.get(`SELECT COUNT(*) AS n FROM conversations c JOIN customers cu ON cu.id = c.customer_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`,
+    const total = db.get(`SELECT COUNT(DISTINCT c.id) AS n FROM conversations c
+      JOIN customers cu ON cu.id = c.customer_id
+      LEFT JOIN messages m ON m.conversation_id = c.id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`,
       params.slice(0, -2));
     return { items: rows.map(mapConversation), total: total?.n || 0 };
   }

@@ -1,14 +1,16 @@
 # Alalamia AI Commerce System — Windows
 
+[![CI](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/actions/workflows/ci.yml)
+
 نظام سطح مكتب متكامل لإدارة متجر **alalamia.shop** ومحادثات العملاء بالذكاء الاصطناعي، مع لوحة تحكم عربية RTL وقاعدة بيانات محلية وجسر آمن إلى Laravel.
 
 > **الحالة:** الإصدار 1.1.0 قيد الاعتماد — يتضمن قاعدة معرفة محلية قابلة للتحديث، مع الحفاظ على الإصدار المستقر 1.0.0. التكامل الحي مع متجر alalamia.shop ناجح ضمن نطاق المنتجات والسلة ورابط الدفع دون شراء. راجع [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## المكوّنات
 
-- تطبيق Windows (Electron 33 + Node 22) مع أيقونة Tray وتشغيل في الخلفية.
+- تطبيق Windows (Electron 33 مع Node 20 مضمّن؛ Node 22 للتطوير) مع أيقونة Tray وتشغيل في الخلفية.
 - لوحة تحكم عربية RTL: إحصائيات، محادثات، عملاء، موظفون وصلاحيات، قنوات، واتساب، حملات، إعدادات AI، قاعدة معرفة، اتصال المتجر، سجلات، تقارير، نسخ احتياطي.
-- Backend محلي على `127.0.0.1:4711` (أو أول منفذ متاح) مع جلسات مشفرة وصلاحيات لكل مسار.
+- Backend محلي على `127.0.0.1:4711` افتراضيًا مع جلسات مشفرة وصلاحيات لكل مسار.
 - قاعدة SQLite محلية عبر `sql.js` (لا تحتاج بناء Native).
 - محرك AI يدعم Ollama، أي مزود متوافق مع OpenAI، ووضعًا حتميًا بدون إنترنت.
 - جسر Laravel مستقل: `bridge/ai-agent-bridge.php` — يعيد استخدام خدمات `Modules/AI` الحقيقية ولا يعدّل المشروع.
@@ -20,7 +22,7 @@
 npm install
 npm start          # Electron
 npm run server     # Backend فقط على 4711
-npm test           # 17 اختبارًا
+npm test           # اختبارات Node
 ```
 
 ## البناء لـ Windows
@@ -28,18 +30,26 @@ npm test           # 17 اختبارًا
 ```bash
 npm run package:win
 bash scripts/build-installer.sh
+npm run release:checksums
 ```
 
 النواتج:
 
 - `release/AlalamiaAI-win32-x64/AlalamiaAI.exe`
 - `release/AlalamiaAI-Setup-1.1.0.exe`
+- `release/SHA256SUMS.txt`
+
+تحقق من سلامة الملفات قبل التوزيع:
+
+```bash
+cd release && sha256sum -c SHA256SUMS.txt
+```
 
 أحدث مثبّت متاح أيضًا من [GitHub Releases — v1.1.0](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.1.0).
 
 ## أول تشغيل
 
-1. شغّل التطبيق، أنشئ حساب المدير (12 حرفًا على الأقل).
+1. شغّل التطبيق. يُنشأ حساب `admin` تلقائيًا وتُحفظ كلمة المرور المؤقتة في `INITIAL_ADMIN_PASSWORD.txt` داخل مجلد البيانات، ويُحذف الملف بعد أول تسجيل دخول ناجح أو تغيير كلمة المرور.
 2. من **الإعدادات ← الاتصال والمتجر** أدخل عنوان الجسر `https://alalamia.shop/ai-agent-bridge.php`، معرّف المفتاح `windows-1`، والسر الذي يطابق ملف السر على الاستضافة.
 3. اضغط **اختبار الاتصال** ثم **مزامنة القدرات**.
 4. اضبط مزود AI (Ollama محلي أو مزود متوافق) وفعّل الرد الآلي من شاشة AI.
@@ -59,6 +69,15 @@ bridge/            جسر Laravel PHP
 installer/         NSIS
 docs/              الوثائق
 ```
+
+## الاختبارات وCI
+
+```bash
+npm test           # اختبارات Node
+npm run test:e2e   # Playwright + Chromium
+```
+
+يشغّل GitHub Actions على Node 22: `npm ci`، الاختبارات، E2E، `npm audit --omit=dev`، وفحص صياغة JavaScript. يفتح Dependabot تحديثات أسبوعية للتبعيات وGitHub Actions.
 
 ## الأمان
 

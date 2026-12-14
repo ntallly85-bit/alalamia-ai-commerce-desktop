@@ -1,45 +1,91 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const AdmZip = require('adm-zip');
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
 
+// Parent tables first so restore respects foreign keys.
 const TABLES = [
-  'employees', 'customers', 'conversations', 'messages', 'channels', 'whatsapp_accounts',
-  'ai_providers', 'settings', 'store_knowledge', 'knowledge_documents', 'logs', 'tasks', 'backups', 'cart_sessions'
+  'employees',
+  'customers',
+  'channels',
+  'conversations',
+  'messages',
+  'whatsapp_accounts',
+  'ai_providers',
+  'settings',
+  'store_knowledge',
+  'knowledge_documents',
+  'logs',
+  'tasks',
+  'cart_sessions',
+  'ai_agents',
+  'ai_commands',
+  'ai_approvals',
+  'ai_automations',
+  'android_devices',
+  'android_device_push_tokens',
+  'android_sync_changes',
+  'android_sync_acks',
+  'android_write_idempotency',
+  'android_contacts',
+  'android_messages',
+  'android_calls',
+  'android_notifications'
 ];
+
+// Sessions are credentials, not data; schema_migrations is managed by the running app.
+const EXCLUDED_TABLES = ['backups', 'sessions', 'android_device_sessions', 'schema_migrations'];
+
+const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
 
 function createBackupService({ db, dataDir, logs, keep = 14 }) {
   const backupDir = path.join(dataDir, 'backups');
+  const columnCache = new Map();
   fs.mkdirSync(backupDir, { recursive: true });
 
   function createBackup(reason = 'manual') {
+    const createdAt = now();
     const snapshot = {
       format: 'alalamia-backup',
-      version: 1,
-      createdAt: now(),
+      version: 2,
+      createdAt,
       reason,
       tables: {}
     };
-    for (const table of TABLES) {
-      if (table === 'backups') continue;
-      snapshot.tables[table] = db.all(`SELECT * FROM ${table}`);
-    }
-    const filename = `alalamia-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    for (const table of TABLES) snapshot.tables[table] = db.all(`SELECT * FROM ${table}`);
+    const databaseBuffer = Buffer.from(JSON.stringify(snapshot, null, 2));
+    const manifest = {
+      format: 'alalamia-backup-manifest',
+      version: 2,
+      createdAt,
+      reason,
+      tables: Object.fromEntries(TABLES.map((table) => [table, snapshot.tables[table].length])),
+      excludedTables: EXCLUDED_TABLES,
+      sha256: sha256(databaseBuffer),
+      size: databaseBuffer.length
+    };
+    const zip = new AdmZip();
+    zip.addFile('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2)));
+    zip.addFile('database.json', databaseBuffer);
+    const filename = `alalamia-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
     const file = path.join(backupDir, filename);
-    fs.writeFileSync(file, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+    zip.writeZip(file);
+    fs.chmodSync(file, 0o600);
     const size = fs.statSync(file).size;
     db.run('INSERT INTO backups (filename, size, created_at) VALUES (?,?,?)', [filename, size, now()]);
     prune();
-    logs.info('backup', 'إنشاء نسخة احتياطية', { filename, size, reason });
-    return { filename, size, createdAt: snapshot.createdAt };
+    logs.info('backup', 'إنشاء نسخة احتياطية', { filename, size, sha256: manifest.sha256, reason });
+    return { filename, size, createdAt, sha256: manifest.sha256 };
   }
 
   function prune() {
     const rows = db.all('SELECT * FROM backups ORDER BY id DESC');
     rows.slice(Math.max(1, Number(keep) || 14)).forEach((row) => {
-      const file = path.join(backupDir, row.filename);
+      const file = path.join(backupDir, path.basename(row.filename));
       if (fs.existsSync(file)) fs.unlinkSync(file);
       db.run('DELETE FROM backups WHERE id = ?', [row.id]);
     });
@@ -51,34 +97,65 @@ function createBackupService({ db, dataDir, logs, keep = 14 }) {
     }));
   }
 
+  function readBackup(file) {
+    let zip;
+    try { zip = new AdmZip(file); } catch { throw badRequest('تعذر قراءة ملف النسخة الاحتياطية'); }
+    const manifestEntry = zip.getEntry('manifest.json');
+    const databaseEntry = zip.getEntry('database.json');
+    if (!manifestEntry || !databaseEntry) throw badRequest('النسخة الاحتياطية تفتقد manifest.json أو database.json');
+    let manifest;
+    try { manifest = JSON.parse(zip.readAsText('manifest.json')); } catch { throw badRequest('manifest.json غير صالح'); }
+    if (manifest.format !== 'alalamia-backup-manifest' || manifest.version !== 2) throw badRequest('صيغة manifest غير مدعومة');
+    const databaseBuffer = zip.readFile('database.json');
+    if (!databaseBuffer || sha256(databaseBuffer) !== manifest.sha256) throw badRequest('فشل التحقق من SHA-256 للنسخة الاحتياطية');
+    let snapshot;
+    try { snapshot = JSON.parse(databaseBuffer.toString('utf8')); } catch { throw badRequest('database.json غير صالح'); }
+    if (snapshot.format !== 'alalamia-backup' || snapshot.version !== 2) throw badRequest('صيغة النسخة غير مدعومة');
+    return { manifest, snapshot };
+  }
+
   function restoreBackup(filename) {
     const safeName = path.basename(String(filename));
     const file = path.join(backupDir, safeName);
     if (!fs.existsSync(file)) throw notFound('ملف النسخة الاحتياطية غير موجود');
-    const snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (snapshot.format !== 'alalamia-backup' || snapshot.version !== 1) throw badRequest('صيغة النسخة غير مدعومة');
-    db.transaction(() => {
-      for (const table of TABLES) {
-        if (table === 'backups') continue;
-        db.run(`DELETE FROM ${table}`);
-        const rows = snapshot.tables[table] || [];
-        for (const row of rows) insertRow(table, row);
-      }
-    });
-    logs.warn('backup', 'استعادة نسخة احتياطية', { filename: safeName });
-    return { restored: true, filename: safeName, createdAt: snapshot.createdAt };
+    const { manifest, snapshot } = readBackup(file);
+    db.run('PRAGMA foreign_keys = OFF');
+    try {
+      db.transaction(() => {
+        for (const table of [...TABLES].reverse()) db.run(`DELETE FROM ${table}`);
+        for (const table of ['sessions', 'android_device_sessions']) db.run(`DELETE FROM ${table}`);
+        for (const table of TABLES) {
+          const rows = Array.isArray(snapshot.tables?.[table]) ? snapshot.tables[table] : [];
+          for (const row of rows) insertRow(table, row);
+        }
+      });
+    } finally {
+      db.run('PRAGMA foreign_keys = ON');
+    }
+    logs.warn('backup', 'استعادة نسخة احتياطية', { filename: safeName, sha256: manifest.sha256 });
+    return { restored: true, filename: safeName, createdAt: snapshot.createdAt, sha256: manifest.sha256 };
+  }
+
+  function columnsFor(table) {
+    if (!columnCache.has(table)) {
+      columnCache.set(table, db.all(`PRAGMA table_info(${table})`).map((column) => column.name));
+    }
+    return columnCache.get(table);
   }
 
   function insertRow(table, row) {
-    const columns = Object.keys(row);
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return;
+    const allowed = new Set(columnsFor(table));
+    const columns = Object.keys(row).filter((column) => allowed.has(column));
+    if (!columns.length) return;
     const placeholders = columns.map(() => '?').join(',');
-    db.run(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${placeholders})`, columns.map((c) => row[c]));
+    db.run(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${placeholders})`, columns.map((column) => row[column]));
   }
 
   function deleteBackup(id) {
     const row = db.get('SELECT * FROM backups WHERE id = ?', [id]);
     if (!row) throw notFound('النسخة غير موجودة');
-    const file = path.join(backupDir, row.filename);
+    const file = path.join(backupDir, path.basename(row.filename));
     if (fs.existsSync(file)) fs.unlinkSync(file);
     db.run('DELETE FROM backups WHERE id = ?', [id]);
   }

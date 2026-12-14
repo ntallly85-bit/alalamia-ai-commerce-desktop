@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { version: APP_VERSION } = require('../../package.json');
 
 function deepMerge(base, extra) {
   if (!extra || typeof extra !== 'object') return base;
@@ -27,6 +28,13 @@ function loadConfig({ dataDir, defaultsPath }) {
     fs.writeFileSync(localFile, JSON.stringify(defaults, null, 2));
   }
   const merged = deepMerge(defaults, local);
+  if (local.server?.host === '0.0.0.0' && merged.server?.host === '0.0.0.0') {
+    local.server.host = '127.0.0.1';
+    fs.writeFileSync(localFile, JSON.stringify(local, null, 2));
+    merged.server.host = '127.0.0.1';
+    merged.__hostMigrated = true;
+  }
+  merged.app = { ...(merged.app || {}), version: APP_VERSION };
   merged.__localFile = localFile;
   return merged;
 }

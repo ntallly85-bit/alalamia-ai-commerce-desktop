@@ -179,7 +179,8 @@ test('TOTP setup encrypts secret and protects login until valid code is supplied
   const key = Buffer.alloc(32, 9);
   const auth = createAuthService({ db, config, logs, events, key });
   const employee = db.get("SELECT id FROM employees WHERE username = 'admin'");
-  const setupResult = auth.setupTotp(employee.id);
+  assert.throws(() => auth.setupTotp(employee.id, 'wrong-password'), /كلمة المرور/);
+  const setupResult = auth.setupTotp(employee.id, 'AdminPass1!');
   assert.match(setupResult.secret, /^[A-Z2-7]+$/);
   assert.match(db.get('SELECT totp_secret FROM employees WHERE id = ?', [employee.id]).totp_secret, /^v1:/);
   const code = security.totpCode(setupResult.secret);

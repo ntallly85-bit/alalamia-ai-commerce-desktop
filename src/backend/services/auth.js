@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { now } = require('../db');
 const security = require('../security');
 const { roleHasPermission, permissionsForRole } = require('../../shared/permissions');
@@ -19,8 +21,17 @@ function publicEmployee(row) {
   };
 }
 
-function createAuthService({ db, config, logs, events, key }) {
+function createAuthService({ db, config, logs, events, key, dataDir }) {
   const sessionHours = config.server.sessionHours || 12;
+
+  function clearInitialPasswordFile() {
+    if (!dataDir) return;
+    try {
+      fs.rmSync(path.join(dataDir, 'INITIAL_ADMIN_PASSWORD.txt'), { force: true });
+    } catch (error) {
+      logs?.warn('auth', 'تعذر حذف ملف كلمة المرور الأولية', { error: error.message });
+    }
+  }
 
   function login(username, password, meta = {}) {
     if (!username || !password) throw badRequest('اسم المستخدم وكلمة المرور مطلوبان');
@@ -39,6 +50,7 @@ function createAuthService({ db, config, logs, events, key }) {
       [employee.id, security.sha256(token), now(), expiresAt, now()]
     );
     db.run('UPDATE employees SET last_login_at = ? WHERE id = ?', [now(), employee.id]);
+    clearInitialPasswordFile();
     logs?.info('auth', 'تسجيل دخول ناجح', { employeeId: employee.id });
     events?.emit('auth.login', { employeeId: employee.id });
     return { token, expiresAt, user: publicEmployee(employee) };
@@ -83,6 +95,7 @@ function createAuthService({ db, config, logs, events, key }) {
     }
     db.run('UPDATE employees SET password_hash = ? WHERE id = ?', [security.hashPassword(newPassword), employeeId]);
     db.run('DELETE FROM sessions WHERE employee_id = ?', [employeeId]);
+    clearInitialPasswordFile();
     logs?.info('auth', 'تم تغيير كلمة المرور', { employeeId });
   }
 
@@ -103,10 +116,13 @@ function createAuthService({ db, config, logs, events, key }) {
     return { enabled: !!employee.totp_enabled };
   }
 
-  function setupTotp(employeeId) {
+  function setupTotp(employeeId, password) {
+    const employee = db.get('SELECT username, password_hash FROM employees WHERE id = ?', [employeeId]);
+    if (!employee || !security.verifyPassword(password || '', employee.password_hash)) {
+      throw new AppError(ERROR_CODES.VALIDATION, 'كلمة المرور الحالية غير صحيحة', 400);
+    }
     const secret = security.generateTotpSecret();
     db.run('UPDATE employees SET totp_secret = ?, totp_enabled = 0 WHERE id = ?', [encryptTotp(secret), employeeId]);
-    const employee = db.get('SELECT username FROM employees WHERE id = ?', [employeeId]);
     logs?.info('auth', 'إنشاء إعداد مصادقة ثنائية', { employeeId });
     return { secret, issuer: 'Alalamia AI Commerce System', account: employee.username };
   }
