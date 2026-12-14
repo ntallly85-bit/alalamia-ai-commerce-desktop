@@ -350,3 +350,29 @@ test('classification exposes intent, period and the read/write policy split', ()
   assert.equal(policyWrite.type, 'price_policy');
   assert.equal(policyWrite.approval, true);
 });
+
+test('numeric parameters (result limit and custom days) are extracted and used', async (t) => {
+  const { app } = await createBackend(t);
+  const many = Array.from({ length: 10 }, (_, index) => ({
+    id: index + 1,
+    name: `منتج ${index + 1}`,
+    price: 1000 + index,
+    currency: 'YER',
+    current_stock: 5
+  }));
+  app.services.store.listOffers = async ({ limit }) => ({ products: many.slice(0, limit) });
+  app.services.store.listCategories = async () => ({ categories: [] });
+  app.services.store.searchProducts = async () => ({ products: [] });
+
+  const understood = await app.services.commandCenter.understand('اعرض أفضل 3 منتجات');
+  assert.equal(understood.intent, 'top_products');
+  assert.equal(understood.limit, 3);
+
+  const products = await app.services.commandCenter.submit({ text: 'اعرض أفضل 3 منتجات', employeeId: 1 });
+  assert.equal(products.result.data.total, 3);
+
+  const sales = await app.services.commandCenter.submit({ text: 'حلل مبيعات آخر 3 أيام', employeeId: 1 });
+  assert.equal(sales.intent, 'sales_analysis');
+  assert.equal(sales.result.data.period.days, 3);
+});
+

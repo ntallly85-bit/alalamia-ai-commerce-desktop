@@ -37,13 +37,29 @@ const PERIODS = [
 ];
 
 function extractPeriod(text) {
-  const normalized = normalizeArabic(text);
+  const normalized = normalizeArabic(normalizeDigits(text));
   for (const period of PERIODS) {
     if (period.patterns.some((pattern) => pattern.test(normalized))) {
       return { key: period.key, days: period.days, label: period.label };
     }
   }
+  const match = normalized.match(/(?:اخر|خلال|في|من|عن)\s*(\d{1,2})\s*(?:يوم|ايام)/)
+    || normalized.match(/(\d{1,2})\s*(?:يوم|ايام)/);
+  if (match) {
+    const days = Math.min(90, Math.max(1, Number(match[1])));
+    return { key: `days_${days}`, days, label: `آخر ${days} يوم` };
+  }
   return null;
+}
+
+function extractLimit(text) {
+  const normalized = normalizeArabic(normalizeDigits(text));
+  const match = normalized.match(/(\d{1,2})\s*(?:منتج|منتجات|صنف|اصناف|عناصر)/)
+    || normalized.match(/(?:افضل|اكثر|اعلي|احسن|اول)\s*(\d{1,2})/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 1) return null;
+  return Math.min(20, value);
 }
 
 const PLAN = {
@@ -147,7 +163,7 @@ const SCORERS = {
   },
   weekly_report(text) {
     const explicitWeek = hasAny(text, ['اسبوع', '7 ايام', 'سبعه ايام', 'weekly'])
-      || (text.includes('ايام') && hasAny(text, ['الماضيه', 'الاخيره', 'السابقه', 'اخر']));
+      || (text.includes('ايام') && hasAny(text, ['الماضيه', 'الاخيره', 'السابقه']));
     if (!explicitWeek) return 0;
     let score = 3;
     if (hasAny(text, ['تقرير', 'ملخص', 'احصائيات', 'اداء', 'مبيعات', 'اعطني', 'اعرض'])) score += 1;
@@ -243,6 +259,7 @@ function classifyCommand(text) {
   let [bestIntent, bestScore] = ranked[0];
   let [secondIntent, secondScore] = ranked[1] || ['unsupported', 0];
   const period = extractPeriod(value);
+  const limit = extractLimit(value);
 
   // An explicit "week" always outranks the generic sales analysis.
   if (bestIntent === 'sales_analysis' && (scores.weekly_report || 0) >= MIN_SCORE.weekly_report) {
@@ -258,24 +275,24 @@ function classifyCommand(text) {
       return {
         type: 'needs_clarification', ...INTENT_META.unsupported, label: 'يحتاج إلى توضيح', text: value,
         clarification: 'هل تقصد إيقاف الرد التلقائي للمساعد في المحادثات المفتوحة؟',
-        confidence: 0.3, scores, period
+        confidence: 0.3, scores, period, limit
       };
     }
     if (bestScore > 0 && bestIntent === 'price_policy') {
       return {
         type: 'needs_clarification', ...INTENT_META.unsupported, label: 'يحتاج إلى توضيح', text: value,
         clarification: 'هل تريد عرض سياسة الأسعار الحالية أم تعديلها؟',
-        confidence: 0.3, scores, period
+        confidence: 0.3, scores, period, limit
       };
     }
     if (hasAny(normalized, ['اعرض', 'اعطني', 'اريد', 'ابغى', 'ساعدني', 'نفذ', 'سوي', 'جهز', 'حلل', 'راجع', 'شوف'])) {
       return {
         type: 'needs_clarification', ...INTENT_META.unsupported, label: 'يحتاج إلى توضيح', text: value,
         clarification: 'ماذا تريد تحديدًا؟ أمثلة: تحليل مبيعات اليوم، أكثر المنتجات مبيعًا، حالة النظام.',
-        confidence: 0.25, scores, period
+        confidence: 0.25, scores, period, limit
       };
     }
-    return { type: 'unsupported', ...INTENT_META.unsupported, text: value, confidence: 0.2, scores, period };
+    return { type: 'unsupported', ...INTENT_META.unsupported, text: value, confidence: 0.2, scores, period, limit };
   }
 
   const competing = secondIntent !== 'unsupported'
@@ -286,7 +303,7 @@ function classifyCommand(text) {
     return {
       type: 'needs_clarification', ...INTENT_META.unsupported, label: 'يحتاج إلى توضيح', text: value,
       clarification: `هل تقصد «${INTENT_META[bestIntent].label}» أم «${INTENT_META[secondIntent].label}»؟`,
-      confidence: 0.4, scores, period, options: [bestIntent, secondIntent]
+      confidence: 0.4, scores, period, limit, options: [bestIntent, secondIntent]
     };
   }
 
@@ -304,7 +321,8 @@ function classifyCommand(text) {
     text: value,
     confidence: Math.round(Math.min(0.95, 0.5 + bestScore * 0.08) * 100) / 100,
     scores,
-    period
+    period,
+    limit
   };
 }
 
@@ -432,7 +450,7 @@ function normalizePeriod(value) {
 function modelPrompt() {
   return `أنت محلل نوايا لمركز أوامر إداري عربي. لا تنفذ شيئًا ولا تستدع أدوات.
 أعد JSON فقط بهذا الشكل:
-{"intent":"<one>","confidence":0.0,"period":"today|week|month|none","needs_clarification":false}
+{"intent":"<one>","confidence":0.0,"period":"today|week|month|<عدد الأيام>|none","needs_clarification":false}
 القيم المسموحة لـ intent:
 - sales_analysis: تحليل/ملخص/كيف كانت المبيعات أو الأداء
 - weekly_report: تقرير أو أداء الأسبوع/7 أيام
@@ -458,6 +476,7 @@ module.exports = {
   isPolicyMutation,
   normalizeDigits,
   extractPeriod,
+  extractLimit,
   classifyCommand,
   canonicalIntent,
   parseModelOutput,

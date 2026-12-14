@@ -207,6 +207,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
       clarification: intent.clarification || null,
       period: intent.period || null,
       days: intent.period?.days || null,
+      limit: intent.limit || null,
       approval: intent.approval === true,
       notice: intent.notice || null
     };
@@ -245,16 +246,17 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     };
   }
 
-  async function topProductsResult() {
+  async function topProductsResult(requestedLimit) {
+    const max = Math.min(20, Math.max(1, Number(requestedLimit) || 10));
     const collected = [];
     for (const type of ['featured', 'flash', 'offers']) {
       try {
-        const result = await store.listOffers({ type, limit: 8 });
+        const result = await store.listOffers({ type, limit: max });
         if (result?.products?.length) collected.push(...result.products);
       } catch (error) {
         logs.warn('ai_command', 'تعذر جلب عروض المتجر', { type, error: error.message });
       }
-      if (collected.length >= 8) break;
+      if (collected.length >= max) break;
     }
     if (!collected.length) {
       let categories = [];
@@ -265,13 +267,13 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
         if (!name) continue;
         for (const query of [name, name.split(' ')[0]]) {
           try {
-            const result = await store.searchProducts({ query, sort: 'popularity', limit: 5 });
+            const result = await store.searchProducts({ query, sort: 'popularity', limit: max });
             if (result?.products?.length) { collected.push(...result.products); break; }
           } catch (error) {
             logs.warn('ai_command', 'تعذر جلب منتجات القسم', { category: name, error: error.message });
           }
         }
-        if (collected.length >= 8) break;
+        if (collected.length >= max) break;
       }
     }
     const seen = new Set();
@@ -280,7 +282,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
       if (!id || seen.has(id)) return false;
       seen.add(id);
       return true;
-    }).slice(0, 10);
+    }).slice(0, max);
     if (!products.length) {
       return {
         summary: 'فهمت طلبك لأفضل المنتجات، لكن المتجر لم يُرجع بيانات منتجات أو مبيعات الآن.',
@@ -372,7 +374,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     const days = intent.period?.days || (intent.type === 'weekly_report' ? 7 : 1);
     if (intent.type === 'sales_analysis') return activityResult(intent, days, 'تحليل المبيعات');
     if (intent.type === 'weekly_report') return activityResult(intent, 7, 'تقرير أداء المتجر');
-    if (intent.type === 'top_products') return topProductsResult();
+    if (intent.type === 'top_products') return topProductsResult(intent.limit);
     if (intent.type === 'unanswered_messages') return unansweredResult();
     if (intent.type === 'agents_review') return agentsReviewResult();
     if (intent.type === 'system_status') return systemStatusResult();
@@ -391,6 +393,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
       confidence: intent.confidence ?? null,
       intent: intent.type,
       period: intent.period || null,
+      limit: intent.limit || null,
       notice: intent.notice || null
     };
     if (intent.type === 'needs_clarification') {
