@@ -47,7 +47,7 @@ async function start({ dataDir, port } = {}) {
   };
 
   const tasks = createTaskService({ db, logs });
-  const auth = createAuthService({ db, config, logs, events, key });
+  const auth = createAuthService({ db, config, logs, events, key, dataDir: resolvedDataDir });
   const admin = createAdminService({ db, config, key, logs, events });
   const sync = createSyncService({ db });
   const messaging = createMessagingService({ db, logs, events, sync });
@@ -106,7 +106,7 @@ async function start({ dataDir, port } = {}) {
   const background = createBackground({ config, services, logs });
   services.background = background;
 
-  const listenPort = Number(port || process.env.ALALAMIA_PORT || config.server.port);
+  const listenPort = Number(port ?? process.env.ALALAMIA_PORT ?? config.server.port);
   const listenHost = process.env.ALALAMIA_HOST || config.server.host;
   const address = await api.listen(listenPort, listenHost);
   background.start();

@@ -10,7 +10,7 @@
 - تشفير أسرار الإعدادات محليًا باستخدام AES-256-GCM ومفتاح الجهاز.
 - صلاحيات مركزية في Backend لكل route، مع أدوار المدير والمشرف وخدمة العملاء والمبيعات والمتابعة.
 - HMAC للجسر مع نافذة زمنية وnonce/replay protection وrate limiting وidempotency.
-- تحقق توقيع WhatsApp Cloud webhook عند وجود `appSecret`.
+- يفرض WhatsApp Cloud webhook وجود `appSecret` ويرفض الطلب بدونه (fail-closed)، ثم يتحقق من `X-Hub-Signature-256` بمقارنة timing-safe.
 - استعلامات SQLite بمعاملات parameterized وعدم إدخال قيم المستخدم مباشرة في SQL.
 - منع تكرار رسائل القنوات باستخدام `providerMessageId`.
 - تنقيح كلمات المرور والرموز وAuthorization وAPI keys وsession data قبل حفظ السجلات أو طباعتها.

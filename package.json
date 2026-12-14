@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "sql.js": "1.13.0",
-    "ws": "8.18.0"
+    "ws": "8.23.2"
   },
   "devDependencies": {
     "@electron/packager": "18.3.6",

@@ -2,7 +2,6 @@
 
 const http = require('http');
 const dgram = require('dgram');
-const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
@@ -11,6 +10,15 @@ const { PERMISSIONS } = require('../shared/permissions');
 const { AppError, ERROR_CODES, badRequest, unauthorized, notFound } = require('../shared/errors');
 const { APP_VERSION } = require('../shared/constants');
 const { validateAttachment } = require('../shared/attachments');
+const { createRateLimiter } = require('./rate-limit');
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+};
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -30,6 +38,12 @@ function createApiServer({ config, db, services, logs, events }) {
 
   const routes = [];
   const route = (method, pattern, permission, handler) => routes.push({ method, pattern, permission, handler });
+  const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, blockMs: 15 * 60 * 1000 });
+  const loginIpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, blockMs: 15 * 60 * 1000 });
+  const registerLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30, blockMs: 60 * 60 * 1000 });
+  const deviceAuthLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, blockMs: 15 * 60 * 1000 });
+
+  const remoteKey = (req, suffix = '') => `${req.socket.remoteAddress || 'unknown'}:${suffix}`;
 
   route('GET', /^\/health$/, null, () => ({
     status: 'ok',
@@ -40,7 +54,12 @@ function createApiServer({ config, db, services, logs, events }) {
   }));
 
   route('POST', /^\/api\/auth\/login$/, null, ({ body, req }) => {
-    return services.auth.login(body.username, body.password, { ip: req.socket.remoteAddress, totpCode: body.totpCode });
+    const key = remoteKey(req, String(body.username || '').trim().toLowerCase());
+    loginIpLimiter.consume(remoteKey(req));
+    loginLimiter.consume(key);
+    const result = services.auth.login(body.username, body.password, { ip: req.socket.remoteAddress, totpCode: body.totpCode });
+    loginLimiter.reset(key);
+    return result;
   });
   route('POST', /^\/api\/auth\/logout$/, null, ({ employee, token }) => {
     services.auth.logout(token);
@@ -57,8 +76,17 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/auth\/totp\/enable$/, null, ({ employee, body }) => services.auth.enableTotp(employee.id, body.code));
   route('POST', /^\/api\/auth\/totp\/disable$/, null, ({ employee, body }) => services.auth.disableTotp(employee.id, body.code, body.password));
 
-  route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body }) => services.devices.register(body));
-  route('POST', /^\/api\/v1\/android\/devices\/authenticate$/, null, ({ body }) => services.deviceAuth.authenticate(body.deviceUuid || body.device_uuid, body.credential));
+  route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body, req }) => {
+    registerLimiter.consume(remoteKey(req));
+    return services.devices.register(body);
+  });
+  route('POST', /^\/api\/v1\/android\/devices\/authenticate$/, null, ({ body, req }) => {
+    const key = remoteKey(req, String(body.deviceUuid || body.device_uuid || '').trim());
+    deviceAuthLimiter.consume(key);
+    const result = services.deviceAuth.authenticate(body.deviceUuid || body.device_uuid, body.credential);
+    deviceAuthLimiter.reset(key);
+    return result;
+  });
   route('POST', /^\/api\/v1\/android\/devices\/heartbeat$/, null, ({ body, token }) => services.deviceAuth.heartbeat(token, body));
   route('POST', /^\/api\/v1\/android\/devices\/push-token$/, null, ({ body, deviceSession }) => services.pushTokens.register(deviceSession.deviceId, body.token));
   route('DELETE', /^\/api\/v1\/android\/devices\/push-token$/, null, ({ body, deviceSession }) => services.pushTokens.remove(deviceSession.deviceId, body.token));
@@ -218,6 +246,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/reports\/summary\.csv$/, PERMISSIONS.REPORTS_VIEW, ({ query, res }) => {
     const csv = services.admin.reportCsv(Math.min(90, Math.max(1, Number(query.days) || 7)));
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': 'attachment; filename="alalamia-report.csv"',
       'Cache-Control': 'no-store'
@@ -240,8 +269,8 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/webhooks\/whatsapp$/, null, ({ query, res }) => {
     const channel = findWhatsAppChannel(query.get('phone_number_id'));
     const challenge = query.get('hub.challenge') || '';
-    if (query.get('hub.mode') === 'subscribe' && channel && channel.config?.verifyToken === query.get('hub.verify_token')) {
-      res.writeHead(200, { 'Content-Type': 'text/plain' });
+    if (query.get('hub.mode') === 'subscribe' && services.channels.verifyVerifyToken(channel, query.get('hub.verify_token'))) {
+      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       res.end(challenge);
       return undefined;
     }
@@ -252,8 +281,11 @@ function createApiServer({ config, db, services, logs, events }) {
     const phoneNumberId = payload?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
     const channel = findWhatsAppChannel(phoneNumberId);
     if (!channel) throw notFound('القناة غير معروفة');
+    if (!channel.config?.appSecret) {
+      throw new AppError(ERROR_CODES.BRIDGE_CONFIG, 'قناة WhatsApp غير مهيأة بسر التطبيق (appSecret)', 503);
+    }
     const signature = req.headers['x-hub-signature-256'];
-    if (channel.config?.appSecret && !services.channels.verifyWebhookSignature(rawBody, signature, channel.config.appSecret)) {
+    if (!services.channels.verifyWebhookSignature(rawBody, signature, channel.config.appSecret)) {
       throw new AppError(ERROR_CODES.FORBIDDEN, 'توقيع Webhook غير صالح', 403);
     }
     const messages = services.channels.parseWhatsAppWebhook(payload);
@@ -267,8 +299,7 @@ function createApiServer({ config, db, services, logs, events }) {
   });
 
   function findWhatsAppChannel(phoneNumberId) {
-    if (!phoneNumberId) return null;
-    return services.channels.listChannels().find((c) => c.type === 'whatsapp_cloud' && c.config?.phoneNumberId === String(phoneNumberId)) || null;
+    return services.channels.findWhatsAppChannel(phoneNumberId);
   }
 
   function authenticate(req) {
@@ -360,19 +391,20 @@ function createApiServer({ config, db, services, logs, events }) {
 
   function sendJson(res, status, payload) {
     const data = JSON.stringify(payload);
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(data), 'Cache-Control': 'no-store' });
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(data), 'Cache-Control': 'no-store' });
     res.end(data);
   }
 
   function serveStatic(pathname, res) {
     const file = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-    const full = path.join(dashboardDir, file);
-    if (!full.startsWith(dashboardDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    const full = path.resolve(dashboardDir, file);
+    const relative = path.relative(dashboardDir, full);
+    if (relative.startsWith('..') || path.isAbsolute(relative) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('Not found');
     }
     const ext = path.extname(full);
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     return fs.createReadStream(full).pipe(res);
   }
 
@@ -384,16 +416,18 @@ function createApiServer({ config, db, services, logs, events }) {
     discoverySocket = dgram.createSocket('udp4');
     discoverySocket.on('message', (message, remote) => {
       if (message.toString('utf8').trim() !== 'ALALAMIA_DISCOVER_V1') return;
-      const interfaces = os.networkInterfaces();
-      const address = Object.values(interfaces).flat().find((item) => item && item.family === 'IPv4' && !item.internal)?.address;
-      if (!address) return;
-      const payload = Buffer.from(JSON.stringify({ service: 'alalamia-ai-commerce', version: 1, baseUrl: `http://${address}:${port}`, healthPath: '/health' }));
+      const payload = Buffer.from(JSON.stringify({ service: 'alalamia-ai-commerce', version: 1, baseUrl: `http://127.0.0.1:${port}`, healthPath: '/health' }));
       discoverySocket.send(payload, remote.port, remote.address);
     });
-    discoverySocket.bind(4712, '0.0.0.0');
+    discoverySocket.on('error', (error) => {
+      logs.warn('discovery', 'تعذر تشغيل اكتشاف UDP', { error: error.message });
+      try { discoverySocket?.close(); } catch { /* already closed */ }
+      discoverySocket = null;
+    });
+    discoverySocket.bind(4712, '127.0.0.1');
   }
 
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, perMessageDeflate: false });
   wss.on('connection', (ws, req) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -410,7 +444,7 @@ function createApiServer({ config, db, services, logs, events }) {
     }
   });
 
-  const deviceWss = new WebSocketServer({ server, path: '/ws/android' });
+  const deviceWss = new WebSocketServer({ server, path: '/ws/android', maxPayload: 64 * 1024, perMessageDeflate: false });
   deviceWss.on('connection', (ws, req) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -444,8 +478,19 @@ function createApiServer({ config, db, services, logs, events }) {
 
   return { server, wss, deviceWss, listen: (port, host) => new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, host, () => { startDiscovery(server.address().port); resolve(server.address()); });
-  }), close: () => { for (const ws of clients) ws.close(); for (const ws of deviceClients) ws.close(); wss.close(); deviceWss.close(); discoverySocket?.close(); server.close(); } };
+    server.listen(port, host, () => {
+      if (config.server.discoveryEnabled) startDiscovery(server.address().port);
+      resolve(server.address());
+    });
+  }), close: () => {
+    for (const ws of clients) ws.close();
+    for (const ws of deviceClients) ws.close();
+    wss.close();
+    deviceWss.close();
+    try { discoverySocket?.close(); } catch { /* already closed */ }
+    discoverySocket = null;
+    server.close();
+  } };
 }
 
 function readBody(req, maxBytes) {

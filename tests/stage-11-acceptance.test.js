@@ -66,8 +66,12 @@ test('stage 11: automatic registration, approval, disable and revoke invalidate 
   db.close();
 });
 
-test('stage 11: Android local/external connection and secret-protection invariants are present', () => {
+test('stage 11: Android local/external connection and secret-protection invariants are present', (t) => {
   const androidRoot = path.resolve(__dirname, '../../alalamia-ai-commerce-android');
+  if (!fs.existsSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/ConnectionManager.kt'))) {
+    t.skip('مستودع Android الشقيق غير موجود؛ يُشغَّل هذا الاختبار عند توفره');
+    return;
+  }
   const connection = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/ConnectionManager.kt'), 'utf8');
   const client = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/DeviceApiClient.kt'), 'utf8');
   const server = fs.readFileSync(path.join(__dirname, '../src/backend/server.js'), 'utf8');

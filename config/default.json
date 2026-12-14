@@ -7,11 +7,12 @@
     "minimizeToTray": true
   },
   "server": {
-    "host": "0.0.0.0",
+    "host": "127.0.0.1",
     "port": 4711,
     "sessionHours": 12,
     "deviceSessionMinutes": 30,
-    "maxBodyBytes": 1048576
+    "maxBodyBytes": 1048576,
+    "discoveryEnabled": false
   },
   "androidConnection": {
     "localBaseUrl": "http://127.0.0.1:4711",

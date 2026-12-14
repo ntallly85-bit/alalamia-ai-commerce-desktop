@@ -11,7 +11,7 @@
 | وصول غير مصرح لواجهة Windows | تغيير إعدادات/بيانات | ربط 127.0.0.1، مصادقة، صلاحيات لكل مسار، جلسات مُلغاة عند تغيير الدور |
 | اعتراض رابط checkout | فتح جلسة ضيف أخرى | توكن HMAC قصير العمر (ساعة واحدة) مرتبط بجلسة الضيف |
 | تسريب بيانات العميل عبر AI | إرسال بيانات لمزود خارجي | الافتراضي محلي/بدون مزود؛ لا يُرسل إلا سياق المحادثة اللازم |
-| حذف أو فساد قاعدة البيانات | فقدان المحادثات | حفظ ذري، نسخ احتياطي ZIP مع manifest وSHA-256 |
+| حذف أو فساد قاعدة البيانات | فقدان المحادثات | حفظ ذري، نسخ احتياطي محلي بصلاحية 0600 واحتفاظ قابل للضبط (التحقق SHA-256 مخطط) |
 
 ## الضوابط المطبقة
 
@@ -33,10 +33,14 @@
 - كلمة المرور: scrypt (`N=16384, r=8, p=1`) + ملح عشوائي 16 بايت.
 - الجلسات: توكن عشوائي 32 بايت، يُخزَّن SHA-256 فقط، صلاحية 12 ساعة، تحديث آخر استخدام.
 - CSRF غير مطلوب لأن الواجهة تستخدم `Authorization: Bearer` ولا كوكيز.
-- CSP: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: http://127.0.0.1:*; img-src 'self' data:`.
+- CSP: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
+- رؤوس أمان إضافية: `X-Content-Type-Options: nosniff`، `X-Frame-Options: DENY`، `Referrer-Policy: no-referrer`.
 - إعدادات المتجر والأسرار: AES-256-GCM بمفتاح 32 بايت في `data/.machine.key` بصلاحية 0600.
+- أسرار WhatsApp Cloud (`accessToken`, `appSecret`, `verifyToken`) تُخزَّن مشفرة داخل `channels.config` ولا تُعاد من API؛ تُعاد مؤشرات `hasAccessToken`/`hasAppSecret`/`hasVerifyToken` فقط.
 - السجلات: تنقيح `authorization`, `cookie`, `secret`, `password`, `token`, `signature`.
-- Webhook واتساب: تحقق `X-Hub-Signature-256` عند توفر `appSecret`.
+- Webhook واتساب: fail-closed؛ يرفض الطلب إذا لم يكن `appSecret` مضبوطًا، ويتحقق من `X-Hub-Signature-256` بمقارنة timing-safe.
+- حد معدل لمحاولات الدخول وتسجيل/مصادقة أجهزة Android.
+- ملف `INITIAL_ADMIN_PASSWORD.txt` يُحذف بعد أول تسجيل دخول ناجح أو تغيير كلمة المرور.
 - كل مسار API يعلن صلاحية (`conversations.read`, `settings.write`, ...) ويُفحص مركزيًا.
 
 ## ما لا يفعله النظام
@@ -45,7 +49,7 @@
 - لا ينفذ شراء أو دفعًا حقيقيًا.
 - لا يرسل حملات جماعية.
 - لا يستخدم خدمات مدفوعة تلقائيًا.
-- لا يفتح المنفذ المحلي على الشبكة (إلا خيار معاينة صريح في بيئة التطوير).
+- لا يفتح المنفذ المحلي على الشبكة افتراضيًا (`server.host=127.0.0.1`). فتحه للشبكة يتطلب اختيارًا صريحًا (`ALALAMIA_HOST=0.0.0.0`) مع HTTPS/جدار حماية/حد معدل.
 
 ## إدارة الأسرار
 
