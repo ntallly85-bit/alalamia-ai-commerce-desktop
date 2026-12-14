@@ -116,6 +116,7 @@ Authorization: Bearer <session-token>
 تم تنفيذ رفع بيانات الهاتف بجلسة الجهاز المعتمدة:
 
 - `POST /api/v1/android/data/batch` — دفعة من `contacts`, `messages`, `calls`, و`notifications` بحسب الأذونات والاختيارات المحلية.
+- كل نوع محدود بـ 500 عنصر لكل طلب، وحجم الطلب الأقصى 1MB. يجب على الهاتف تقسيم البيانات الكاملة إلى دفعات متعددة؛ الاستقبال idempotent حسب معرّف المصدر فلا تُنشأ تكرارات.
 - تحفظ السجلات بمعرّف مصدر فريد لكل جهاز، وتُحدّث السجلات السابقة بدل إنشاء تكرارات.
 - توفر اللوحة `GET /api/android/data/summary` و`GET /api/android/data/{contacts|messages|calls|notifications}` مع بحث وتصفية حسب الجهاز.
 

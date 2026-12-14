@@ -17,6 +17,7 @@ const { createDeviceService } = require('../src/backend/services/devices');
 const { createDeviceAuthService } = require('../src/backend/services/device-auth');
 const { createSyncService } = require('../src/backend/services/sync');
 const { createAndroidMessagesService } = require('../src/backend/services/android-messages');
+const { createAndroidDataService } = require('../src/backend/services/android-data');
 const { validateAttachment } = require('../src/shared/attachments');
 
 const config = { server: { sessionHours: 12, deviceSessionMinutes: 30 } };
@@ -119,6 +120,32 @@ test('Android manual approval issues a one-time, expiring pairing code', async (
   // A revoked device cannot be approved again.
   devices.revoke(pending.device.id, { id: 1 });
   assert.throws(() => devices.approve(pending.device.id, { id: 1 }), /مبطل/);
+  db.close();
+});
+
+test('Android data ingest rejects oversized batches and upserts chunked uploads', async () => {
+  const { db, logs, events } = await setup();
+  const androidData = createAndroidDataService({ db, logs, events });
+  const devices = createDeviceService({ db, logs, events, autoApprove: true });
+  const registered = devices.register({ deviceUuid: 'android-data-001', deviceName: 'هاتف البيانات' });
+  const session = { deviceId: registered.device.id };
+  const messages = (n, prefix) => Array.from({ length: n }, (_, i) => ({
+    messageId: `${prefix}-${i}`, address: '+966500000000', body: `نص ${i}`, messageType: '1', messageTimestamp: '1700000000000', readState: '1'
+  }));
+
+  // A single oversized array is rejected as a whole; the phone must chunk to <=500.
+  assert.throws(() => androidData.ingest(session, { messages: messages(501, 'a') }), /غير صالحة/);
+
+  const first = androidData.ingest(session, { messages: messages(200, 'b'), contacts: [{ contactId: 'c1', displayName: 'اسم', phoneNumber: '0500000000' }] });
+  assert.equal(first.messages, 200);
+  assert.equal(first.contacts, 1);
+  assert.equal(androidData.ingest(session, { messages: messages(200, 'c') }).messages, 200);
+
+  // Re-sending an identical chunk upserts instead of duplicating.
+  const again = androidData.ingest(session, { messages: messages(200, 'b') });
+  assert.equal(again.messages, 0);
+  assert.equal(again.duplicates, 200);
+  assert.equal(androidData.summary().totals.messages, 400);
   db.close();
 });
 
