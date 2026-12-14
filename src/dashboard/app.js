@@ -461,20 +461,21 @@ function deviceStatusLabel(device) {
   if (device.approvalStatus === 'pending') return 'بانتظار الموافقة';
   if (device.approvalStatus === 'revoked' || device.status === 'revoked') return 'مبطل';
   if (device.status === 'disabled') return 'معطّل';
+  if (device.keyFingerprint) return device.autoApproved ? 'نشط (تلقائي)' : 'نشط (مفتاح)';
   if (!device.paired) return 'بانتظار إدخال الكود';
   return 'نشط';
 }
 
 async function renderAndroidDevices() {
   const data = await api('/api/android/devices');
-  $('#content').innerHTML = `<div class="card"><div class="toolbar"><div><h3>أجهزة Android</h3><p class="muted small">التسجيل الأولي يظل بانتظار موافقة المدير. بعد الاعتماد يُعرض كود اقتران لمرة واحدة يُدخل في الهاتف. لا تُعرض اعتمادات الأجهزة الدائمة في القائمة.</p></div><button class="btn" id="refresh-android-devices">تحديث</button></div>
-    <div class="table-wrap"><table><thead><tr><th>الجهاز</th><th>المعرّف</th><th>الإصدار</th><th>الحالة</th><th>آخر اتصال</th><th></th></tr></thead><tbody>
-    ${data.items.map((device) => `<tr><td>${esc(device.deviceName)}</td><td dir="ltr" class="small">${esc(device.deviceUuid)}</td><td dir="ltr">${esc(device.appVersion || '—')}</td><td><span class="badge ${device.status === 'active' ? 'active' : 'inactive'}">${deviceStatusLabel(device)}</span></td><td>${fmt(device.lastSeenAt)}</td><td class="actions">
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><div><h3>أجهزة Android</h3><p class="muted small">الأجهزة على الشبكة المحلية تُسجَّل وتُعتمد تلقائيًا بمفتاح جهاز خاص (Zero-Touch). الأجهزة القادمة من شبكة غير موثوقة تبقى بانتظار الاعتماد ويُعرض لها كود اقتران. الإبطال يمنع إعادة التسجيل.</p></div><button class="btn" id="refresh-android-devices">تحديث</button></div>
+    <div class="table-wrap"><table><thead><tr><th>الجهاز</th><th>المعرّف</th><th>الإصدار</th><th>الحالة</th><th>بصمة المفتاح</th><th>آخر IP</th><th>آخر اتصال</th><th></th></tr></thead><tbody>
+    ${data.items.map((device) => `<tr><td>${esc(device.deviceName)}</td><td dir="ltr" class="small">${esc(device.deviceUuid)}</td><td dir="ltr">${esc(device.appVersion || '—')}</td><td><span class="badge ${device.status === 'active' ? 'active' : 'inactive'}">${deviceStatusLabel(device)}</span></td><td dir="ltr" class="small">${device.keyFingerprint ? `${esc(device.keyFingerprint.slice(0, 16))}…` : '—'}</td><td dir="ltr" class="small">${esc(device.lastIp || '—')}</td><td>${fmt(device.lastSeenAt)}</td><td class="actions">
       ${device.approvalStatus === 'pending' ? `<button class="btn sm primary" data-approve-device="${device.id}">اعتماد</button>` : ''}
-      ${device.approvalStatus === 'approved' && !device.paired ? `<button class="btn sm primary" data-pair-device="${device.id}">كود اقتران</button>` : ''}
+      ${device.approvalStatus === 'approved' && !device.paired && !device.keyFingerprint ? `<button class="btn sm primary" data-pair-device="${device.id}">كود اقتران</button>` : ''}
       ${device.status === 'active' ? `<button class="btn sm" data-disable-device="${device.id}">تعطيل</button>` : device.status === 'disabled' ? `<button class="btn sm" data-enable-device="${device.id}">تفعيل</button>` : ''}
       ${device.status !== 'revoked' ? `<button class="btn sm danger" data-revoke-device="${device.id}">إبطال</button>` : ''}
-    </td></tr>`).join('') || '<tr><td colspan="6" class="empty">لا توجد أجهزة مسجلة</td></tr>'}
+    </td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا توجد أجهزة مسجلة</td></tr>'}
     </tbody></table></div></div>`;
   $('#refresh-android-devices').onclick = () => renderAndroidDevices();
   const approveDevice = async (id) => {

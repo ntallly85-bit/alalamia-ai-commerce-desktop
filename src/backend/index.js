@@ -14,6 +14,7 @@ const { createBackupService, createTaskService } = require('./services/backup');
 const { createStoreService } = require('./services/store');
 const { createDeviceService } = require('./services/devices');
 const { createDeviceAuthService } = require('./services/device-auth');
+const { createDeviceProvisioningService } = require('./services/device-provisioning');
 const { createAndroidPushTokenService } = require('./services/android-push-tokens');
 const { createSyncService } = require('./services/sync');
 const { createAndroidMessagesService } = require('./services/android-messages');
@@ -54,6 +55,7 @@ async function start({ dataDir, port } = {}) {
   const channels = createChannelsService({ db, key, logs, events });
   const backup = createBackupService({ db, dataDir: resolvedDataDir, logs, keep: config.maintenance.backupKeep });
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });
+  const provisioning = createDeviceProvisioningService({ db, config, logs, events });
   const pushTokens = createAndroidPushTokenService({ db, logs, events });
 
   const bridge = new BridgeClient({
@@ -74,6 +76,7 @@ async function start({ dataDir, port } = {}) {
 
   const services = {
     db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, devices, agent, commandCenter, automation,
+    provisioning,
     channelManager,
     bridgeStatus() {
       const connection = admin.getConnectionSettings();

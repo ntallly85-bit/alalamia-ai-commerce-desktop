@@ -365,6 +365,28 @@ const MIGRATIONS = [
     ALTER TABLE android_devices ADD COLUMN pairing_code_hash TEXT;
     ALTER TABLE android_devices ADD COLUMN pairing_expires_at TEXT;
   ` }
+  ,{ version: 13, name: 'android-zero-touch-provisioning', sql: `
+    ALTER TABLE android_devices ADD COLUMN device_key_algorithm TEXT;
+    ALTER TABLE android_devices ADD COLUMN device_key_fingerprint TEXT;
+    ALTER TABLE android_devices ADD COLUMN auto_approved INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE android_devices ADD COLUMN provisioned_at TEXT;
+    ALTER TABLE android_devices ADD COLUMN last_ip TEXT;
+    ALTER TABLE android_devices ADD COLUMN refresh_token_hash TEXT;
+    ALTER TABLE android_devices ADD COLUMN refresh_expires_at TEXT;
+    ALTER TABLE android_devices ADD COLUMN scopes TEXT NOT NULL DEFAULT 'device';
+    CREATE INDEX IF NOT EXISTS idx_android_devices_key_fingerprint ON android_devices(device_key_fingerprint);
+    CREATE TABLE IF NOT EXISTS android_device_challenges (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      nonce_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_device_challenges_nonce ON android_device_challenges(nonce_hash);
+    CREATE INDEX IF NOT EXISTS idx_android_device_challenges_expiry ON android_device_challenges(expires_at);
+  ` }
 ];
 
 class Database {

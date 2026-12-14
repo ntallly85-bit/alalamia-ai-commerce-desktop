@@ -58,6 +58,9 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/auth\/totp\/disable$/, null, ({ employee, body }) => services.auth.disableTotp(employee.id, body.code, body.password));
 
   route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body }) => services.devices.register(body));
+  route('POST', /^\/api\/v1\/android\/provision$/, null, ({ body, req }) => services.provisioning.provision(body, services.provisioning.resolveClient(req)));
+  route('POST', /^\/api\/v1\/android\/devices\/challenge$/, null, ({ body }) => services.provisioning.challenge(body));
+  route('POST', /^\/api\/v1\/android\/devices\/refresh$/, null, ({ body }) => services.provisioning.refresh(body));
   route('POST', /^\/api\/v1\/android\/devices\/pair$/, null, ({ body }) => services.devices.pair(body.deviceUuid || body.device_uuid, body.pairingCode || body.pairing_code));
   route('POST', /^\/api\/v1\/android\/devices\/authenticate$/, null, ({ body }) => services.deviceAuth.authenticate(body.deviceUuid || body.device_uuid, body.credential));
   route('POST', /^\/api\/v1\/android\/devices\/heartbeat$/, null, ({ body, token }) => services.deviceAuth.heartbeat(token, body));
@@ -314,7 +317,7 @@ function createApiServer({ config, db, services, logs, events }) {
         let employee = null;
         let deviceSession = null;
         let token = null;
-        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname === '/api/v1/android/devices/pair' || url.pathname === '/api/v1/android/devices/authenticate' || url.pathname.startsWith('/webhooks/');
+        const isPublic = url.pathname === '/health' || url.pathname === '/api/auth/login' || url.pathname === '/api/v1/android/devices/register' || url.pathname === '/api/v1/android/provision' || url.pathname === '/api/v1/android/devices/challenge' || url.pathname === '/api/v1/android/devices/refresh' || url.pathname === '/api/v1/android/devices/pair' || url.pathname === '/api/v1/android/devices/authenticate' || url.pathname.startsWith('/webhooks/');
         const isDeviceSessionRoute = url.pathname === '/api/v1/android/devices/heartbeat'
           || url.pathname === '/api/v1/android/devices/push-token'
           || url.pathname === '/api/v1/android/sync'
@@ -386,9 +389,23 @@ function createApiServer({ config, db, services, logs, events }) {
     discoverySocket.on('message', (message, remote) => {
       if (message.toString('utf8').trim() !== 'ALALAMIA_DISCOVER_V1') return;
       const interfaces = os.networkInterfaces();
-      const address = Object.values(interfaces).flat().find((item) => item && item.family === 'IPv4' && !item.internal)?.address;
+      const addresses = Object.values(interfaces).flat()
+        .filter((item) => item && item.family === 'IPv4' && !item.internal)
+        .map((item) => item.address);
+      const address = addresses[0];
       if (!address) return;
-      const payload = Buffer.from(JSON.stringify({ service: 'alalamia-ai-commerce', version: 1, baseUrl: `http://${address}:${port}`, healthPath: '/health' }));
+      const payload = Buffer.from(JSON.stringify({
+        service: 'alalamia-ai-commerce',
+        version: 1,
+        baseUrl: `http://${address}:${port}`,
+        baseUrls: addresses.map((item) => `http://${item}:${port}`),
+        healthPath: '/health',
+        provisionPath: '/api/v1/android/provision',
+        challengePath: '/api/v1/android/devices/challenge',
+        refreshPath: '/api/v1/android/devices/refresh',
+        externalBaseUrl: config.androidConnection?.externalBaseUrl || null,
+        zeroTouch: config.androidConnection?.zeroTouch?.enabled !== false
+      }));
       discoverySocket.send(payload, remote.port, remote.address);
     });
     discoverySocket.bind(4712, '0.0.0.0');

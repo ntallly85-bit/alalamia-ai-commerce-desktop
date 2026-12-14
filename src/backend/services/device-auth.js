@@ -74,7 +74,7 @@ function createDeviceAuthService({ db, config, logs, events }) {
       db.run('DELETE FROM android_device_sessions WHERE id = ?', [row.session_id]);
       throw unauthorized('انتهت صلاحية جلسة الجهاز');
     }
-    if (row.status !== 'active' || row.approval_status !== 'approved' || !row.credential_hash) {
+    if (row.status !== 'active' || row.approval_status !== 'approved' || (!row.credential_hash && !row.device_key_fingerprint)) {
       db.run('DELETE FROM android_device_sessions WHERE id = ?', [row.session_id]);
       throw unauthorized('الجهاز معطل أو مبطل');
     }

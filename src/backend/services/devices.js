@@ -35,6 +35,12 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
       status: row.status,
       approvalStatus: row.approval_status,
       paired: Boolean(row.credential_hash),
+      autoApproved: Boolean(row.auto_approved),
+      keyFingerprint: row.device_key_fingerprint,
+      keyAlgorithm: row.device_key_algorithm,
+      lastIp: row.last_ip,
+      provisionedAt: row.provisioned_at,
+      scopes: row.scopes ? String(row.scopes).split(',').filter(Boolean) : [],
       pairingExpiresAt: row.pairing_expires_at,
       registeredAt: row.registered_at,
       lastSeenAt: row.last_seen_at,
@@ -178,8 +184,9 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
   function revoke(id, actor) {
     const row = getRow(id);
     const updatedAt = now();
-    db.run('UPDATE android_devices SET status=?, approval_status=?, credential_hash=NULL, revoked_at=?, updated_at=? WHERE id=?',
+    db.run('UPDATE android_devices SET status=?, approval_status=?, credential_hash=NULL, refresh_token_hash=NULL, refresh_expires_at=NULL, revoked_at=?, updated_at=? WHERE id=?',
       ['revoked', 'revoked', updatedAt, updatedAt, row.id]);
+    db.run('DELETE FROM android_device_challenges WHERE device_id = ?', [row.id]);
     deviceAuth?.revokeSessions(row.id);
     pushTokens?.removeForDevice(row.id);
     const updated = getRow(row.id);

@@ -22,7 +22,18 @@
     "allowHttpLocal": true,
     "timeoutMs": 5000,
     "maxAttempts": 3,
-    "profile": "termux"
+    "profile": "termux",
+    "zeroTouch": {
+      "enabled": true,
+      "mode": "auto-lan",
+      "trustProxy": false,
+      "trustedProxies": ["127.0.0.1", "::1"],
+      "maxDevicesPerIp": 5,
+      "registrationsPerHourPerIp": 20,
+      "accessTokenMinutes": 60,
+      "refreshTokenDays": 90,
+      "challengeSeconds": 60
+    }
   },
   "store": {
     "baseUrl": "https://alalamia.shop/ai-agent-bridge.php",
