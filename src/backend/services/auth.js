@@ -116,10 +116,13 @@ function createAuthService({ db, config, logs, events, key, dataDir }) {
     return { enabled: !!employee.totp_enabled };
   }
 
-  function setupTotp(employeeId) {
+  function setupTotp(employeeId, password) {
+    const employee = db.get('SELECT username, password_hash FROM employees WHERE id = ?', [employeeId]);
+    if (!employee || !security.verifyPassword(password || '', employee.password_hash)) {
+      throw new AppError(ERROR_CODES.VALIDATION, 'كلمة المرور الحالية غير صحيحة', 400);
+    }
     const secret = security.generateTotpSecret();
     db.run('UPDATE employees SET totp_secret = ?, totp_enabled = 0 WHERE id = ?', [encryptTotp(secret), employeeId]);
-    const employee = db.get('SELECT username FROM employees WHERE id = ?', [employeeId]);
     logs?.info('auth', 'إنشاء إعداد مصادقة ثنائية', { employeeId });
     return { secret, issuer: 'Alalamia AI Commerce System', account: employee.username };
   }

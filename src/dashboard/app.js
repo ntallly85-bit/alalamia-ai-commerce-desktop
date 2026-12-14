@@ -90,6 +90,23 @@ function modal(title, body, onSubmit, { wide = false } = {}) {
 
 function closeModal() { $('#modal-root').innerHTML = ''; }
 
+function askPassword(title) {
+  return new Promise((resolve) => {
+    modal(title, '<label class="field">كلمة المرور الحالية<input name="password" type="password" autocomplete="current-password" required></label>',
+      async (data) => resolve(data.password || ''));
+    $('#modal-cancel').addEventListener('click', () => resolve(''), { once: true });
+  });
+}
+
+function askTotpCode(secret) {
+  return new Promise((resolve) => {
+    modal('تفعيل المصادقة الثنائية', `<div class="note">أضف هذا السر إلى تطبيق Authenticator ثم أدخل الرمز الحالي:<br><code dir="ltr" style="word-break:break-all">${esc(secret)}</code></div>
+      <label class="field">الرمز الحالي<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>`,
+      async (data) => resolve(data.code || ''));
+    $('#modal-cancel').addEventListener('click', () => resolve(''), { once: true });
+  });
+}
+
 /* ----------------------------- auth ----------------------------- */
 
 $('#login-form').onsubmit = async (event) => {
@@ -998,9 +1015,11 @@ async function renderSettings() {
     catch (error) { toast(error.message, 'error'); }
   };
   $('#setup-totp')?.addEventListener('click', async () => {
+    const password = await askPassword('تأكيد إعداد المصادقة الثنائية');
+    if (!password) return;
     try {
-      const setup = await api('/api/auth/totp/setup', { method: 'POST' });
-      const code = prompt(`أضف هذا السر إلى تطبيق Authenticator ثم أدخل الرمز الحالي:\n\n${setup.secret}`);
+      const setup = await api('/api/auth/totp/setup', { method: 'POST', body: { password } });
+      const code = await askTotpCode(setup.secret);
       if (!code) return;
       await api('/api/auth/totp/enable', { method: 'POST', body: { code } });
       toast('تم تفعيل المصادقة الثنائية', 'ok');
@@ -1008,7 +1027,7 @@ async function renderSettings() {
     } catch (error) { toast(error.message, 'error'); }
   });
   $('#disable-totp')?.addEventListener('click', async () => {
-    const password = prompt('أدخل كلمة المرور لتأكيد تعطيل المصادقة الثنائية');
+    const password = await askPassword('تأكيد تعطيل المصادقة الثنائية');
     if (!password) return;
     try {
       await api('/api/auth/totp/disable', { method: 'POST', body: { password } });

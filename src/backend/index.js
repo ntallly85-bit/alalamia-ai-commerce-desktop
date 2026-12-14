@@ -36,6 +36,7 @@ async function start({ dataDir, port } = {}) {
   const db = await new Database(resolvedDataDir).init();
   const key = security.loadMachineKey(resolvedDataDir);
   const logs = createLogService({ db, retentionDays: config.maintenance.logRetentionDays });
+  if (config.__hostMigrated) logs.warn('config', 'تم تقييد server.host إلى 127.0.0.1؛ استخدم ALALAMIA_HOST لفتحه صراحةً');
 
   const events = new EventEmitter();
   events.setMaxListeners(50);

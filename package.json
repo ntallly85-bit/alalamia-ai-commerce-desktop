@@ -13,15 +13,17 @@
     "test:e2e": "node --test tests/e2e/*.e2e.test.js",
     "test:bridge": "node --test tests/bridge-php.test.js",
     "package:win": "node scripts/package-win.js",
-    "build:installer": "bash scripts/build-installer.sh"
+    "build:installer": "bash scripts/build-installer.sh",
+    "release:checksums": "node scripts/checksums.js"
   },
   "dependencies": {
+    "adm-zip": "0.6.1",
     "sql.js": "1.13.0",
     "ws": "8.23.2"
   },
   "devDependencies": {
     "@electron/packager": "18.3.6",
     "electron": "33.4.11",
-    "playwright": "^1.51.1"
+    "playwright": "1.66.0"
   }
 }

@@ -42,6 +42,7 @@ function createApiServer({ config, db, services, logs, events }) {
   const loginIpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, blockMs: 15 * 60 * 1000 });
   const registerLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30, blockMs: 60 * 60 * 1000 });
   const deviceAuthLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, blockMs: 15 * 60 * 1000 });
+  const totpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, blockMs: 15 * 60 * 1000 });
 
   const remoteKey = (req, suffix = '') => `${req.socket.remoteAddress || 'unknown'}:${suffix}`;
 
@@ -72,9 +73,27 @@ function createApiServer({ config, db, services, logs, events }) {
     return { ok: true };
   });
   route('GET', /^\/api\/auth\/totp$/, null, ({ employee }) => services.auth.getTotpStatus(employee.id));
-  route('POST', /^\/api\/auth\/totp\/setup$/, null, ({ employee }) => services.auth.setupTotp(employee.id));
-  route('POST', /^\/api\/auth\/totp\/enable$/, null, ({ employee, body }) => services.auth.enableTotp(employee.id, body.code));
-  route('POST', /^\/api\/auth\/totp\/disable$/, null, ({ employee, body }) => services.auth.disableTotp(employee.id, body.code, body.password));
+  route('POST', /^\/api\/auth\/totp\/setup$/, null, ({ employee, body }) => {
+    const key = `setup:${employee.id}`;
+    totpLimiter.consume(key);
+    const result = services.auth.setupTotp(employee.id, body.password);
+    totpLimiter.reset(key);
+    return result;
+  });
+  route('POST', /^\/api\/auth\/totp\/enable$/, null, ({ employee, body }) => {
+    const key = `enable:${employee.id}`;
+    totpLimiter.consume(key);
+    const result = services.auth.enableTotp(employee.id, body.code);
+    totpLimiter.reset(key);
+    return result;
+  });
+  route('POST', /^\/api\/auth\/totp\/disable$/, null, ({ employee, body }) => {
+    const key = `disable:${employee.id}`;
+    totpLimiter.consume(key);
+    const result = services.auth.disableTotp(employee.id, body.code, body.password);
+    totpLimiter.reset(key);
+    return result;
+  });
 
   route('POST', /^\/api\/v1\/android\/devices\/register$/, null, ({ body, req }) => {
     registerLimiter.consume(remoteKey(req));
