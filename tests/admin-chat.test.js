@@ -166,6 +166,10 @@ test('admin chat reads product details and searches products directly', async ()
   const search = await commandCenter.submit({ text: 'ابحث عن منتج عسل', employeeId: 1 });
   assert.equal(search.state, 'completed_verified');
   assert.equal(search.result.data.products[0].name, 'هاتف');
+
+  const order = await commandCenter.submit({ text: 'حالة الطلب 100466 هاتفي 0501234567', employeeId: 1 });
+  assert.equal(order.state, 'completed_verified');
+  assert.equal(order.result.data.order.id, 100466);
   db.close();
 });
 

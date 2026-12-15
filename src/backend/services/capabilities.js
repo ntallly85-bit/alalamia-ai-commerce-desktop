@@ -35,7 +35,7 @@ function validateParams(spec, params) {
       output[name] = value;
     } else if (rule.type === 'integer') {
       const value = Number(raw);
-      if (!Number.isInteger(value) || value < (rule.min ?? 0) || value > (rule.max ?? 100000)) throw badRequest(`الحقل ${name} غير صالح`);
+      if (!Number.isInteger(value) || value < (rule.min ?? 0) || value > (rule.max ?? 1000000000)) throw badRequest(`الحقل ${name} غير صالح`);
       output[name] = value;
     } else if (rule.type === 'number') {
       const value = Number(raw);
