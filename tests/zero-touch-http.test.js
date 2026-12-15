@@ -128,3 +128,57 @@ test('zero-touch HTTP: device tokens cannot reach admin endpoints', async () => 
   const admin = await call('/api/android/devices', { method: 'GET', token: accessToken });
   assert.equal(admin.status, 401);
 });
+
+test('zero-touch HTTP: signed command -> ack -> verified result -> completed AI command', async () => {
+  const key = newKey();
+  const provisioned = await call('/api/v1/android/provision', {
+    body: { installId: 'http-install-cmd-1', deviceName: 'Pixel Commands', publicKey: key.publicKeyBase64 }
+  });
+  const { accessToken, device } = provisioned.json.data;
+
+  const login = await call('/api/auth/login', { body: { username: 'admin', password: 'ZeroTouchPass1!' } });
+  assert.equal(login.status, 200);
+  const employeeToken = login.json.data.token;
+
+  const keyResponse = await call('/api/v1/android/devices/command-key', { token: accessToken });
+  assert.equal(keyResponse.status, 200);
+  const secret = keyResponse.json.data.commandSecret;
+  assert.ok(secret);
+
+  const submitted = await call(`/api/android/devices/${device.id}/commands`, {
+    token: employeeToken,
+    body: { capability: 'device.status', params: {} }
+  });
+  assert.equal(submitted.status, 200);
+  assert.equal(submitted.json.data.status, 'queued');
+
+  const pulled = await call('/api/v1/android/commands', { method: 'GET', token: accessToken });
+  assert.equal(pulled.status, 200);
+  assert.equal(pulled.json.data.items.length, 1);
+  const item = pulled.json.data.items[0];
+  const canonical = ['ALAMIA-CMD1', item.id, String(device.id), item.capability, item.paramsHash, item.expiresAt, item.nonce].join('\n');
+  assert.equal(item.signature, crypto.createHmac('sha256', secret).update(canonical).digest('hex'));
+  assert.equal(crypto.createHash('sha256').update(item.paramsCanonical).digest('hex'), item.paramsHash);
+
+  const ack = await call(`/api/v1/android/commands/${item.id}/ack`, { token: accessToken });
+  assert.equal(ack.status, 200);
+  const result = await call(`/api/v1/android/commands/${item.id}/result`, {
+    token: accessToken,
+    body: {
+      status: 'succeeded',
+      result: { ok: true, data: { model: 'Pixel', battery: { level: 77, charging: false }, network: { type: 'wifi' }, storage: { freeMb: 2048 } } }
+    }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.json.data.accepted, true);
+
+  const commands = await call('/api/android/commands?limit=5', { method: 'GET', token: employeeToken });
+  assert.equal(commands.status, 200);
+  assert.equal(commands.json.data.items[0].status, 'succeeded');
+
+  const scoped = await call(`/api/android/devices/${device.id}/sync-scope`, { token: employeeToken, body: { scope: 'all' } });
+  assert.equal(scoped.status, 200);
+  assert.equal(scoped.json.data.syncScope, 'all');
+  const devices = await call('/api/android/devices', { method: 'GET', token: employeeToken });
+  assert.equal(devices.json.data.items.find((item) => item.id === device.id).syncScope, 'all');
+});

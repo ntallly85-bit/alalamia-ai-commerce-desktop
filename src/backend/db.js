@@ -387,6 +387,34 @@ const MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_android_device_challenges_nonce ON android_device_challenges(nonce_hash);
     CREATE INDEX IF NOT EXISTS idx_android_device_challenges_expiry ON android_device_challenges(expires_at);
   ` }
+  ,{ version: 14, name: 'android-command-execution', sql: `
+    ALTER TABLE android_devices ADD COLUMN command_secret TEXT;
+    ALTER TABLE android_devices ADD COLUMN sync_scope TEXT NOT NULL DEFAULT 'own';
+    CREATE TABLE IF NOT EXISTS android_commands (
+      id TEXT PRIMARY KEY,
+      ai_command_id INTEGER,
+      device_id INTEGER NOT NULL,
+      capability TEXT NOT NULL,
+      params TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      signature TEXT,
+      nonce TEXT,
+      expires_at TEXT NOT NULL,
+      created_by INTEGER,
+      approved_by INTEGER,
+      created_at TEXT NOT NULL,
+      delivered_at TEXT,
+      started_at TEXT,
+      finished_at TEXT,
+      result TEXT,
+      error TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (device_id) REFERENCES android_devices(id) ON DELETE CASCADE,
+      FOREIGN KEY (ai_command_id) REFERENCES ai_commands(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_android_commands_device ON android_commands(device_id, status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_android_commands_ai ON android_commands(ai_command_id);
+  ` }
 ];
 
 class Database {

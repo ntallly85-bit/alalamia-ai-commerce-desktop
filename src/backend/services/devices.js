@@ -41,6 +41,7 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
       lastIp: row.last_ip,
       provisionedAt: row.provisioned_at,
       scopes: row.scopes ? String(row.scopes).split(',').filter(Boolean) : [],
+      syncScope: row.sync_scope === 'all' ? 'all' : 'own',
       pairingExpiresAt: row.pairing_expires_at,
       registeredAt: row.registered_at,
       lastSeenAt: row.last_seen_at,
@@ -112,6 +113,17 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
   }
 
   function get(id) { return publicDevice(getRow(id)); }
+
+
+  function setSyncScope(id, scope, actor) {
+    const value = String(scope || '').trim().toLowerCase();
+    if (!['own', 'all'].includes(value)) throw badRequest('نطاق المزامنة يجب أن يكون own أو all');
+    const row = getRow(id);
+    db.run('UPDATE android_devices SET sync_scope = ?, updated_at = ? WHERE id = ?', [value, now(), row.id]);
+    logs.info('android_devices', 'تغيير نطاق مزامنة الجهاز', { id: row.id, scope: value, by: actor?.id });
+    events.emit('android.device.updated', publicDevice(getRow(row.id)));
+    return publicDevice(getRow(row.id));
+  }
 
   function markApproved(row, actor) {
     const timestamp = now();
@@ -195,7 +207,9 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
     return publicDevice(updated);
   }
 
-  return { register, list, get, approve, pair, setStatus, revoke };
+  return { register, list, get, approve, pair, setStatus, revoke,
+    setSyncScope
+  };
 }
 
 module.exports = { createDeviceService };

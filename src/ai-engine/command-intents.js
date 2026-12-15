@@ -20,7 +20,8 @@ function normalizeArabic(text) {
     .replace(/ة/g, 'ه')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .toLowerCase();
 }
 
 function normalizeDigits(text) {
@@ -74,12 +75,19 @@ const PLAN = {
   agents_review: ['قراءة الوكلاء المسجلين', 'تجميع مؤشرات الأوامر والأخطاء', 'عرض الحالات'],
   system_status: ['فحص قاعدة البيانات', 'فحص الاتصال بالمتجر', 'فحص مزودات النموذج', 'عرض الحالة'],
   bridge_check: ['قراءة إعدادات الجسر', 'إرسال طلب موقّع للمتجر', 'عرض المرحلة والنتيجة'],
+  device_status: ['تحديد الجهاز', 'إرسال طلب الحالة الموقّع', 'التحقق من البطارية والشبكة'],
+  device_open_app: ['تحديد التطبيق', 'إرسال الأمر إلى الهاتف', 'التحقق من إطلاق التطبيق'],
+  device_send_sms: ['التحقق من الرقم والنص', 'طلب موافقة من لوحة التحكم', 'إرسال الأمر إلى الهاتف', 'تسجيل نتيجة الإرسال'],
+  low_stock: ['قراءة المخزون من المتجر', 'تصفية المنتجات المنخفضة', 'عرض القائمة والتغطية'],
+  orders_today: ['قراءة الطلبات من مصدر المتجر', 'تصفية الفترة', 'عرض الحالات والمبالغ'],
+  sales_report: ['قراءة الطلبات المكتملة', 'تجميع الإيرادات', 'عرض التقرير مع المصدر'],
+  customer_search: ['قراءة عملاء النظام', 'تنفيذ البحث', 'عرض النتائج'],
   unsupported: ['تحليل الأمر وتحديد الخدمة المناسبة']
 };
 
 const INTENT_META = {
-  sales_analysis: { agent: 'analytics', label: 'تحليل المبيعات' },
-  weekly_report: { agent: 'analytics', label: 'تقرير أداء المتجر الأسبوعي' },
+  sales_analysis: { agent: 'analytics', label: 'تحليل نشاط المحادثات (ليس مبيعات)' },
+  weekly_report: { agent: 'analytics', label: 'تقرير نشاط المحادثات الأسبوعي (ليس مبيعات)' },
   top_products: { agent: 'analytics', label: 'أكثر المنتجات مبيعًا' },
   unanswered_messages: { agent: 'customer_service', label: 'الرسائل غير المجاب عنها' },
   customer_language: { agent: 'customer_service', label: 'تغيير لغة مساعد خدمة العملاء', mutating: true, approval: true },
@@ -89,14 +97,18 @@ const INTENT_META = {
   agents_review: { agent: 'system_monitor', label: 'مراجعة أداء الوكلاء' },
   system_status: { agent: 'system_monitor', label: 'حالة النظام' },
   bridge_check: { agent: 'system_monitor', label: 'فحص اتصال المتجر' },
+  device_status: { agent: 'system_monitor', label: 'حالة الهاتف' },
+  device_open_app: { agent: 'system_monitor', label: 'فتح تطبيق على الهاتف' },
+  device_send_sms: { agent: 'system_monitor', label: 'إرسال SMS من الهاتف', mutating: true, approval: true },
+  low_stock: { agent: 'analytics', label: 'المنتجات منخفضة المخزون' },
+  orders_today: { agent: 'analytics', label: 'طلبات اليوم' },
+  sales_report: { agent: 'analytics', label: 'تقرير المبيعات والإيرادات' },
+  customer_search: { agent: 'customer_service', label: 'البحث عن عميل' },
   unsupported: { agent: 'system_monitor', label: 'أمر غير مصنف' }
 };
 
 const ALIASES = {
-  sales: 'sales_analysis',
-  sales_report: 'sales_analysis',
   sales_analytics: 'sales_analysis',
-  revenue: 'sales_analysis',
   report: 'weekly_report',
   weekly: 'weekly_report',
   weekly_sales: 'weekly_report',
@@ -123,6 +135,21 @@ const ALIASES = {
   bridge: 'bridge_check',
   connection_check: 'bridge_check',
   store_check: 'bridge_check',
+  phone_status: 'device_status',
+  battery: 'device_status',
+  device: 'device_status',
+  open_app: 'device_open_app',
+  send_sms: 'device_send_sms',
+  sms: 'device_send_sms',
+  low_stock: 'low_stock',
+  stock_low: 'low_stock',
+  orders: 'orders_today',
+  today_orders: 'orders_today',
+  revenue: 'sales_report',
+  sales: 'sales_report',
+  sales_report: 'sales_report',
+  customers: 'customer_search',
+  find_customer: 'customer_search',
   unknown: 'unsupported',
   none: 'unsupported'
 };
@@ -162,6 +189,7 @@ const SCORERS = {
     return Math.max(0, score);
   },
   weekly_report(text) {
+    if (hasAny(text, ['مبيعات', 'ايرادات', 'إيرادات', 'sales', 'revenue'])) return 0;
     const explicitWeek = hasAny(text, ['اسبوع', '7 ايام', 'سبعه ايام', 'weekly'])
       || (text.includes('ايام') && hasAny(text, ['الماضيه', 'الاخيره', 'السابقه']));
     if (!explicitWeek) return 0;
@@ -230,6 +258,43 @@ const SCORERS = {
     if (hasAny(text, ['متجر', 'المتجر', 'الخادم', 'السيرفر', 'الجسر'])) score += 1;
     if (hasAny(text, ['حاله', 'حالة']) && hasAny(text, ['اتصال', 'الجسر'])) score += 2;
     return score;
+  },
+  device_status(text) {
+    if (!hasAny(text, ['هاتف', 'جهاز', 'بطاريه', 'بطارية', 'phone', 'battery', 'android'])) return 0;
+    if (!hasAny(text, ['حاله', 'حالة', 'وضع', 'status', 'بطاريه', 'بطارية', 'battery', 'متصل', 'connected'])) return 0;
+    let score = hasAny(text, ['بطاريه', 'بطارية', 'battery']) ? 5 : 3;
+    if (hasAny(text, ['حاله', 'حالة', 'status', 'وضع'])) score += 2;
+    if (hasAny(text, ['متصل', 'connected', 'الشبكه', 'الشبكة'])) score += 1;
+    return score;
+  },
+  device_open_app(text) {
+    if (!hasAny(text, ['افتح', 'شغل', 'open', 'launch'])) return 0;
+    if (!hasAny(text, ['تطبيق', 'واتساب', 'whatsapp', 'اعدادات', 'إعدادات', 'كاميرا', 'كروم', 'settings', 'camera', 'chrome'])) return 0;
+    return hasAny(text, ['هاتف', 'phone', 'على الهاتف']) ? 6 : 5;
+  },
+  device_send_sms(text) {
+    if (!hasAny(text, ['sms', 'رساله نصيه', 'رسالة نصية', 'نصيه', 'نصية'])) return 0;
+    if (!hasAny(text, ['ارسل', 'أرسل', 'send'])) return 0;
+    return 6;
+  },
+  low_stock(text) {
+    const low = hasAny(text, ['منخفض', 'قليل', 'اوشك', 'أوشك', 'نفاد', 'نفد', 'low']);
+    if (!low) return 0;
+    if (!hasAny(text, ['مخزون', 'stock']) && !hasAny(text, ['نفاد', 'نفد', 'اوشك', 'أوشك'])) return 0;
+    return 6;
+  },
+  orders_today(text) {
+    if (!hasAny(text, ['طلبات', 'طلبية', 'orders'])) return 0;
+    return hasAny(text, ['اليوم', 'today', 'امس', 'أمس', 'الاسبوع', 'الأسبوع']) ? 6 : 4;
+  },
+  sales_report(text) {
+    if (!hasAny(text, ['ايرادات', 'إيرادات', 'revenue'])) return 0;
+    return hasAny(text, ['تقرير', 'ملخص', 'اعرض', 'أعرض', 'report', 'ايراد', 'إيراد']) ? 7 : 6;
+  },
+  customer_search(text) {
+    if (!hasAny(text, ['عميل', 'عميله', 'عميلة', 'customer'])) return 0;
+    if (!hasAny(text, ['ابحث', 'بحث', 'اعرض', 'جد', 'find', 'search'])) return 0;
+    return 5;
   }
 };
 
@@ -244,7 +309,14 @@ const MIN_SCORE = {
   pause_ai: 4,
   agents_review: 4,
   system_status: 4,
-  bridge_check: 4
+  bridge_check: 4,
+  device_status: 4,
+  device_open_app: 4,
+  device_send_sms: 4,
+  low_stock: 4,
+  orders_today: 4,
+  sales_report: 4,
+  customer_search: 4
 };
 
 function classifyCommand(text) {
@@ -463,6 +535,13 @@ function modelPrompt() {
 - agents_review: راجع أداء الوكلاء
 - system_status: حالة النظام أو هل النظام يعمل
 - bridge_check: افحص اتصال المتجر أو الجسر
+- device_status: حالة الهاتف أو البطارية أو الجهاز المتصل
+- device_open_app: افتح تطبيقًا على الهاتف (واتساب، الإعدادات، الكاميرا، كروم)
+- device_send_sms: أرسل رسالة SMS إلى رقم محدد
+- low_stock: منتجات أوشكت على النفاد أو مخزون منخفض
+- orders_today: طلبات اليوم أو فترة محددة
+- sales_report: مبيعات أو إيرادات فعلية
+- customer_search: ابحث عن عميل
 - unsupported: فقط إذا كان الأمر غير مفهوم فعلًا
 قواعد: لا تستخدم unsupported لأمر واضح. confidence رقم بين 0 و1. period=none إن لم تُذكر فترة.`;
 }

@@ -300,6 +300,9 @@ class BridgeClient {
   checkoutLink(guestId, params = {}) {
     return this.request('checkout.link', { guest_id: guestId, ...params }, { idempotencyKey: params.idempotencyKey });
   }
+  lowStock(params = {}) { return this.request('products.low_stock', params); }
+  listOrders(params = {}) { return this.request('orders.list', params); }
+  salesSummary(params = {}) { return this.request('sales.summary', params); }
   getOrderStatus(params) { return this.request('orders.status', params); }
 }
 

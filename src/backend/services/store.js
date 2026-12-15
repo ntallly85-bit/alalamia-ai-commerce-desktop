@@ -103,6 +103,72 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return (await bridge.listOffers(params)).data;
   }
 
+  function productStock(product) {
+    const value = product?.current_stock ?? product?.stock ?? product?.quantity ?? product?.qty;
+    return value === null || value === undefined || value === '' ? null : Number(value);
+  }
+
+  function normalizeProduct(product) {
+    return { ...product, stock: productStock(product) };
+  }
+
+  async function lowStock({ threshold = 5, limit = 20 } = {}) {
+    const max = Math.min(50, Math.max(1, Number(limit) || 20));
+    const maxStock = Math.max(0, Number(threshold) || 0);
+    try {
+      const result = await bridge.lowStock({ threshold: maxStock, limit: max });
+      const items = (result.data?.products || result.data?.items || []).map(normalizeProduct);
+      return { items, total: items.length, threshold: maxStock, source: 'جسر المتجر', coverage: 'كامل (مصدر المخزون)' };
+    } catch (error) {
+      if (!['NOT_FOUND', ERROR_CODES.UPSTREAM_UNAVAILABLE].includes(error.code) && ![404, 501].includes(error.status)) throw error;
+    }
+
+    const categories = (await bridge.listCategories()).data?.categories || [];
+    const seen = new Set();
+    const items = [];
+    let scanned = 0;
+    for (const category of categories.slice(0, 12)) {
+      const name = String(category.name || '').trim();
+      if (!name) continue;
+      scanned += 1;
+      for (const query of [name, name.split(' ')[0]]) {
+        try {
+          const result = await bridge.searchProducts({ query, limit: 20, sort: 'popularity' });
+          for (const product of result.data?.products || []) {
+            const id = product.id ?? product.product_id;
+            if (!id || seen.has(id)) continue;
+            const stock = productStock(product);
+            if (stock === null || stock > maxStock) continue;
+            seen.add(id);
+            items.push(normalizeProduct(product));
+          }
+          break;
+        } catch { /* try the next query */ }
+      }
+      if (items.length >= max) break;
+    }
+    items.sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0));
+    return {
+      items: items.slice(0, max),
+      total: items.length,
+      threshold: maxStock,
+      source: 'جسر المتجر (بحث بالأقسام)',
+      coverage: categories.length ? `${scanned}/${categories.length} قسم` : 'غير متاح',
+      note: 'الفحص يعتمد على بحث الأقسام لأن جسر المتجر لا يوفر قائمة مخزون كاملة.'
+    };
+  }
+
+  async function listOrders({ days = 1, limit = 20 } = {}) {
+    const result = await bridge.listOrders({ days, limit });
+    const orders = result.data?.orders || [];
+    return { orders, total: result.data?.total ?? orders.length, days, source: 'جسر المتجر' };
+  }
+
+  async function salesSummary({ days = 7 } = {}) {
+    const result = await bridge.salesSummary({ days });
+    return { ...result.data, days, source: 'جسر المتجر' };
+  }
+
   async function getCart(conversationId) {
     const guestId = await ensureCart(conversationId);
     return (await bridge.getCart(guestId)).data;
@@ -226,7 +292,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, salesSummary, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }

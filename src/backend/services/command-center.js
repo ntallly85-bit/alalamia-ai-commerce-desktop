@@ -14,7 +14,7 @@ const AGENTS = Object.freeze([
   { key: 'system_monitor', name: 'وكيل مراقبة النظام', capabilities: ['agents', 'system'] }
 ]);
 
-function createCommandCenter({ db, logs, admin, messaging, store, providerFactory = createProvider }) {
+function createCommandCenter({ db, logs, admin, messaging, store, capabilities, providerFactory = createProvider }) {
   function ensureAgents() {
     for (const agent of AGENTS) {
       if (db.get('SELECT id FROM ai_agents WHERE agent_key = ?', [agent.key])) continue;
@@ -370,10 +370,33 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     };
   }
 
+  async function salesResult(intent, days) {
+    const periodLabel = intent.period?.label || (days === 1 ? 'اليوم' : `آخر ${days} أيام`);
+    try {
+      const data = await store.salesSummary({ days });
+      if (Array.isArray(data?.daily) && data.daily.length) {
+        const totals = data.totals || {};
+        return {
+          summary: `مبيعات ${periodLabel}: ${totals.orders ?? data.daily.length} طلب، الإيراد ${totals.revenue ?? 'غير متاح'} ${data.currency || ''}. المصدر: ${data.source || 'جسر المتجر'}.`,
+          data: { ...data, period: { days, label: periodLabel } },
+          source: data.source || 'جسر المتجر'
+        };
+      }
+      throw new Error('لم يرجع جسر المتجر بيانات مبيعات');
+    } catch (error) {
+      const activity = activityResult(intent, days, 'نشاط المحادثات');
+      return {
+        summary: `لا تتوفر مبيعات فعلية من جسر المتجر حاليًا (${String(error.message || error).slice(0, 160)}). هذا ملخص نشاط المحادثات وليس مبيعات: ${activity.summary}`,
+        data: { ...activity.data, metric: 'conversation_activity', salesAvailable: false, salesError: String(error.message || error).slice(0, 300) },
+        source: 'قاعدة بيانات المحادثات (نشاط وليس مبيعات)'
+      };
+    }
+  }
+
   async function readOnlyResult(intent) {
     const days = intent.period?.days || (intent.type === 'weekly_report' ? 7 : 1);
-    if (intent.type === 'sales_analysis') return activityResult(intent, days, 'تحليل المبيعات');
-    if (intent.type === 'weekly_report') return activityResult(intent, 7, 'تقرير أداء المتجر');
+    if (intent.type === 'sales_analysis') return salesResult(intent, days);
+    if (intent.type === 'weekly_report') return activityResult(intent, 7, 'نشاط المحادثات الأسبوعي');
     if (intent.type === 'top_products') return topProductsResult(intent.limit);
     if (intent.type === 'unanswered_messages') return unansweredResult();
     if (intent.type === 'agents_review') return agentsReviewResult();
@@ -383,8 +406,198 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     return null;
   }
 
+  function capabilityAgent(capability) {
+    if (String(capability).startsWith('device.')) return 'system_monitor';
+    if (String(capability).startsWith('store.')) return 'analytics';
+    return 'customer_service';
+  }
+
+  function describeDesktop(result) {
+    const data = result?.result || {};
+    if (data.report) return data.report;
+    if (Array.isArray(data.products)) return `${data.total ?? data.products.length} منتج من المتجر.`;
+    if (Array.isArray(data.items)) return `${data.items.length} عنصر.`;
+    if (Array.isArray(data.orders)) return `${data.orders.length} طلب.`;
+    if (Array.isArray(data.daily)) return `ملخص مبيعات ${data.days || ''} يوم.`;
+    return 'تم التنفيذ والتحقق من النتيجة.';
+  }
+
+  async function runCapability(id, planned, employeeId, approvedBy = null, throwOnError = false) {
+    try {
+      const result = await capabilities.dispatch({
+        capability: planned.capability,
+        params: planned.params,
+        deviceId: planned.deviceId,
+        aiCommandId: id,
+        employeeId,
+        approvedBy
+      });
+      if (result.status === 'failed') {
+        update(id, 'failed', {
+          message: result.error || 'فشل تنفيذ إحدى خطوات المهمة',
+          data: result.result,
+          capability: result.capability,
+          plan: result.plan
+        });
+      } else if (result.status === 'queued') {
+        update(id, 'queued', {
+          message: `تم إرسال الأمر إلى ${result.deviceName || 'الهاتف'} وهو بانتظار التنفيذ.`,
+          commandId: result.commandId,
+          deviceName: result.deviceName,
+          capability: result.capability,
+          expiresAt: result.expiresAt,
+          plan: result.plan
+        });
+      } else {
+        const summary = result.result?.summary || describeDesktop(result);
+        update(id, 'completed', {
+          summary,
+          message: summary,
+          data: result.result,
+          source: result.result?.source || null,
+          capability: result.capability,
+          plan: result.plan
+        });
+      }
+      return get(id);
+    } catch (error) {
+      update(id, 'failed', {
+        message: `فشل تنفيذ ${planned.capability}: ${String(error.message || error).slice(0, 500)}`,
+        capability: planned.capability
+      });
+      logs.error('ai_command', 'فشل تنفيذ قدرة', { commandId: id, capability: planned.capability, error: error.message });
+      if (throwOnError) throw error;
+      return get(id);
+    }
+  }
+
+  const CAPABILITY_INTENTS = new Set(['device_status', 'device_open_app', 'device_send_sms', 'low_stock', 'orders_today', 'sales_report', 'customer_search']);
+
+  function daysFromText(text, fallback = 1) {
+    const normalized = normalizeArabic(text);
+    const explicit = normalized.match(/(\d{1,2})\s*(?:يوم|يومًا|ايام|أيام|days?)/);
+    if (explicit) return Math.min(90, Math.max(1, Number(explicit[1])));
+    if (hasAny(normalized, ['اسبوع', 'أسبوع', 'week', 'weekly'])) return 7;
+    if (hasAny(normalized, ['شهر', 'month', 'monthly'])) return 30;
+    return fallback;
+  }
+
+  function hasAny(text, words) { return words.some((word) => text.includes(word)); }
+
+  function parsePhone(text) {
+    const match = String(text).match(/\+?\d[\d\s()\-]{5,}\d/);
+    return match ? match[0].replace(/[\s()\-]/g, '') : null;
+  }
+
+  function parseSmsBody(text) {
+    const quoted = String(text).match(/["“”']([^"“”']{2,1000})["“”']/);
+    if (quoted) return quoted[1].trim();
+    const labeled = String(text).split(/(?:النص|نص الرسالة|نص:|محتوى|يقول)\s*:?/).slice(1).join(' ').trim();
+    if (labeled) return labeled;
+    const colon = String(text).indexOf(':');
+    if (colon >= 0) return String(text).slice(colon + 1).trim();
+    return null;
+  }
+
+  function capabilityForIntent(intent, text) {
+    const normalized = normalizeArabic(text);
+    const deviceMatch = normalized.match(/(?:الهاتف|الجهاز|device)\s*#?(\d+)/);
+    const deviceId = deviceMatch ? Number(deviceMatch[1]) : undefined;
+    if (intent.type === 'device_status') return { capability: 'device.status', params: {}, deviceId };
+    if (intent.type === 'device_open_app') {
+      let app = null;
+      if (hasAny(normalized, ['واتساب بزنس', 'whatsapp business', 'whatsapp_business'])) app = 'whatsapp_business';
+      else if (hasAny(normalized, ['واتساب', 'whatsapp'])) app = 'whatsapp';
+      else if (hasAny(normalized, ['اعدادات', 'إعدادات', 'settings'])) app = 'settings';
+      else if (hasAny(normalized, ['كاميرا', 'camera'])) app = 'camera';
+      else if (hasAny(normalized, ['كروم', 'chrome', 'متصفح', 'browser'])) app = 'chrome';
+      if (!app) return { clarification: 'حدد التطبيق المطلوب: واتساب، الإعدادات، الكاميرا، أو كروم.' };
+      return { capability: 'device.open_app', params: { app }, deviceId };
+    }
+    if (intent.type === 'device_send_sms') {
+      const to = parsePhone(text);
+      const body = parseSmsBody(text);
+      if (!to) return { clarification: 'حدد رقم الهاتف الذي ستُرسل إليه الرسالة.' };
+      if (!body) return { clarification: 'حدد نص رسالة SMS.' };
+      return { capability: 'device.send_sms', params: { to, text: body }, deviceId };
+    }
+    if (intent.type === 'low_stock') {
+      const threshold = normalized.match(/(?:اقل من|أقل من|حد|threshold)\s*(\d{1,3})/) || normalized.match(/(\d{1,3})\s*(?:قطعه|وحده|منتج)/);
+      return { capability: 'store.products.low_stock', params: { threshold: threshold ? Number(threshold[1]) : 5 } };
+    }
+    if (intent.type === 'orders_today') return { capability: 'store.orders.today', params: { days: daysFromText(text, 1) } };
+    if (intent.type === 'sales_report') return { capability: 'store.sales.summary', params: { days: daysFromText(text, 7) } };
+    if (intent.type === 'customer_search') {
+      const quoted = String(text).match(/["“”']([^"“”']{2,120})["“”']/);
+      const query = quoted ? quoted[1].trim() : String(text)
+        .replace(/ابحث|بحث|عن|عميل|عميلة|customer|اعرض|جد|search|find/gi, ' ')
+        .replace(/\s+/g, ' ').trim();
+      if (!query) return { clarification: 'اكتب اسم العميل أو رقم هاتفه للبحث.' };
+      return { capability: 'crm.customers.search', params: { query } };
+    }
+    return null;
+  }
+
+  async function submitCapability({ capability, params, deviceId, employeeId, execute = true, throwOnError = false }) {
+    let planned;
+    try {
+      planned = capabilities.plan(capability, params, deviceId);
+    } catch (error) {
+      if (Array.isArray(error.devices)) {
+        const list = error.devices.map((item) => `#${item.id} ${item.name}`).join('، ');
+        db.run(`INSERT INTO ai_commands (text, intent, agent, status, plan, result, employee_id, created_at, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?)`, [`${capability}`, `capability:${capability}`, capabilityAgent(capability), 'needs_clarification', '[]', JSON.stringify({ message: `أكثر من جهاز متاح: ${list}. أعد الأمر مع رقم الجهاز.`, devices: error.devices }), employeeId || null, now(), now()]);
+        return get(db.lastId());
+      }
+      throw error;
+    }
+    const plan = {
+      capability: planned.capability,
+      scope: planned.scope,
+      params: planned.params,
+      deviceId: planned.deviceId,
+      deviceName: planned.deviceName,
+      steps: planned.steps,
+      summary: planned.summary,
+      approval: planned.approval
+    };
+    db.run(`INSERT INTO ai_commands (text, intent, agent, status, plan, result, employee_id, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?)`, [planned.summary, `capability:${planned.capability}`, capabilityAgent(planned.capability), 'planned', JSON.stringify(plan), null, employeeId || null, now(), now()]);
+    const id = db.lastId();
+    const meta = { capability: planned.capability, summary: planned.summary, deviceId: planned.deviceId, deviceName: planned.deviceName, steps: planned.steps, plan: plan.steps };
+    if (!execute) {
+      update(id, 'planned', { ...meta, message: 'تم إعداد الخطة فقط. اضغط «تحليل وتنفيذ» لتنفيذ العملية.' });
+      return get(id);
+    }
+    if (planned.approval) {
+      db.run('INSERT INTO ai_approvals (command_id, status, reason, requested_by, created_at, updated_at) VALUES (?,?,?,?,?,?)',
+        [id, 'pending', 'هذه العملية ترسل بيانات خارج النظام أو تنفذ إجراءً حساسًا', employeeId || null, now(), now()]);
+      update(id, 'awaiting_approval', { ...meta, message: `تحتاج موافقة إدارية قبل التنفيذ:\n${planned.summary}` });
+      logs.info('ai_approval', 'طلب موافقة على قدرة', { commandId: id, capability: planned.capability, employeeId });
+      return get(id);
+    }
+    return runCapability(id, planned, employeeId, null, throwOnError);
+  }
+
   async function submit({ text, execute = true, employeeId }) {
     const intent = await understandWithModel(text);
+    if (CAPABILITY_INTENTS.has(intent.type)) {
+      const mapped = capabilityForIntent(intent, text);
+      if (mapped?.clarification) {
+        const record = createRecord(intent, employeeId);
+        update(record.id, 'needs_clarification', { message: mapped.clarification });
+        return get(record.id);
+      }
+      if (mapped?.capability) {
+        try {
+          return await submitCapability({ ...mapped, employeeId, execute });
+        } catch (error) {
+          const record = createRecord(intent, employeeId);
+          update(record.id, 'failed', { message: error.message });
+          return get(record.id);
+        }
+      }
+    }
     const record = createRecord(intent, employeeId);
     const id = record.id;
     if (record.reused) return get(id);
@@ -441,6 +654,11 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
     const approval = db.get("SELECT * FROM ai_approvals WHERE command_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [command.id]);
     if (!approval) throw badRequest('لا توجد موافقة معلقة لهذا الأمر');
     db.run("UPDATE ai_approvals SET status = 'approved', approved_by = ?, updated_at = ? WHERE id = ?", [employeeId, now(), approval.id]);
+    if (String(command.intent || '').startsWith('capability:')) {
+      const plan = command.plan ? JSON.parse(command.plan) : null;
+      if (!plan?.capability) throw badRequest('خطة الأمر غير صالحة');
+      return runCapability(command.id, plan, employeeId, employeeId, true);
+    }
     if (command.intent === 'pause_ai') {
       const conversations = messaging.listConversations({ status: 'open', limit: 100 }).items;
       conversations.forEach((item) => messaging.setAiEnabled(item.id, false));
@@ -478,7 +696,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, providerFactor
   function list(limit = 50) { return db.all('SELECT * FROM ai_commands ORDER BY id DESC LIMIT ?', [Math.min(100, Number(limit) || 50)]).map(map); }
   function approvals(limit = 50) { return db.all('SELECT * FROM ai_approvals ORDER BY id DESC LIMIT ?', [Math.min(100, Number(limit) || 50)]); }
 
-  return { agents: listAgents, saveAgent, deleteAgent, classify, understand, submit, get, list, approvals, approve, reject };
+  return { agents: listAgents, saveAgent, deleteAgent, classify, understand, submit, submitCapability, get, list, approvals, approve, reject };
 }
 
 module.exports = { createCommandCenter };

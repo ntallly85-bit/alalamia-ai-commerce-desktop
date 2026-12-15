@@ -1,0 +1,584 @@
+'use strict';
+
+const crypto = require('crypto');
+const security = require('../security');
+const { now } = require('../db');
+const { badRequest, notFound, unauthorized, conflict, AppError, ERROR_CODES } = require('../../shared/errors');
+
+const ANDROID_APPS = Object.freeze({
+  whatsapp: 'com.whatsapp',
+  whatsapp_business: 'com.whatsapp.w4b',
+  settings: 'com.android.settings',
+  camera: 'com.android.camera',
+  chrome: 'com.android.chrome',
+  browser: 'com.android.chrome'
+});
+
+function validateParams(spec, params) {
+  const input = params && typeof params === 'object' && !Array.isArray(params) ? params : {};
+  const output = {};
+  for (const [name, rule] of Object.entries(spec || {})) {
+    const raw = input[name];
+    if (raw === undefined || raw === null || raw === '') {
+      if (rule.required) throw badRequest(`الحقل ${name} مطلوب`);
+      if (Object.prototype.hasOwnProperty.call(rule, 'default')) output[name] = rule.default;
+      continue;
+    }
+    if (rule.type === 'string') {
+      const value = String(raw).trim();
+      if (!value) throw badRequest(`الحقل ${name} مطلوب`);
+      if (value.length > (rule.max || 2000)) throw badRequest(`الحقل ${name} أطول من المسموح`);
+      output[name] = value;
+    } else if (rule.type === 'phone') {
+      const value = String(raw).replace(/[\s()-]/g, '');
+      if (!/^\+?\d{6,15}$/.test(value)) throw badRequest('رقم الهاتف غير صالح');
+      output[name] = value;
+    } else if (rule.type === 'integer') {
+      const value = Number(raw);
+      if (!Number.isInteger(value) || value < (rule.min ?? 0) || value > (rule.max ?? 100000)) throw badRequest(`الحقل ${name} غير صالح`);
+      output[name] = value;
+    } else if (rule.type === 'enum') {
+      const value = String(raw).trim();
+      if (!rule.values.includes(value)) throw badRequest(`قيمة ${name} غير مدعومة`);
+      output[name] = value;
+    } else if (rule.type === 'package') {
+      const value = String(raw).trim();
+      if (!/^[a-zA-Z][a-zA-Z0-9._]{2,100}$/.test(value)) throw badRequest('اسم حزمة التطبيق غير صالح');
+      output[name] = value;
+    } else {
+      throw badRequest(`نوع الحقل ${name} غير معروف`);
+    }
+  }
+  return output;
+}
+
+const CAPABILITIES = [
+  {
+    id: 'device.status',
+    scope: 'android',
+    name: 'حالة الهاتف',
+    description: 'البطارية والشبكة والتخزين وإصدار النظام وحالة الشاشة.',
+    risk: 'low',
+    approval: false,
+    inputs: {},
+    ttlSeconds: 120,
+    plan: ['إرسال طلب الحالة إلى الهاتف', 'انتظار نتيجة الهاتف', 'التحقق من بيانات البطارية والشبكة'],
+    verify: (result) => Boolean(result && result.ok === true && result.data && result.data.battery)
+  },
+  {
+    id: 'device.open_app',
+    scope: 'android',
+    name: 'فتح تطبيق على الهاتف',
+    description: 'فتح تطبيق محدد عبر Intent رسمي، دون تحكم عام في الواجهة.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      app: { type: 'enum', values: Object.keys(ANDROID_APPS) },
+      package: { type: 'package' }
+    },
+    ttlSeconds: 120,
+    plan: ['تحديد حزمة التطبيق', 'إرسال الأمر إلى الهاتف', 'التحقق من إطلاق التطبيق'],
+    verify: (result) => Boolean(result && result.ok === true && result.data && result.data.launched === true)
+  },
+  {
+    id: 'device.send_sms',
+    scope: 'android',
+    name: 'إرسال SMS من الهاتف',
+    description: 'إرسال رسالة نصية عبر شريحة الهاتف بعد موافقة صريحة من لوحة التحكم.',
+    risk: 'high',
+    approval: true,
+    inputs: {
+      to: { type: 'phone', required: true },
+      text: { type: 'string', required: true, max: 1000 }
+    },
+    ttlSeconds: 600,
+    plan: ['التحقق من الرقم والنص', 'طلب موافقة من لوحة التحكم', 'إرسال الأمر إلى الهاتف', 'تسجيل نتيجة الإرسال الفعلية'],
+    verify: (result) => Boolean(result && result.ok === true && result.data && (result.data.dispatched === true || result.data.sent === true))
+  },
+  {
+    id: 'store.products.search',
+    scope: 'desktop',
+    name: 'البحث عن منتجات',
+    description: 'بحث حقيقي في كتالوج المتجر عبر الجسر.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      query: { type: 'string', required: true, max: 120 },
+      limit: { type: 'integer', min: 1, max: 20, default: 10 }
+    },
+    plan: ['قراءة كتالوج المتجر', 'تنفيذ البحث', 'عرض النتائج مع مصدرها'],
+    verify: (result) => Boolean(result && Array.isArray(result.products)),
+    async execute({ params, services }) {
+      const data = await services.store.searchProducts({ query: params.query, limit: params.limit });
+      return { ...data, source: 'جسر المتجر' };
+    }
+  },
+  {
+    id: 'store.products.get',
+    scope: 'desktop',
+    name: 'تفاصيل منتج',
+    description: 'قراءة منتج واحد وسعره ومخزونه من المتجر.',
+    risk: 'low',
+    approval: false,
+    inputs: { id: { type: 'integer', required: true, min: 1 } },
+    plan: ['قراءة المنتج من الجسر', 'التحقق من وجوده', 'عرض السعر والمخزون'],
+    verify: (result) => Boolean(result && result.product),
+    async execute({ params, services }) {
+      const data = await services.store.getProduct(params.id);
+      return { ...data, source: 'جسر المتجر' };
+    }
+  },
+  {
+    id: 'store.products.low_stock',
+    scope: 'desktop',
+    name: 'منتجات منخفضة المخزون',
+    description: 'المنتجات التي وصل مخزونها إلى حد معين، من بيانات المتجر الفعلية.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      threshold: { type: 'integer', min: 0, max: 1000, default: 5 },
+      limit: { type: 'integer', min: 1, max: 50, default: 20 }
+    },
+    plan: ['قراءة المخزون من المتجر', 'تصفية المنتجات عند الحد أو أقل', 'عرض القائمة مع تغطية الفحص'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      return services.store.lowStock(params);
+    }
+  },
+  {
+    id: 'store.orders.today',
+    scope: 'desktop',
+    name: 'طلبات اليوم',
+    description: 'قراءة الطلبات من مصدر المتجر إن كان متاحًا.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      days: { type: 'integer', min: 1, max: 90, default: 1 },
+      limit: { type: 'integer', min: 1, max: 50, default: 20 }
+    },
+    plan: ['قراءة الطلبات من مصدر المتجر', 'تصفية الفترة', 'عرض الحالات والمبالغ'],
+    verify: (result) => Boolean(result && Array.isArray(result.orders)),
+    async execute({ params, services }) {
+      return services.store.listOrders(params);
+    }
+  },
+  {
+    id: 'store.sales.summary',
+    scope: 'desktop',
+    name: 'ملخص المبيعات والإيرادات',
+    description: 'مبيعات فعلية من مصدر المتجر، وليست نشاط محادثات.',
+    risk: 'low',
+    approval: false,
+    inputs: { days: { type: 'integer', min: 1, max: 90, default: 7 } },
+    plan: ['قراءة الطلبات المكتملة', 'تجميع المبالغ حسب اليوم', 'عرض الإيراد والمصدر'],
+    verify: (result) => Boolean(result && Array.isArray(result.daily)),
+    async execute({ params, services }) {
+      return services.store.salesSummary(params);
+    }
+  },
+  {
+    id: 'crm.customers.search',
+    scope: 'desktop',
+    name: 'البحث عن عميل',
+    description: 'بحث في عملاء النظام المحلي (الاسم أو الهاتف).',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      query: { type: 'string', required: true, max: 120 },
+      limit: { type: 'integer', min: 1, max: 50, default: 20 }
+    },
+    plan: ['قراءة عملاء قاعدة البيانات المحلية', 'تنفيذ البحث', 'عرض النتائج'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      const data = services.messaging.listCustomers({ q: params.query, limit: params.limit });
+      return { ...data, source: 'قاعدة بيانات النظام' };
+    }
+  },
+  {
+    id: 'messaging.send_whatsapp',
+    scope: 'desktop',
+    name: 'إرسال رسالة WhatsApp',
+    description: 'إرسال فعلي عبر قناة WhatsApp Cloud بعد موافقة.',
+    risk: 'high',
+    approval: true,
+    inputs: {
+      conversationId: { type: 'integer', required: true, min: 1 },
+      text: { type: 'string', required: true, max: 4096 }
+    },
+    plan: ['قراءة المحادثة والقناة', 'طلب موافقة', 'إرسال الطلب إلى Meta', 'تسجيل نتيجة المزود'],
+    verify: (result) => Boolean(result && result.sent === true),
+    async execute({ params, services }) {
+      const conversation = services.messaging.getConversation(params.conversationId);
+      if (!conversation.channelId) throw badRequest('المحادثة غير مرتبطة بقناة إرسال');
+      const channel = services.channels.getChannel(conversation.channelId);
+      const delivery = await services.channels.sendText(channel, conversation.customerPhone, params.text);
+      const saved = services.messaging.addMessage(conversation.id, 'employee', params.text, {
+        capability: 'messaging.send_whatsapp',
+        delivery
+      });
+      return {
+        sent: delivery.sent === true,
+        provider: delivery.provider,
+        providerMessageId: delivery.messageId || null,
+        messageId: saved.id,
+        conversationId: conversation.id,
+        source: `قناة ${delivery.provider}`
+      };
+    }
+  },
+  {
+    id: 'composite.low_stock_report',
+    scope: 'desktop',
+    name: 'تقرير المنتجات منخفضة المخزون',
+    description: 'خطوتان متتاليتان: قراءة المخزون ثم تجهيز تقرير نصي، مع التحقق من كل خطوة.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      threshold: { type: 'integer', min: 0, max: 1000, default: 5 },
+      limit: { type: 'integer', min: 1, max: 50, default: 20 }
+    },
+    plan: ['قراءة المنتجات منخفضة المخزون', 'التحقق من نتيجة القراءة', 'تجهيز التقرير'],
+    verify: (result) => Boolean(result && typeof result.report === 'string' && result.steps && result.steps.every((step) => step.ok)),
+    async execute({ params, services }) {
+      const steps = [];
+      let low;
+      try {
+        low = await services.store.lowStock(params);
+        steps.push({ capability: 'store.products.low_stock', ok: true, total: low.items?.length || 0 });
+      } catch (error) {
+        steps.push({ capability: 'store.products.low_stock', ok: false, error: error.message });
+        return { steps, report: null, partial: true, error: error.message };
+      }
+      const items = low.items || [];
+      const lines = items.length
+        ? items.map((item, index) => `${index + 1}. ${item.name || `#${item.id}`} — المخزون: ${item.stock ?? item.current_stock ?? 'غير متاح'}`).join('\n')
+        : 'لا توجد منتجات عند الحد المحدد في النطاق المفحوص.';
+      return {
+        steps,
+        report: `تقرير المنتجات منخفضة المخزون (الحد: ${params.threshold}):\n${lines}\nالمصدر: ${low.source || 'جسر المتجر'} — التغطية: ${low.coverage || 'غير محددة'}`,
+        total: items.length,
+        source: low.source,
+        coverage: low.coverage
+      };
+    }
+  }
+];
+
+function createCapabilitiesService({ db, key, logs, events, store, messaging, channels }) {
+  const byId = new Map(CAPABILITIES.map((item) => [item.id, item]));
+  const services = { store, messaging, channels };
+
+  function list() {
+    return CAPABILITIES.map((item) => ({
+      id: item.id,
+      scope: item.scope,
+      name: item.name,
+      description: item.description,
+      risk: item.risk,
+      approval: item.approval,
+      inputs: Object.fromEntries(Object.entries(item.inputs || {}).map(([name, rule]) => [name, { type: rule.type, required: !!rule.required, default: rule.default }])),
+      available: item.available !== false
+    }));
+  }
+
+  function requireCapability(id) {
+    const capability = byId.get(String(id || ''));
+    if (!capability) throw notFound('القدرة غير مسجلة');
+    if (capability.available === false) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, capability.unavailableReason || 'القدرة غير متاحة حاليًا', 503);
+    return capability;
+  }
+
+  function activeDevice(deviceId) {
+    const row = db.get('SELECT * FROM android_devices WHERE id = ?', [Number(deviceId)]);
+    if (!row || row.status !== 'active' || row.approval_status !== 'approved') throw notFound('الجهاز غير متاح أو غير معتمد');
+    return row;
+  }
+
+  function resolveDevice(deviceId) {
+    if (deviceId) return activeDevice(deviceId);
+    const rows = db.all("SELECT * FROM android_devices WHERE status = 'active' AND approval_status = 'approved' ORDER BY id ASC");
+    if (!rows.length) throw new AppError(ERROR_CODES.VALIDATION, 'لا يوجد جهاز Android معتمد ومتصل', 400);
+    if (rows.length > 1) {
+      const error = new AppError(ERROR_CODES.VALIDATION, 'أكثر من جهاز متاح؛ حدد الجهاز المطلوب', 400);
+      error.devices = rows.map((row) => ({ id: row.id, name: row.device_name }));
+      throw error;
+    }
+    return rows[0];
+  }
+
+  function plan(capabilityId, params, deviceId) {
+    const capability = requireCapability(capabilityId);
+    const clean = validateParams(capability.inputs, params);
+    const device = capability.scope === 'android' ? resolveDevice(deviceId) : null;
+    if (capability.scope === 'android' && !device.command_secret) {
+      throw new AppError(ERROR_CODES.CONFLICT, 'مفتاح أوامر الجهاز غير مهيأ. افتح التطبيق على الهاتف لتوليده.', 409);
+    }
+    return {
+      capability: capability.id,
+      scope: capability.scope,
+      params: clean,
+      deviceId: device?.id || null,
+      deviceName: device?.device_name || null,
+      risk: capability.risk,
+      approval: capability.approval === true,
+      summary: summarize(capability, clean, device),
+      steps: capability.plan || []
+    };
+  }
+
+  function summarize(capability, params, device) {
+    if (capability.id === 'device.send_sms') return `إرسال SMS إلى ${params.to} عبر ${device?.device_name || 'الهاتف'}:\n${params.text}`;
+    if (capability.id === 'device.open_app') return `فتح ${params.app || params.package} على ${device?.device_name || 'الهاتف'}`;
+    if (capability.id === 'device.status') return `قراءة حالة ${device?.device_name || 'الهاتف'}`;
+    if (capability.id === 'store.products.low_stock') return `منتجات بمخزون ${params.threshold} أو أقل`;
+    if (capability.id === 'store.products.search') return `البحث عن «${params.query}» في المتجر`;
+    if (capability.id === 'store.orders.today') return `طلبات آخر ${params.days} يوم`;
+    if (capability.id === 'store.sales.summary') return `ملخص المبيعات آخر ${params.days} يوم`;
+    if (capability.id === 'crm.customers.search') return `البحث عن عميل «${params.query}»`;
+    if (capability.id === 'messaging.send_whatsapp') return `إرسال WhatsApp إلى المحادثة #${params.conversationId}`;
+    return capability.name;
+  }
+
+  function canonical(envelope) {
+    return ['ALAMIA-CMD1', envelope.id, String(envelope.deviceId), envelope.capability, envelope.paramsHash, envelope.expiresAt, envelope.nonce].join('\n');
+  }
+
+  function secretFor(device) {
+    const secret = security.decryptSecret(device.command_secret, key);
+    if (!secret) throw new AppError(ERROR_CODES.CONFLICT, 'مفتاح أوامر الجهاز غير قابل للقراءة؛ أعد توليده من الهاتف', 409);
+    return secret;
+  }
+
+  function sign(device, envelope) {
+    return crypto.createHmac('sha256', secretFor(device)).update(canonical(envelope)).digest('hex');
+  }
+
+  function rotateCommandKey(deviceId) {
+    const device = activeDevice(deviceId);
+    const secret = security.newToken();
+    db.run('UPDATE android_devices SET command_secret = ?, updated_at = ? WHERE id = ?', [security.encryptSecret(secret, key), now(), device.id]);
+    db.run("UPDATE android_commands SET status = 'cancelled', finished_at = ?, error = ? WHERE device_id = ? AND status IN ('queued','delivered')", [now(), 'أُلغي بعد تدوير مفتاح الأوامر', device.id]);
+    logs?.info('android_command', 'تدوير مفتاح أوامر جهاز', { deviceId: device.id });
+    return { commandSecret: secret, keyId: `cmd-${device.id}-${Date.now()}`, rotatedAt: now() };
+  }
+
+  async function dispatch({ capability, params, deviceId, aiCommandId = null, employeeId = null, approvedBy = null }) {
+    const planned = plan(capability, params, deviceId);
+    const descriptor = requireCapability(planned.capability);
+    if (descriptor.scope === 'android') {
+      const device = activeDevice(planned.deviceId);
+      const id = crypto.randomUUID();
+      const paramsJson = JSON.stringify(planned.params);
+      const envelope = {
+        id,
+        deviceId: device.id,
+        capability: descriptor.id,
+        paramsHash: security.sha256(paramsJson),
+        expiresAt: new Date(Date.now() + (descriptor.ttlSeconds || 300) * 1000).toISOString(),
+        nonce: crypto.randomBytes(16).toString('hex')
+      };
+      const signature = sign(device, envelope);
+      db.run(
+        `INSERT INTO android_commands (id, ai_command_id, device_id, capability, params, status, signature, nonce, expires_at, created_by, approved_by, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [id, aiCommandId, device.id, descriptor.id, paramsJson, 'queued', signature, envelope.nonce, envelope.expiresAt, employeeId, approvedBy, now()]
+      );
+      events?.emit('android.command.queued', { id, deviceId: device.id, capability: descriptor.id });
+      logs?.info('android_command', 'إدراج أمر Android في الطابور', { commandId: id, deviceId: device.id, capability: descriptor.id });
+      return {
+        status: 'queued',
+        commandId: id,
+        capability: descriptor.id,
+        deviceId: device.id,
+        deviceName: device.device_name,
+        expiresAt: envelope.expiresAt,
+        summary: planned.summary,
+        plan: planned.steps
+      };
+    }
+
+    try {
+      const result = await descriptor.execute({ params: planned.params, services });
+      if (descriptor.verify && !descriptor.verify(result)) {
+        if (result && result.partial) {
+          return { status: 'failed', capability: descriptor.id, result, error: result.error || 'فشلت إحدى خطوات المهمة', summary: planned.summary, plan: planned.steps };
+        }
+        throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'تم التنفيذ لكن فشل التحقق من النتيجة', 502);
+      }
+      events?.emit('capability.executed', { capability: descriptor.id, ok: true });
+      return { status: 'succeeded', capability: descriptor.id, result, summary: planned.summary, plan: planned.steps };
+    } catch (error) {
+      events?.emit('capability.executed', { capability: descriptor.id, ok: false, error: error.message });
+      logs?.error('capability', 'فشل تنفيذ قدرة سطح المكتب', { capability: descriptor.id, error: error.message });
+      throw error;
+    }
+  }
+
+  function expireStale(deviceId = null) {
+    const timestamp = now();
+    const where = "status IN ('queued','delivered') AND expires_at < ?";
+    if (deviceId) {
+      db.run(`UPDATE android_commands SET status='expired', finished_at=?, error='انتهت صلاحية الأمر' WHERE ${where} AND device_id=?`, [timestamp, timestamp, Number(deviceId)]);
+    } else {
+      db.run(`UPDATE android_commands SET status='expired', finished_at=?, error='انتهت صلاحية الأمر' WHERE ${where}`, [timestamp, timestamp]);
+    }
+  }
+
+  function pullForDevice(deviceId, after = null) {
+    expireStale(deviceId);
+    const device = activeDevice(deviceId);
+    const rows = db.all(
+      `SELECT * FROM android_commands WHERE device_id = ? AND status IN ('queued','delivered')
+       ${after ? 'AND created_at >= ?' : ''} ORDER BY created_at ASC LIMIT 20`,
+      after ? [device.id, String(after)] : [device.id]
+    );
+    const items = rows.map((row) => {
+      const params = safeJson(row.params) || {};
+      const envelope = {
+        id: row.id,
+        deviceId: device.id,
+        capability: row.capability,
+        paramsHash: security.sha256(row.params),
+        expiresAt: row.expires_at,
+        nonce: row.nonce
+      };
+      return {
+        ...envelope,
+        params,
+        paramsCanonical: row.params,
+        signature: row.signature,
+        createdAt: row.created_at
+      };
+    });
+    if (items.length) {
+      db.run("UPDATE android_commands SET status='delivered', delivered_at=COALESCE(delivered_at, ?) WHERE device_id=? AND status='queued'", [now(), device.id]);
+    }
+    return { items, serverTime: now(), deviceId: device.id };
+  }
+
+  function acknowledge(deviceId, commandId) {
+    const command = db.get('SELECT * FROM android_commands WHERE id = ? AND device_id = ?', [String(commandId), Number(deviceId)]);
+    if (!command) throw notFound('الأمر غير موجود لهذا الجهاز');
+    if (['cancelled', 'expired', 'rejected'].includes(command.status)) throw conflict('الأمر لم يعد قابلًا للتنفيذ');
+    db.run("UPDATE android_commands SET status = CASE WHEN status='queued' THEN 'delivered' ELSE status END, delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", [now(), command.id]);
+    return { acknowledged: true, commandId: command.id, status: 'delivered' };
+  }
+
+  function reportResult(deviceId, commandId, payload = {}) {
+    const command = db.get('SELECT * FROM android_commands WHERE id = ? AND device_id = ?', [String(commandId), Number(deviceId)]);
+    if (!command) throw notFound('الأمر غير موجود لهذا الجهاز');
+    if (['succeeded', 'failed', 'expired', 'cancelled', 'rejected'].includes(command.status)) {
+      return { accepted: true, duplicate: true, status: command.status, commandId: command.id };
+    }
+    const status = payload.status === 'succeeded' ? 'succeeded' : payload.status === 'failed' ? 'failed' : null;
+    if (!status) throw badRequest('حالة النتيجة يجب أن تكون succeeded أو failed');
+    const descriptor = requireCapability(command.capability);
+    const result = payload.result && typeof payload.result === 'object' ? payload.result : null;
+    if (status === 'succeeded' && descriptor.verify && !descriptor.verify(result)) {
+      db.run('UPDATE android_commands SET status=?, result=?, error=?, finished_at=? WHERE id=?', ['failed', JSON.stringify(result), 'فشل التحقق من نتيجة الهاتف', now(), command.id]);
+      syncAiCommand(command, 'failed', { message: 'فشل التحقق من نتيجة الهاتف', data: result });
+      throw new AppError(ERROR_CODES.VALIDATION, 'نتيجة الهاتف لا تطابق تحقق القدرة', 422);
+    }
+    const error = payload.error ? String(payload.error).slice(0, 1000) : null;
+    db.run(
+      'UPDATE android_commands SET status=?, result=?, error=?, started_at=COALESCE(?, started_at), finished_at=?, attempts=attempts+1 WHERE id=?',
+      [status, result ? JSON.stringify(result) : null, error, payload.startedAt ? String(payload.startedAt) : null, now(), command.id]
+    );
+    syncAiCommand(command, status === 'succeeded' ? 'completed' : 'failed', {
+      summary: status === 'succeeded' ? describeResult(command.capability, result) : `فشل تنفيذ ${descriptor.name}: ${error || 'خطأ غير معروف'}`,
+      data: result,
+      error,
+      source: `الهاتف: ${deviceName(command.device_id)}`
+    });
+    events?.emit('android.command.finished', { id: command.id, deviceId: command.device_id, status });
+    logs?.info('android_command', 'استلام نتيجة أمر Android', { commandId: command.id, deviceId: command.device_id, status });
+    return { accepted: true, duplicate: false, status, commandId: command.id };
+  }
+
+  function describeResult(capability, result) {
+    if (capability === 'device.status' && result?.data) {
+      const data = result.data;
+      return `حالة ${data.model || 'الهاتف'}: البطارية ${data.battery?.level ?? 'غير معروفة'}%${data.battery?.charging ? ' (تشحن)' : ''}، الشبكة ${data.network?.type || 'غير معروفة'}، التخزين المتاح ${data.storage?.freeMb ?? 'غير معروف'}MB.`;
+    }
+    if (capability === 'device.open_app') return `تم فتح ${result?.data?.app || result?.data?.package || 'التطبيق'} على الهاتف.`;
+    if (capability === 'device.send_sms') return `تم إرسال SMS إلى نظام الهاتف${result?.data?.messageId ? ` (${result.data.messageId})` : ''}. حالة الإرسال: ${result?.data?.delivery || 'dispatched'} — لا يؤكد وصول الرسالة إلى المستلم.`;
+    return 'تم تنفيذ الأمر على الهاتف والتحقق من النتيجة.';
+  }
+
+  function deviceName(deviceId) {
+    return db.get('SELECT device_name FROM android_devices WHERE id = ?', [Number(deviceId)])?.device_name || `#${deviceId}`;
+  }
+
+  function syncAiCommand(command, status, result) {
+    if (!command.ai_command_id) return;
+    db.run('UPDATE ai_commands SET status = ?, result = ?, updated_at = ? WHERE id = ?', [status, JSON.stringify(result), now(), command.ai_command_id]);
+  }
+
+  function listCommands({ deviceId = null, status = null, limit = 50 } = {}) {
+    expireStale(deviceId || null);
+    const where = [];
+    const params = [];
+    if (deviceId) { where.push('c.device_id = ?'); params.push(Number(deviceId)); }
+    if (status) { where.push('c.status = ?'); params.push(String(status)); }
+    const rows = db.all(
+      `SELECT c.*, d.device_name FROM android_commands c JOIN android_devices d ON d.id = c.device_id
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY c.created_at DESC LIMIT ?`,
+      [...params, Math.min(100, Math.max(1, Number(limit) || 50))]
+    );
+    return { items: rows.map(mapCommand) };
+  }
+
+  function getCommand(id) {
+    const row = db.get('SELECT c.*, d.device_name FROM android_commands c JOIN android_devices d ON d.id = c.device_id WHERE c.id = ?', [String(id)]);
+    return row ? mapCommand(row) : null;
+  }
+
+  function cancelCommand(id, employeeId = null) {
+    const row = db.get('SELECT * FROM android_commands WHERE id = ?', [String(id)]);
+    if (!row) throw notFound('الأمر غير موجود');
+    if (['succeeded', 'failed', 'expired', 'cancelled', 'rejected'].includes(row.status)) throw badRequest('لا يمكن إلغاء أمر منتهٍ');
+    db.run("UPDATE android_commands SET status='cancelled', finished_at=?, error=? WHERE id=?", [now(), 'أُلغي من لوحة التحكم', row.id]);
+    if (row.ai_command_id) syncAiCommand(row, 'cancelled', { message: 'أُلغي الأمر من لوحة التحكم' });
+    logs?.info('android_command', 'إلغاء أمر Android', { commandId: row.id, employeeId });
+    return { cancelled: true, commandId: row.id };
+  }
+
+  function mapCommand(row) {
+    return {
+      id: row.id,
+      aiCommandId: row.ai_command_id,
+      deviceId: row.device_id,
+      deviceName: row.device_name,
+      capability: row.capability,
+      params: safeJson(row.params) || {},
+      status: row.status,
+      createdAt: row.created_at,
+      deliveredAt: row.delivered_at,
+      startedAt: row.started_at,
+      finishedAt: row.finished_at,
+      result: safeJson(row.result),
+      error: row.error,
+      attempts: row.attempts
+    };
+  }
+
+  function safeJson(value) {
+    try { return JSON.parse(value); } catch { return null; }
+  }
+
+  return {
+    list,
+    plan,
+    dispatch,
+    pullForDevice,
+    acknowledge,
+    reportResult,
+    rotateCommandKey,
+    listCommands,
+    getCommand,
+    cancelCommand,
+    expireStale
+  };
+}
+
+module.exports = { createCapabilitiesService, CAPABILITIES };

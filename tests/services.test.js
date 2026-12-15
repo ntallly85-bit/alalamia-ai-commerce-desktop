@@ -203,6 +203,7 @@ test('Android read-only sync paginates snapshots and acknowledges cursors idempo
   const devices = createDeviceService({ db, logs, events, deviceAuth });
   const registered = devices.register({ deviceUuid: 'android-sync-001', deviceName: 'هاتف المزامنة' });
   devices.approve(registered.device.id, { id: 1 });
+  db.run("UPDATE android_devices SET sync_scope = 'all' WHERE id = ?", [registered.device.id]);
   db.run("INSERT INTO customers (name, phone, created_at, updated_at) VALUES ('عميل المزامنة','sync-1','now','now')");
 
   const first = sync.pull(registered.device.id, null, 1);
@@ -220,6 +221,27 @@ test('Android read-only sync paginates snapshots and acknowledges cursors idempo
   assert.equal(incremental.mode, 'changes');
   assert.equal(incremental.changes.length, 1);
   assert.equal(incremental.changes[0].entityType, 'customer');
+  db.close();
+});
+
+test('Android sync defaults to the device own scope and hides unrelated customers', async () => {
+  const { db, logs, events } = await setup();
+  const sync = createSyncService({ db });
+  const deviceAuth = createDeviceAuthService({ db, config, logs, events });
+  const devices = createDeviceService({ db, logs, events, deviceAuth });
+  const first = devices.register({ deviceUuid: 'android-scope-001', deviceName: 'هاتف أول' });
+  const second = devices.register({ deviceUuid: 'android-scope-002', deviceName: 'هاتف ثان' });
+  devices.approve(first.device.id, { id: 1 });
+  devices.approve(second.device.id, { id: 1 });
+  db.run("INSERT INTO customers (name, phone, created_at, updated_at) VALUES ('عميل الهاتف الأول','0501111111','now','now')");
+  db.run("INSERT INTO customers (name, phone, created_at, updated_at) VALUES ('عميل الهاتف الثاني','0502222222','now','now')");
+  db.run("INSERT INTO android_contacts (device_id, source_id, display_name, phone_number, created_at, updated_at) VALUES (?,?,?,?,?,?)", [first.device.id, 'c1', 'عميل الهاتف الأول', '0501111111', 'now', 'now']);
+
+  const page = sync.pull(first.device.id, null, 50);
+  assert.equal(page.customers.length, 1);
+  assert.equal(page.customers[0].name, 'عميل الهاتف الأول');
+  const other = sync.pull(second.device.id, null, 50);
+  assert.equal(other.customers.length, 0);
   db.close();
 });
 

@@ -95,6 +95,16 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/android\/devices\/(\d+)\/disable$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.setStatus(Number(params[0]), 'disabled', employee));
   route('POST', /^\/api\/android\/devices\/(\d+)\/enable$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.setStatus(Number(params[0]), 'active', employee));
   route('POST', /^\/api\/android\/devices\/(\d+)\/revoke$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.devices.revoke(Number(params[0]), employee));
+  route('POST', /^\/api\/android\/devices\/(\d+)\/sync-scope$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, body, employee }) => services.devices.setSyncScope(Number(params[0]), body.scope, employee));
+  route('POST', /^\/api\/v1\/android\/devices\/command-key$/, null, ({ deviceSession }) => services.capabilities.rotateCommandKey(deviceSession.deviceId));
+  route('GET', /^\/api\/v1\/android\/commands$/, null, ({ query, deviceSession }) => services.capabilities.pullForDevice(deviceSession.deviceId, query.get('after')));
+  route('POST', /^\/api\/v1\/android\/commands\/([A-Za-z0-9-]+)\/ack$/, null, ({ params, deviceSession }) => services.capabilities.acknowledge(deviceSession.deviceId, params[0]));
+  route('POST', /^\/api\/v1\/android\/commands\/([A-Za-z0-9-]+)\/result$/, null, ({ params, body, deviceSession }) => services.capabilities.reportResult(deviceSession.deviceId, params[0], body));
+  route('GET', /^\/api\/capabilities$/, PERMISSIONS.AI_VIEW, () => ({ items: services.capabilities.list() }));
+  route('POST', /^\/api\/android\/devices\/(\d+)\/commands$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, body, employee }) => services.commandCenter.submitCapability({ capability: body.capability, params: body.params, deviceId: Number(params[0]), employeeId: employee.id, throwOnError: true }));
+  route('GET', /^\/api\/android\/commands$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ query }) => services.capabilities.listCommands({ deviceId: query.get('deviceId'), status: query.get('status'), limit: query.get('limit') }));
+  route('GET', /^\/api\/android\/commands\/([A-Za-z0-9-]+)$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ params }) => services.capabilities.getCommand(params[0]));
+  route('POST', /^\/api\/android\/commands\/([A-Za-z0-9-]+)\/cancel$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.capabilities.cancelCommand(params[0], employee.id));
   route('GET', /^\/api\/android\/data\/summary$/, PERMISSIONS.ANDROID_DATA_VIEW, () => services.androidData.summary());
   route('GET', /^\/api\/android\/data\/(contacts|messages|calls|notifications)$/, PERMISSIONS.ANDROID_DATA_VIEW, ({ params, query }) => services.androidData.list(params[0], { deviceId: query.get('deviceId'), query: query.get('q'), limit: query.get('limit') }));
 
@@ -340,6 +350,9 @@ function createApiServer({ config, db, services, logs, events }) {
           || url.pathname === '/api/v1/android/sync'
           || url.pathname === '/api/v1/android/sync/ack'
           || url.pathname === '/api/v1/android/data/batch'
+          || url.pathname === '/api/v1/android/devices/command-key'
+          || url.pathname === '/api/v1/android/commands'
+          || /^\/api\/v1\/android\/commands\/[A-Za-z0-9-]+\/(ack|result)$/.test(url.pathname)
           || /^\/api\/v1\/android\/conversations\/\d+\/messages$/.test(url.pathname)
           || /^\/api\/v1\/android\/devices\/\d+\/(renew|logout)$/.test(url.pathname);
         if (isDeviceSessionRoute) {

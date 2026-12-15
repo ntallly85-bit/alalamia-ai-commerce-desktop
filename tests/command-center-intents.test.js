@@ -166,7 +166,7 @@ test('Arabic phrase variants resolve to the same intents', async (t) => {
   }
 
   const weekly = await app.services.commandCenter.understand('حلل مبيعات الأسبوع');
-  assert.equal(weekly.intent, 'weekly_report');
+  assert.equal(weekly.intent, 'sales_analysis');
   assert.equal(weekly.days, 7);
 
   const monthly = await app.services.commandCenter.understand('تقرير الشهر');

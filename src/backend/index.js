@@ -22,6 +22,7 @@ const { createAndroidDataService } = require('./services/android-data');
 const { BridgeClient } = require('../store-integration/bridge-client');
 const { createAgent } = require('../ai-engine/agent');
 const { createCommandCenter } = require('./services/command-center');
+const { createCapabilitiesService } = require('./services/capabilities');
 const { createAutomationCenter } = require('./services/automation-center');
 const { createChannelManager } = require('../channels/manager');
 const { createApiServer } = require('./server');
@@ -84,7 +85,8 @@ async function start({ dataDir, port } = {}) {
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
-  const commandCenter = createCommandCenter({ db, logs, admin, messaging, store });
+  const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels });
+  const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
   const agent = createAgent({ admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
@@ -92,7 +94,7 @@ async function start({ dataDir, port } = {}) {
   const androidData = createAndroidDataService({ db, logs, events });
 
   const services = {
-    db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, devices, agent, commandCenter, automation,
+    db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, devices, agent, commandCenter, automation, capabilities,
     provisioning,
     channelManager,
     bridgeStatus() {

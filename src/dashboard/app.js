@@ -501,13 +501,14 @@ function deviceStatusLabel(device) {
 async function renderAndroidDevices() {
   const data = await api('/api/android/devices');
   $('#content').innerHTML = `<div class="card"><div class="toolbar"><div><h3>أجهزة Android</h3><p class="muted small">الأجهزة على الشبكة المحلية تُسجَّل وتُعتمد تلقائيًا بمفتاح جهاز خاص (Zero-Touch). الأجهزة القادمة من شبكة غير موثوقة تبقى بانتظار الاعتماد ويُعرض لها كود اقتران. الإبطال يمنع إعادة التسجيل.</p></div><button class="btn" id="refresh-android-devices">تحديث</button></div>
-    <div class="table-wrap"><table><thead><tr><th>الجهاز</th><th>المعرّف</th><th>الإصدار</th><th>الحالة</th><th>بصمة المفتاح</th><th>آخر IP</th><th>آخر اتصال</th><th></th></tr></thead><tbody>
-    ${data.items.map((device) => `<tr><td>${esc(device.deviceName)}</td><td dir="ltr" class="small">${esc(device.deviceUuid)}</td><td dir="ltr">${esc(device.appVersion || '—')}</td><td><span class="badge ${device.status === 'active' ? 'active' : 'inactive'}">${deviceStatusLabel(device)}</span></td><td dir="ltr" class="small">${device.keyFingerprint ? `${esc(device.keyFingerprint.slice(0, 16))}…` : '—'}</td><td dir="ltr" class="small">${esc(device.lastIp || '—')}</td><td>${fmt(device.lastSeenAt)}</td><td class="actions">
+    <div class="table-wrap"><table><thead><tr><th>الجهاز</th><th>المعرّف</th><th>الإصدار</th><th>الحالة</th><th>بصمة المفتاح</th><th>نطاق المزامنة</th><th>آخر IP</th><th>آخر اتصال</th><th></th></tr></thead><tbody>
+    ${data.items.map((device) => `<tr><td>${esc(device.deviceName)}</td><td dir="ltr" class="small">${esc(device.deviceUuid)}</td><td dir="ltr">${esc(device.appVersion || '—')}</td><td><span class="badge ${device.status === 'active' ? 'active' : 'inactive'}">${deviceStatusLabel(device)}</span></td><td dir="ltr" class="small">${device.keyFingerprint ? `${esc(device.keyFingerprint.slice(0, 16))}…` : '—'}</td><td><span class="badge ${device.syncScope === 'all' ? 'pending' : 'inactive'}">${device.syncScope === 'all' ? 'كل البيانات' : 'جهات الهاتف'}</span></td><td dir="ltr" class="small">${esc(device.lastIp || '—')}</td><td>${fmt(device.lastSeenAt)}</td><td class="actions">
       ${device.approvalStatus === 'pending' ? `<button class="btn sm primary" data-approve-device="${device.id}">اعتماد</button>` : ''}
       ${device.approvalStatus === 'approved' && !device.paired && !device.keyFingerprint ? `<button class="btn sm primary" data-pair-device="${device.id}">كود اقتران</button>` : ''}
       ${device.status === 'active' ? `<button class="btn sm" data-disable-device="${device.id}">تعطيل</button>` : device.status === 'disabled' ? `<button class="btn sm" data-enable-device="${device.id}">تفعيل</button>` : ''}
+      ${device.status !== 'revoked' ? `<button class="btn sm" data-sync-scope="${device.id}" data-current-scope="${device.syncScope || 'own'}">${device.syncScope === 'all' ? 'تقييد للمالك' : 'السماح بكل البيانات'}</button>` : ''}
       ${device.status !== 'revoked' ? `<button class="btn sm danger" data-revoke-device="${device.id}">إبطال</button>` : ''}
-    </td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا توجد أجهزة مسجلة</td></tr>'}
+    </td></tr>`).join('') || '<tr><td colspan="9" class="empty">لا توجد أجهزة مسجلة</td></tr>'}
     </tbody></table></div></div>`;
   $('#refresh-android-devices').onclick = () => renderAndroidDevices();
   const approveDevice = async (id) => {
@@ -524,6 +525,14 @@ async function renderAndroidDevices() {
     button.onclick = async () => {
       const action = button.dataset.disableDevice ? 'disable' : 'enable';
       try { await api(`/api/android/devices/${button.dataset.disableDevice || button.dataset.enableDevice}/${action}`, { method: 'POST' }); await renderAndroidDevices(); toast(action === 'disable' ? 'تم تعطيل الجهاز' : 'تم تفعيل الجهاز', 'ok'); }
+      catch (error) { toast(error.message, 'error'); }
+    };
+  });
+  $$('[data-sync-scope]').forEach((button) => {
+    button.onclick = async () => {
+      const next = button.dataset.currentScope === 'all' ? 'own' : 'all';
+      if (next === 'all' && !confirm('السماح لهذا الجهاز بمزامنة كل العملاء والمحادثات؟ لا تفعل ذلك إلا لجهاز إداري موثوق.')) return;
+      try { await api(`/api/android/devices/${button.dataset.syncScope}/sync-scope`, { method: 'POST', body: { scope: next } }); await renderAndroidDevices(); toast(next === 'all' ? 'تم تفعيل مزامنة كل البيانات' : 'تم تقييد المزامنة بجهات الهاتف', 'ok'); }
       catch (error) { toast(error.message, 'error'); }
     };
   });
@@ -641,8 +650,13 @@ function renderCampaigns() {
 /* -------------------------- command center -------------------------- */
 
 async function renderCommandCenter() {
-  const [commands, agents, automations] = await Promise.all([api('/api/ai/commands?limit=30'), api('/api/ai/agents'), api('/api/ai/automations')]);
+  const [commands, agents, automations, deviceCommands, capabilities] = await Promise.all([
+    api('/api/ai/commands?limit=30'), api('/api/ai/agents'), api('/api/ai/automations'),
+    api('/api/android/commands?limit=20').catch(() => ({ items: [] })), api('/api/capabilities').catch(() => ({ items: [] }))
+  ]);
   const monitoring = await api('/api/ai/monitoring');
+  const deviceStatusLabel = { queued: 'بانتظار الهاتف', delivered: 'وصل للهاتف', succeeded: 'نجح', failed: 'فشل', expired: 'منتهي', cancelled: 'ملغى', rejected: 'مرفوض' };
+  const deviceRows = deviceCommands.items.map((item) => `<div class="list-row"><div><strong>${esc(item.capability)}</strong><div class="small muted">${esc(item.deviceName)} · ${fmt(item.createdAt)}${item.error ? ` · ${esc(item.error)}` : ''}</div>${item.result?.data?.battery ? `<div class="small">بطارية ${esc(String(item.result.data.battery.level))}% · شبكة ${esc(item.result.data.network?.type || '')}</div>` : ''}</div><div class="actions"><span class="badge ${item.status === 'succeeded' ? 'active' : ['failed','expired','cancelled','rejected'].includes(item.status) ? 'error' : 'pending'}">${esc(deviceStatusLabel[item.status] || item.status)}</span>${['queued','delivered'].includes(item.status) ? `<button class="btn sm danger" data-cancel-device-command="${item.id}">إلغاء</button>` : ''}</div></div>`).join('');
   const commandRows = commands.items.map((command) => `<div class="list-item command-item">
     <div><strong>${esc(command.text)}</strong><div class="small muted">${esc(command.agent.name)} · ${fmt(command.createdAt)}</div>
     <div class="small" style="margin-top:6px">${command.plan.map((step, index) => `${index + 1}. ${esc(step)}`).join(' · ')}</div>
@@ -653,13 +667,15 @@ async function renderCommandCenter() {
     <div class="card"><div class="toolbar"><div><h3>أرسل أمرًا للنظام</h3><p class="muted small">يتم فهم الأمر، إعداد خطة، تحديد الوكيل، ثم تنفيذ الاستعلامات الآمنة فقط مباشرة.</p></div></div>
       <label class="field">الأمر باللغة العربية<textarea id="command-text" rows="4" placeholder="مثال: حلل مبيعات اليوم"></textarea></label>
       <div class="actions" style="margin-top:12px"><button class="btn primary" id="run-command">تحليل وتنفيذ</button><button class="btn" id="plan-command">عرض الخطة فقط</button><button class="btn" id="understand-command">اختبار الفهم فقط</button></div>
-      <div class="small muted" style="margin-top:14px">أمثلة: اعرض أكثر المنتجات مبيعًا، أنشئ تقريرًا عن أداء المتجر خلال الأسبوع، جهز حملة للمنتجات الجديدة.</div>
+      <div class="small muted" style="margin-top:14px">أمثلة: اعرض مبيعات آخر سبعة أيام، ما المنتجات التي أوشكت على النفاد؟، افتح تطبيق واتساب على الهاتف، اعرض حالة الهاتف المتصل، أرسل رسالة SMS إلى رقم محدد، اعرض طلبات اليوم، ابحث عن عميل، جهّز تقريرًا عن أداء المتجر.</div>
+      <div class="small muted" style="margin-top:8px">القدرات المسجلة: ${capabilities.items.filter((item) => item.available !== false).map((item) => `<span class="badge inactive" title="${esc(item.description)}">${esc(item.name)}</span>`).join(' ')}</div>
       <div id="command-result" class="note" style="margin-top:14px;display:none"></div>
     </div>
     <div class="card"><div class="toolbar"><h3>الوكلاء المتاحون</h3><button class="btn sm" id="new-agent">إضافة وكيل</button></div><div class="list">${agents.items.map((agent) => `<div class="list-row"><div><strong>${esc(agent.name)}</strong><div class="small muted">${esc(agent.capabilities.join(' · '))} · استقلالية: ${esc(agent.autonomy)}</div></div><div class="actions"><span class="badge ${agent.enabled ? 'active' : 'inactive'}">${agent.enabled ? 'جاهز' : 'متوقف'}</span><button class="btn sm" data-edit-agent="${agent.id}">تعديل</button></div></div>`).join('')}</div></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>الأتمتة الآمنة</h3><p class="muted small">الاستعلامات للقراءة فقط؛ العمليات الحساسة مرفوضة من Backend.</p></div><button class="btn sm primary" id="new-automation">إضافة أتمتة</button></div><div class="list">${automations.items.map((item) => `<div class="list-row"><div><strong>${esc(item.name)}</strong><div class="small muted">${esc(item.commandText)} · كل ${item.intervalMinutes} دقيقة${item.lastStatus ? ` · ${esc(item.lastStatus)}` : ''}</div></div><div class="actions"><span class="badge ${item.enabled ? 'active' : 'inactive'}">${item.enabled ? 'مفعّلة' : 'متوقفة'}</span><button class="btn sm" data-run-automation="${item.id}">تشغيل</button><button class="btn sm" data-edit-automation="${item.id}">تعديل</button><button class="btn sm danger" data-delete-automation="${item.id}">حذف</button></div></div>`).join('') || '<div class="empty">لا توجد أتمتة بعد</div>'}</div></div>
   <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>مراقبة الذكاء الاصطناعي</h3><p class="muted small">${monitoring.providers.filter((provider) => provider.enabled).length} مزودًا مفعّلًا · ${monitoring.aiLogs.length} سجلًا حديثًا</p></div><button class="btn sm" id="refresh-monitoring">تحديث</button></div><div class="list">${monitoring.aiLogs.slice(0, 12).map((log) => `<div class="list-item"><div><strong>${esc(log.action || log.message || 'نشاط AI')}</strong><div class="small muted">${esc(log.source || '')} · ${fmt(log.createdAt)}</div></div><span class="badge inactive">${esc(log.level || 'info')}</span></div>`).join('') || '<div class="empty">لا توجد سجلات مراقبة بعد</div>'}</div></div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>أوامر الأجهزة</h3><p class="muted small">حالة التسليم والتنفيذ الفعلية من الهاتف. النجاح لا يُسجل قبل وصول نتيجة متحققة.</p></div><button class="btn sm" id="refresh-device-commands">تحديث</button></div><div class="list">${deviceRows || '<div class="empty">لا توجد أوامر أجهزة بعد</div>'}</div></div>
   <div class="card" style="margin-top:16px"><div class="toolbar"><h3>سجل الأوامر والموافقات</h3><button class="btn sm" id="refresh-commands">تحديث</button></div><div class="list">${commandRows || '<div class="empty">لا توجد أوامر بعد</div>'}</div></div>`;
 
   async function submitCommand(execute) {
@@ -668,7 +684,7 @@ async function renderCommandCenter() {
     const box = $('#command-result'); box.style.display = 'block'; box.textContent = 'جارٍ تحليل الأمر…';
     try {
       const command = await api('/api/ai/commands', { method: 'POST', body: { text, execute } });
-      box.innerHTML = `<strong>${esc(command.agent.name)}</strong> — ${esc(command.status)}<br>${command.plan.map((step, index) => `${index + 1}. ${esc(step)}`).join('<br>')}${command.result?.summary ? `<hr>${esc(command.result.summary)}` : ''}${command.result?.message ? `<br>${esc(command.result.message)}` : ''}`;
+      box.innerHTML = `<strong>${esc(command.agent.name)}</strong> — ${esc(command.status)}<br>${command.plan.map((step, index) => `${index + 1}. ${esc(step)}`).join('<br>')}${command.result?.summary ? `<hr>${esc(command.result.summary)}` : ''}${command.result?.message ? `<br>${esc(command.result.message)}` : ''}${command.result?.commandId ? `<br><span class="small muted">أمر الجهاز: ${esc(command.result.commandId)} · ${esc(command.result.deviceName || '')}</span>` : ''}`;
       await renderCommandCenter();
     } catch (error) { box.textContent = error.message; }
   }
@@ -684,11 +700,13 @@ async function renderCommandCenter() {
   $('#run-command').onclick = () => submitCommand(true);
   $('#plan-command').onclick = () => submitCommand(false);
   $('#refresh-commands').onclick = () => renderCommandCenter();
+  $('#refresh-device-commands').onclick = () => renderCommandCenter();
+  $$('[data-cancel-device-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/android/commands/${button.dataset.cancelDeviceCommand}/cancel`, { method: 'POST' }); toast('تم إلغاء أمر الجهاز', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
   $('#refresh-monitoring').onclick = () => renderCommandCenter();
   $('#new-agent').onclick = () => agentModal();
   $('#new-automation').onclick = () => automationModal();
   $$('[data-edit-agent]').forEach((button) => { button.onclick = () => agentModal(agents.items.find((item) => item.id === Number(button.dataset.editAgent))); });
-  $$('[data-approve-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/commands/${button.dataset.approveCommand}/approve`, { method: 'POST' }); toast('تم تسجيل الموافقة دون تنفيذ خارجي', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
+  $$('[data-approve-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/commands/${button.dataset.approveCommand}/approve`, { method: 'POST' }); toast('تمت الموافقة وإرسال الأمر إلى المنفذ', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
   $$('[data-reject-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/commands/${button.dataset.rejectCommand}/reject`, { method: 'POST', body: { reason: 'رفض من مركز الأوامر' } }); toast('تم رفض العملية', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
   $$('[data-run-automation]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/automations/${button.dataset.runAutomation}/run`, { method: 'POST' }); toast('تم تشغيل الأتمتة', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
   $$('[data-delete-automation]').forEach((button) => { button.onclick = async () => { if (!confirm('حذف هذه الأتمتة؟')) return; try { await api(`/api/ai/automations/${button.dataset.deleteAutomation}`, { method: 'DELETE' }); toast('تم حذف الأتمتة', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
