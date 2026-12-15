@@ -16,11 +16,21 @@ concurrency:
 jobs:
   test:
     name: Node tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Checkout Android repository for cross-repo tests
+        uses: actions/checkout@v4
+        with:
+          repository: ntallly85-bit/alalamia-ai-commerce-android
+          ref: develop
+          path: .android-src
+
+      - name: Link Android repository beside the workspace
+        run: ln -sfn "$GITHUB_WORKSPACE/.android-src" "$GITHUB_WORKSPACE/../alalamia-ai-commerce-android"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -40,7 +50,7 @@ jobs:
 
   e2e:
     name: Dashboard E2E
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout
