@@ -418,6 +418,12 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     if (Array.isArray(data.products)) return `${data.total ?? data.products.length} منتج من المتجر.`;
     if (Array.isArray(data.items)) return `${data.items.length} عنصر.`;
     if (Array.isArray(data.orders)) return `${data.orders.length} طلب.`;
+    if (data.customer) return `بيانات العميل ${data.customer.name || data.customer.phone || `#${data.customer.id}`} مع ${Array.isArray(data.customer.conversations) ? data.customer.conversations.length : 0} محادثة.`;
+    if (data.order) return `حالة الطلب #${data.order.id || data.order.order_id || ''}: ${data.order.status || data.order.order_status || 'غير محددة'}.`;
+    if (data.status && data.order_id) return `حالة الطلب #${data.order_id}: ${data.status}.`;
+    if (data.archived) return `أُرشف المنتج #${data.id || data.product?.id || ''}.`;
+    if (data.updated && data.product) return `حُدّث المنتج #${data.product.id || ''}${Array.isArray(data.changed) ? ` (${data.changed.join('، ')})` : ''}.`;
+    if (data.updated && data.status) return `حُدّثت الحالة إلى ${data.status}.`;
     if (Array.isArray(data.daily)) return `ملخص مبيعات ${data.days || ''} يوم.`;
     return 'تم التنفيذ والتحقق من النتيجة.';
   }
@@ -485,8 +491,15 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
   function hasAny(text, words) { return words.some((word) => text.includes(word)); }
 
   function parsePhone(text) {
-    const match = String(text).match(/\+?\d[\d\s()\-]{5,}\d/);
-    return match ? match[0].replace(/[\s()\-]/g, '') : null;
+    const runs = (String(text).match(/\+?\d+/g) || []).map((value) => value.replace(/\D/g, '')).filter(Boolean);
+    const long = runs.find((value) => value.length >= 7 && value.length <= 15);
+    if (long) return long;
+    if (runs.length > 1 && runs[0].length <= 3) {
+      const rest = runs.slice(1).join('');
+      if (rest.length >= 7 && rest.length <= 15) return rest;
+    }
+    const joined = runs.join('');
+    return joined.length >= 7 && joined.length <= 15 ? joined : null;
   }
 
   function parseSmsBody(text) {
@@ -564,7 +577,22 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     db.run(`INSERT INTO ai_commands (text, intent, agent, status, plan, result, employee_id, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?)`, [planned.summary, `capability:${planned.capability}`, capabilityAgent(planned.capability), 'planned', JSON.stringify(plan), null, employeeId || null, now(), now()]);
     const id = db.lastId();
-    const meta = { capability: planned.capability, summary: planned.summary, deviceId: planned.deviceId, deviceName: planned.deviceName, steps: planned.steps, plan: plan.steps };
+    const meta = {
+      capability: planned.capability,
+      summary: planned.summary,
+      deviceId: planned.deviceId,
+      deviceName: planned.deviceName,
+      steps: planned.steps,
+      plan: plan.steps,
+      risk: planned.risk,
+      service: planned.scope === 'android' ? `الهاتف: ${planned.deviceName || '—'}` : 'خدمة سطح المكتب',
+      params: planned.params,
+      recipient: planned.params?.to || null,
+      messageText: planned.params?.text || null,
+      expected: planned.approval
+        ? 'لن يُنفذ أي إجراء قبل ضغط «موافقة»، وسيُعاد طلب الموافقة إذا تغيّرت التفاصيل.'
+        : 'قراءة بيانات حقيقية والتحقق من النتيجة قبل عرضها.'
+    };
     if (!execute) {
       update(id, 'planned', { ...meta, message: 'تم إعداد الخطة فقط. اضغط «تحليل وتنفيذ» لتنفيذ العملية.' });
       return get(id);
@@ -579,7 +607,231 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     return runCapability(id, planned, employeeId, null, throwOnError);
   }
 
+  function directCapabilityCommand(text) {
+    const n = normalizeArabic(text);
+    const number = (n.match(/(?:#|رقم|طلب|منتج|عميل)\s*(\d{1,9})/) || n.match(/\b(\d{1,9})\b/));
+    const id = number ? Number(number[1]) : null;
+    if (/(تفاصيل|معلومات).*(المنتج|منتج)/.test(n) || /(المنتج|منتج)\s+(رقم|#)/.test(n) || /(اعرض|عرض)\s+(المنتج|منتج)\s*(رقم|#|\d)/.test(n)) {
+      if (!id) return { clarification: 'حدد رقم المنتج المطلوب.' };
+      return { capability: 'store.products.get', params: { id } };
+    }
+    if (/(ارسل|أرسل|send).*(واتساب|whatsapp)/.test(n)) {
+      const conversation = n.match(/(?:محادثه|محادثة|رقم|#)\s*(\d{1,9})/);
+      const body = parseSmsBody(text);
+      if (!conversation) return { clarification: 'حدد رقم المحادثة التي ستُرسل إليها رسالة واتساب.' };
+      if (!body) return { clarification: 'حدد نص رسالة واتساب.' };
+      return { capability: 'messaging.send_whatsapp', params: { conversationId: Number(conversation[1]), text: body } };
+    }
+    if ((/(حاله|حالة|تتبع|تفاصيل)\s+(الطلب|طلب)/.test(n) || /(الطلب|طلب)\s+(رقم|#)/.test(n)) && !/(غير|حدث|عدل|عدّل)/.test(n)) {
+      const phone = parsePhone(text);
+      if (!id) return { clarification: 'حدد رقم الطلب المطلوب.' };
+      if (!phone) return { clarification: 'لتأكيد الهوية، أرسل رقم الطلب مع رقم الهاتف المسجل في الطلب.' };
+      return { capability: 'store.orders.get', params: { orderId: id, phone } };
+    }
+    if (/(تفاصيل|معلومات)\s+(العميل|عميل)/.test(n)) {
+      if (!id) return { clarification: 'حدد رقم العميل المطلوب.' };
+      return { capability: 'crm.customers.get', params: { id } };
+    }
+    if (/(ابحث|بحث|دور)\s+(عن|لي)?\s*(منتج|منتجات)/.test(n)) {
+      const query = String(text).replace(/ابحث|بحث|دور|عن|لي|منتج|منتجات|في|المتجر|search|find/gi, ' ').replace(/\s+/g, ' ').trim();
+      if (!query) return { clarification: 'اكتب اسم المنتج أو نوعه للبحث.' };
+      return { capability: 'store.products.search', params: { query, limit: 10 } };
+    }
+    if (/(ارشف|أرشف|احذف|حذف|اخف|إخفاء|اوقف|أوقف).*(المنتج|منتج)/.test(n) && !/طلب/.test(n)) {
+      if (!id) return { clarification: 'حدد رقم المنتج المطلوب أرشفته.' };
+      return { capability: 'store.products.archive', params: { id } };
+    }
+    if (/(عدل|حدث|غير|عدّل).*(منتج|المنتج|سعر|مخزون)/.test(n)) {
+      if (!id) return { clarification: 'حدد رقم المنتج المطلوب تعديله.' };
+      const params = { id };
+      const numbers = (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
+      const newValue = numbers.find((value) => value !== id);
+      const nameMatch = String(text).match(/(?:اسم|الاسم)\s*[:\-]?\s*["“”']?([^"“”']{2,80})["“”']?/);
+      if (/(سعر|السعر)/.test(n) && newValue !== undefined) params.unitPrice = newValue;
+      if (/(مخزون|الكميه|الكمية)/.test(n) && newValue !== undefined) params.currentStock = newValue;
+      if (nameMatch) params.name = nameMatch[1].trim();
+      if (/(اوقف|أوقف|عطل|اخف|إخفاء|غير نشط)/.test(n)) params.status = 'inactive';
+      if (/(فعل|نشط|اعادة|إعادة)/.test(n)) params.status = 'active';
+      if (!Object.keys(params).some((key) => key !== 'id')) return { clarification: 'حدد القيمة الجديدة: سعر أو مخزون أو اسم أو حالة المنتج.' };
+      return { capability: 'store.products.update', params };
+    }
+    if (/(غير|حدث|عدل).*(حاله|حالة|وضع).*(الطلب|طلب)/.test(n)) {
+      if (!id) return { clarification: 'حدد رقم الطلب المطلوب.' };
+      let status = null;
+      if (/(مكتمل|مكتمله|اكتمل|completed)/.test(n)) status = 'completed';
+      else if (/(قيد المعالجه|قيد المعالجة|معالجه|معالجة|processing)/.test(n)) status = 'processing';
+      else if (/(ملغي|ملغى|الغاء|canceled)/.test(n)) status = 'canceled';
+      else if (/(مرتجع|returned)/.test(n)) status = 'returned';
+      else if (/(فشل|failed)/.test(n)) status = 'failed';
+      else if (/(معلق|pending)/.test(n)) status = 'pending';
+      if (!status) return { clarification: 'حدد الحالة الجديدة: pending أو processing أو completed أو canceled أو returned أو failed.' };
+      return { capability: 'store.orders.update_status', params: { orderId: id, status } };
+    }
+    if (/(عدل|حدث|غير).*(بيانات|ملاحظات|هاتف|اسم).*(العميل|عميل)/.test(n)) {
+      if (!id) return { clarification: 'حدد رقم العميل المطلوب.' };
+      const params = { id };
+      const nameMatch = String(text).match(/(?:اسم|الاسم)\s*[:\-]?\s*["“”']?([^"“”']{2,80})["“”']?/);
+      const notesMatch = String(text).match(/(?:ملاحظات|ملاحظه|ملاحظة)\s*[:\-]?\s*["“”']?([^"“”']{2,300})["“”']?/);
+      const phone = parsePhone(text);
+      if (nameMatch) params.name = nameMatch[1].trim();
+      if (notesMatch) params.notes = notesMatch[1].trim();
+      if (phone) params.phone = phone;
+      if (Object.keys(params).length === 1) return { clarification: 'حدد الاسم أو الهاتف أو الملاحظات الجديدة.' };
+      return { capability: 'crm.customers.update', params };
+    }
+    return null;
+  }
+
+  let automation = null;
+  function attachAutomation(service) { automation = service; }
+
+  function taskCommandKind(text) {
+    const n = normalizeArabic(text);
+    const hasTaskWord = /(مهمه|مهمة|مهام|تذكير)/.test(n);
+    const hasSchedule = /(كل يوم|يوميا|كل صباح|كل مساء|كل اسبوع|اسبوعيا|كل شهر|شهريا|كل ساعه|ساعيا|كل \d+ دقيق|بعد \d+|الساعه \d+)/.test(n);
+    const hasCreateVerb = /(انشي|انشئ|أنشئ|اضف|أضف|اعمل|سجل|راقب|ذكرني|ارسل تقرير|أرسل تقرير)/.test(n);
+    if (hasTaskWord && /(اوقف|أوقف|علق|عطل|ايقاف)/.test(n)) return 'pause';
+    if (hasTaskWord && /(استينف|استئنف|استأنف|استانف|شغل|فعل|اعد تشغيل|أعد تشغيل)/.test(n)) return 'resume';
+    if (hasTaskWord && /(الغ|ألغ|احذف|حذف|الغاء|إلغاء)/.test(n)) return 'cancel';
+    if (hasTaskWord && /(سجل|تاريخ|تنفيذات|محاولات)/.test(n)) return 'history';
+    if (/(غير|عدل|اجعل|أجعل|عدّل)/.test(n) && /(موعد|وقت|الساعه|الساعة)/.test(n) && (hasTaskWord || /تقرير|مهمه|مهمة/.test(n))) return 'update';
+    if (hasTaskWord && /(اعرض|ما|ايش|قائمه|قائمة|المتاخره|المتأخرة)/.test(n) && !hasCreateVerb) return 'list';
+    if (hasCreateVerb && (hasTaskWord || hasSchedule)) return 'create';
+    if (hasSchedule && /(تقرير|راقب|ذكرني|ارسل|أرسل)/.test(n)) return 'create';
+    if (/(راقب|ذكرني)/.test(n) && /(الطلبات الجديده|الطلبات الجديدة|المخزون|العملاء غير النشطين|غير النشطين)/.test(n)) return 'create';
+    return null;
+  }
+
+  function scheduleFromText(text) {
+    const n = normalizeArabic(text);
+    const timeMatch = n.match(/(?:الساعه|الساعة|ساعه)\s*(\d{1,2})(?::(\d{2}))?/);
+    let timeOfDay = '09:00';
+    if (timeMatch) {
+      const hour = Math.min(23, Math.max(0, Number(timeMatch[1])));
+      const minute = Math.min(59, Math.max(0, Number(timeMatch[2] || 0)));
+      timeOfDay = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+    }
+    if (/(كل يوم|يوميا|كل صباح|كل مساء|كل مساء|يومي)/.test(n)) return { scheduleKind: 'daily', timeOfDay, taskType: 'recurring' };
+    if (/(كل اسبوع|اسبوعيا|أسبوعيا)/.test(n)) return { scheduleKind: 'interval', intervalMinutes: 10080, taskType: 'recurring' };
+    if (/(كل شهر|شهريا|شهريا)/.test(n)) return { scheduleKind: 'interval', intervalMinutes: 43200, taskType: 'recurring' };
+    if (/(كل ساعه|ساعيا|كل ساعة)/.test(n)) return { scheduleKind: 'interval', intervalMinutes: 60, taskType: 'recurring' };
+    const everyMinutes = n.match(/كل\s*(\d{1,4})\s*دقيق/);
+    if (everyMinutes) return { scheduleKind: 'interval', intervalMinutes: Math.max(5, Number(everyMinutes[1])), taskType: 'recurring' };
+    const after = n.match(/(?:بعد|خلال)\s*(\d{1,3})\s*(دقيق|ساع)/);
+    if (after) {
+      const minutes = after[2] === 'ساع' ? Number(after[1]) * 60 : Number(after[1]);
+      return { scheduleKind: 'once', runAt: new Date(Date.now() + minutes * 60000).toISOString(), taskType: 'scheduled' };
+    }
+    return { scheduleKind: 'interval', intervalMinutes: 60, taskType: 'recurring' };
+  }
+
+  function taskNameFromText(text) {
+    let name = String(text).replace(/^(أنشئ|انشئ|أضف|اضف|اعمل|سجل|راقب|ذكرني|أرسل|ارسل)\s*(مهمة|مهمه|تذكير)?\s*(لـ|ل|بـ|ب)?\s*/i, '').trim();
+    name = name.replace(/\s+(كل|بعد|عند|الساعة|الساعه).*$/i, '').trim();
+    return (name || 'مهمة إدارية').slice(0, 80);
+  }
+
+  function taskCommandTextFromText(text) {
+    const colon = String(text).indexOf(':');
+    if (colon >= 0 && colon < text.length - 2) return String(text).slice(colon + 1).trim();
+    const n = normalizeArabic(text);
+    if (/طلبات|اوردر|أوردر/.test(n)) return 'اعرض طلبات اليوم';
+    if (/مخزون|نفاد|نفد/.test(n)) return 'ما المنتجات التي أوشكت على النفاد؟';
+    if (/مبيعات|ايراد|إيراد|تقرير/.test(n)) return 'اعرض مبيعات آخر 7 أيام';
+    if (/رسائل|عملاء|غير نشطين/.test(n)) return 'اعرض رسائل العملاء التي لم يتم الرد عليها';
+    if (/هاتف|جهاز|بطاريه|بطارية/.test(n)) return 'اعرض حالة الهاتف';
+    if (/مهام|مهمه|مهمة/.test(n)) return 'اعرض المهام المتأخرة';
+    return String(text).trim();
+  }
+
+  function taskRecord(text, employeeId, plan, status, result) {
+    db.run(`INSERT INTO ai_commands (text, intent, agent, status, plan, result, employee_id, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?)`, [text, 'task', 'system_monitor', status, JSON.stringify(plan), JSON.stringify(result), employeeId || null, now(), now()]);
+    return get(db.lastId());
+  }
+
+  function findTask(text) {
+    const tasks = automation.list();
+    const idMatch = normalizeArabic(text).match(/(?:#|رقم|مهمه|مهمة)\s*(\d{1,6})/);
+    if (idMatch) return tasks.find((task) => task.id === Number(idMatch[1])) || null;
+    const n = normalizeArabic(text);
+    const byName = tasks.find((task) => n.includes(normalizeArabic(task.name)) || normalizeArabic(task.name).includes(n.replace(/^(اوقف|أوقف|علق|استئنف|استأنف|الغ|ألغ|احذف|حذف|اعرض|سجل|تاريخ)\s*/, '').trim()));
+    if (byName) return byName;
+    if (/(السابقه|السابقة|الاخيره|الأخيرة)/.test(n)) return tasks.find((task) => task.status !== 'cancelled') || null;
+    if (tasks.length === 1) return tasks[0];
+    return null;
+  }
+
+  async function handleTaskCommand(text, employeeId) {
+    if (!automation) return null;
+    const kind = taskCommandKind(text);
+    if (!kind) return null;
+    const tasks = automation.list();
+    if (kind === 'create') {
+      const schedule = scheduleFromText(text);
+      const task = automation.save({
+        name: taskNameFromText(text),
+        description: String(text).slice(0, 300),
+        commandText: taskCommandTextFromText(text),
+        taskType: /موافقه|موافقة/.test(normalizeArabic(text)) ? 'approval' : schedule.taskType,
+        scheduleKind: schedule.scheduleKind,
+        intervalMinutes: schedule.intervalMinutes || 60,
+        runAt: schedule.runAt,
+        timeOfDay: schedule.timeOfDay,
+        priority: /عاجل|فوري|مهم/.test(normalizeArabic(text)) ? 2 : 5,
+        enabled: true
+      }, employeeId);
+      return taskRecord(text, employeeId, ['إنشاء المهمة', 'حساب موعد التنفيذ', 'تسجيلها في محرك المهام'], 'completed', {
+        summary: `أُنشئت المهمة «${task.name}» (${task.taskType}) وتنفّذ: ${task.commandText}. الموعد القادم: ${task.nextRunAt ? new Date(task.nextRunAt).toLocaleString('ar-EG') : 'غير مجدول'}.`,
+        data: { task }, source: 'محرك المهام'
+      });
+    }
+    if (kind === 'list') {
+      const overdue = tasks.filter((task) => task.status === 'active' && task.nextRunAt && new Date(task.nextRunAt).getTime() < Date.now());
+      const list = /متاخر|متأخر/.test(normalizeArabic(text)) ? overdue : tasks;
+      const lines = list.slice(0, 20).map((task) => `• #${task.id} ${task.name} — ${task.status}${task.nextRunAt ? ` — القادم: ${new Date(task.nextRunAt).toLocaleString('ar-EG')}` : ''}`).join('\n');
+      return taskRecord(text, employeeId, ['قراءة المهام', 'تصفية الحالة', 'عرض القائمة'], 'completed', {
+        summary: list.length ? `${list.length} مهمة:\n${lines}` : 'لا توجد مهام مطابقة.',
+        data: { tasks: list }, source: 'محرك المهام'
+      });
+    }
+    const task = findTask(text);
+    if (!task) {
+      return taskRecord(text, employeeId, ['تحديد المهمة'], 'needs_clarification', {
+        message: tasks.length ? `حدد رقم المهمة. المتاح: ${tasks.map((item) => `#${item.id} ${item.name}`).join('، ')}` : 'لا توجد مهام مسجلة بعد.',
+        data: { tasks }, source: 'محرك المهام'
+      });
+    }
+    if (kind === 'pause') return taskRecord(text, employeeId, ['إيقاف المهمة'], 'completed', { summary: `أُوقفت المهمة «${task.name}».`, data: { task: automation.pause(task.id, employeeId) }, source: 'محرك المهام' });
+    if (kind === 'resume') return taskRecord(text, employeeId, ['استئناف المهمة'], 'completed', { summary: `استُئنفت المهمة «${task.name}».`, data: { task: automation.resume(task.id, employeeId) }, source: 'محرك المهام' });
+    if (kind === 'cancel') return taskRecord(text, employeeId, ['إلغاء المهمة'], 'completed', { summary: `أُلغيت المهمة «${task.name}».`, data: { task: automation.cancel(task.id, employeeId) }, source: 'محرك المهام' });
+    if (kind === 'history') return taskRecord(text, employeeId, ['قراءة سجل التنفيذ'], 'completed', { summary: `سجل المهمة «${task.name}».`, data: automation.history(task.id), source: 'محرك المهام' });
+    if (kind === 'update') {
+      const schedule = scheduleFromText(text);
+      const updated = automation.save({ ...task, timeOfDay: schedule.timeOfDay, scheduleKind: schedule.scheduleKind, intervalMinutes: schedule.intervalMinutes || task.intervalMinutes }, employeeId);
+      return taskRecord(text, employeeId, ['تعديل جدول المهمة'], 'completed', { summary: `حُدّث موعد المهمة «${updated.name}» إلى ${updated.nextRunAt ? new Date(updated.nextRunAt).toLocaleString('ar-EG') : 'غير مجدول'}.`, data: { task: updated }, source: 'محرك المهام' });
+    }
+    return null;
+  }
+
   async function submit({ text, execute = true, employeeId }) {
+    const taskResult = await handleTaskCommand(text, employeeId);
+    if (taskResult) return taskResult;
+    const direct = directCapabilityCommand(text);
+    if (direct?.clarification) {
+      const record = createRecord({ type: 'needs_clarification', agent: 'system_monitor', label: 'توضيح', text }, employeeId);
+      update(record.id, 'needs_clarification', { message: direct.clarification });
+      return get(record.id);
+    }
+    if (direct?.capability) {
+      try {
+        return await submitCapability({ ...direct, employeeId, execute });
+      } catch (error) {
+        const record = createRecord({ type: 'failed', agent: 'system_monitor', label: 'فشل', text }, employeeId);
+        update(record.id, 'failed', { message: error.message });
+        return get(record.id);
+      }
+    }
     const intent = await understandWithModel(text);
     if (CAPABILITY_INTENTS.has(intent.type)) {
       const mapped = capabilityForIntent(intent, text);
@@ -648,12 +900,25 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     }
   }
 
+  function cancel(id, employeeId) {
+    const row = db.get('SELECT * FROM ai_commands WHERE id = ?', [Number(id)]);
+    if (!row) throw notFound('الأمر غير موجود');
+    if (!['planned', 'needs_clarification', 'awaiting_approval', 'approved'].includes(row.status)) {
+      throw badRequest('لا يمكن إلغاء أمر بدأ تنفيذه');
+    }
+    db.run("UPDATE ai_commands SET status='cancelled', result=?, updated_at=? WHERE id=?", [JSON.stringify({ message: 'أُلغي الأمر من مركز القيادة.' }), now(), row.id]);
+    db.run("UPDATE ai_approvals SET status='rejected', rejection_reason=?, updated_at=? WHERE command_id=? AND status='pending'", ['أُلغي الأمر', now(), row.id]);
+    logs.info('ai_command', 'إلغاء أمر إداري', { commandId: row.id, employeeId });
+    return get(row.id);
+  }
+
   function approve(id, employeeId) {
     const command = db.get('SELECT * FROM ai_commands WHERE id = ?', [Number(id)]);
     if (!command) throw notFound('الأمر غير موجود');
     const approval = db.get("SELECT * FROM ai_approvals WHERE command_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [command.id]);
     if (!approval) throw badRequest('لا توجد موافقة معلقة لهذا الأمر');
     db.run("UPDATE ai_approvals SET status = 'approved', approved_by = ?, updated_at = ? WHERE id = ?", [employeeId, now(), approval.id]);
+    db.run("UPDATE ai_commands SET status = 'approved', updated_at = ? WHERE id = ?", [now(), command.id]);
     if (String(command.intent || '').startsWith('capability:')) {
       const plan = command.plan ? JSON.parse(command.plan) : null;
       if (!plan?.capability) throw badRequest('خطة الأمر غير صالحة');
@@ -689,14 +954,41 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
 
   function update(id, status, result) { db.run('UPDATE ai_commands SET status = ?, result = ?, updated_at = ? WHERE id = ?', [status, result ? JSON.stringify(result) : null, now(), id]); }
 
+  const STATE_BY_STATUS = {
+    planned: 'planned',
+    needs_clarification: 'planned',
+    awaiting_approval: 'awaiting_approval',
+    approved: 'approved',
+    queued: 'approved',
+    delivered: 'running',
+    running: 'running',
+    completed: 'completed_verified',
+    failed: 'failed',
+    rejected: 'rejected',
+    cancelled: 'cancelled',
+    uncertain: 'uncertain'
+  };
+
   function map(row) {
-    return { id: row.id, text: row.text, intent: row.intent, status: row.status, agent: agentFor(row.agent), plan: row.plan ? JSON.parse(row.plan) : [], result: row.result ? JSON.parse(row.result) : null, employeeId: row.employee_id, createdAt: row.created_at, updatedAt: row.updated_at };
+    return {
+      id: row.id,
+      text: row.text,
+      intent: row.intent,
+      status: row.status,
+      state: STATE_BY_STATUS[row.status] || row.status,
+      agent: agentFor(row.agent),
+      plan: row.plan ? JSON.parse(row.plan) : [],
+      result: row.result ? JSON.parse(row.result) : null,
+      employeeId: row.employee_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
   }
   function get(id) { const row = db.get('SELECT * FROM ai_commands WHERE id = ?', [Number(id)]); return row ? map(row) : null; }
   function list(limit = 50) { return db.all('SELECT * FROM ai_commands ORDER BY id DESC LIMIT ?', [Math.min(100, Number(limit) || 50)]).map(map); }
   function approvals(limit = 50) { return db.all('SELECT * FROM ai_approvals ORDER BY id DESC LIMIT ?', [Math.min(100, Number(limit) || 50)]); }
 
-  return { agents: listAgents, saveAgent, deleteAgent, classify, understand, submit, submitCapability, get, list, approvals, approve, reject };
+  return { agents: listAgents, saveAgent, deleteAgent, classify, understand, submit, submitCapability, get, list, approvals, approve, reject, cancel, attachAutomation };
 }
 
 module.exports = { createCommandCenter };

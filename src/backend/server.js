@@ -145,6 +145,24 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/conversations\/(\d+)\/ai$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.messaging.setAiEnabled(Number(params[0]), !!body.enabled));
   route('POST', /^\/api\/conversations\/(\d+)\/handoff$/, PERMISSIONS.CONVERSATIONS_ASSIGN, ({ params, body }) => services.messaging.handoff(Number(params[0]), body.reason || 'طلب من الموظف'));
 
+  route('POST', /^\/api\/customer-chat\/sessions$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ body }) => services.messaging.createSimulatorConversation({ name: body.name }));
+  route('GET', /^\/api\/customer-chat\/sessions$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => services.messaging.listSimulatorConversations(Number(query.limit) || 20));
+  route('GET', /^\/api\/customer-chat\/sessions\/(\d+)$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ params }) => services.messaging.simulatorConversation(Number(params[0])));
+  route('POST', /^\/api\/customer-chat\/sessions\/(\d+)\/messages$/, PERMISSIONS.CONVERSATIONS_REPLY, async ({ params, body }) => {
+    const conversation = services.messaging.simulatorConversation(Number(params[0]));
+    const text = String(body.text || '').trim();
+    if (!text) throw badRequest('نص رسالة العميل مطلوب');
+    await services.channelManager.handleInbound({
+      channelId: null,
+      phone: conversation.customerPhone,
+      name: conversation.customer?.name,
+      text,
+      autoReply: body.autoReply !== false
+    });
+    return services.messaging.simulatorConversation(conversation.id);
+  });
+  route('POST', /^\/api\/customer-chat\/sessions\/(\d+)\/reset$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params }) => services.messaging.resetSimulatorConversation(Number(params[0])));
+
   route('GET', /^\/api\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.messaging.listCustomers({ q: query.q, limit: query.limit || 100, offset: query.offset || 0 }));
   route('GET', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.messaging.getCustomer(Number(params[0])));
   route('PATCH', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params, body }) => services.messaging.updateCustomer(Number(params[0]), body));
@@ -197,6 +215,24 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/ai\/approvals$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.commandCenter.approvals(Number(query.limit) || 50) }));
   route('POST', /^\/api\/ai\/commands\/(\d+)\/approve$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.commandCenter.approve(Number(params[0]), employee.id));
   route('POST', /^\/api\/ai\/commands\/(\d+)\/reject$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.commandCenter.reject(Number(params[0]), employee.id, body.reason));
+  route('POST', /^\/api\/ai\/commands\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.commandCenter.cancel(Number(params[0]), employee.id));
+  route('GET', /^\/api\/ai\/chat$/, PERMISSIONS.AI_VIEW, ({ query }) => ({
+    messages: services.commandCenter.list(Number(query.limit) || 40),
+    tasks: services.automation.list(),
+    capabilities: services.capabilities.list(),
+    devices: services.devices.list({ status: 'active' })
+  }));
+  route('POST', /^\/api\/ai\/chat$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.commandCenter.submit({ text: body.text, execute: body.execute !== false, employeeId: employee.id }));
+  route('GET', /^\/api\/ai\/tasks$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.automation.list({ status: query.status || null }) }));
+  route('POST', /^\/api\/ai\/tasks$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.automation.save(body, employee.id));
+  route('GET', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_VIEW, ({ params }) => services.automation.get(Number(params[0])));
+  route('PATCH', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.automation.save({ ...body, id: Number(params[0]) }, employee.id));
+  route('DELETE', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.automation.remove(Number(params[0])));
+  route('POST', /^\/api\/ai\/tasks\/(\d+)\/run$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.run(Number(params[0]), employee.id));
+  route('POST', /^\/api\/ai\/tasks\/(\d+)\/pause$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.pause(Number(params[0]), employee.id));
+  route('POST', /^\/api\/ai\/tasks\/(\d+)\/resume$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.resume(Number(params[0]), employee.id));
+  route('POST', /^\/api\/ai\/tasks\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.cancel(Number(params[0]), employee.id));
+  route('GET', /^\/api\/ai\/tasks\/(\d+)\/history$/, PERMISSIONS.AI_VIEW, ({ params, query }) => services.automation.history(Number(params[0]), Number(query.limit) || 50));
   route('GET', /^\/api\/ai\/automations$/, PERMISSIONS.AI_VIEW, () => ({ items: services.automation.list() }));
   route('POST', /^\/api\/ai\/automations$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.automation.save(body, employee.id));
   route('PATCH', /^\/api\/ai\/automations\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.automation.save({ ...body, id: Number(params[0]) }, employee.id));

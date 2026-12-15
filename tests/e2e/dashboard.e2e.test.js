@@ -84,6 +84,14 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   await page.locator('#run-command').click();
   await page.locator('#command-result').filter({ hasText: 'completed' }).waitFor({ timeout: 5000 });
 
+  await page.locator('[data-view="conversations"]').click();
+  await page.locator('#customer-chat-form').waitFor();
+  await page.locator('#customer-chat-text').fill('مرحبًا، هل عندكم منتجات؟');
+  await page.locator('#customer-chat-form button[type="submit"]').click();
+  await page.locator('.msg.assistant').filter({ hasText: 'مساعد المتجر' }).first().waitFor({ timeout: 10000 });
+  await page.locator('[data-chat-mode="inbox"]').click();
+  await page.locator('#conv-list').waitFor();
+
   await page.locator('[data-view="ai"]').click();
   await page.locator('#new-prompt').waitFor();
   assert.match(await page.locator('#view-title').textContent(), /الذكاء الاصطناعي/);

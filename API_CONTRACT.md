@@ -78,7 +78,13 @@ v1
 | `cart.update` | `guest_id`, `item_id`, `quantity` | `{result,cart}` |
 | `cart.remove` | `guest_id`, `item_id` | `{removed,cart}` |
 | `checkout.link` | `guest_id` | `{result,checkout_url,expires_at}` |
-| `orders.status` | — | 501 مؤقتًا (يتطلب هوية) |
+| `orders.status` / `orders.get` | `order_id`, `phone` | `{order_id,status,identity_verified,order}` — يرفض 403 إن لم تطابق الهوية |
+| `orders.list` | `days` 1–90, `limit` 1–50, `status` | `{orders,total,days}` |
+| `sales.summary` | `days` 1–90 | `{daily,totals,currency}` |
+| `products.low_stock` | `threshold` 0–1000, `limit` 1–50 | `{items,total,threshold}` |
+| `products.update` | `id`, `fields` (`name`, `unit_price`, `current_stock`, `status`) | `{updated,product,changed}` |
+| `products.archive` | `id` | `{archived,product}` |
+| `orders.update_status` | `order_id`, `status` (pending/processing/completed/canceled/returned/failed) | `{updated,order_id,status}` |
 
 `cart.open` استثناء: طلب **GET** بتوكن موقّع قصير العمر، يعيّن جلسة الضيف ثم يحوّل إلى `checkout-details`. لا يحتاج HMAC لأنه رابط يفتح في متصفح العميل.
 

@@ -6,7 +6,7 @@ const { postJson, probe } = require('./http-transport');
 
 const API_VERSION = 'v1';
 const USER_AGENT = 'AlalamiaAI-Windows/1.0';
-const WRITE_ACTIONS = new Set(['cart.create', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link']);
+const WRITE_ACTIONS = new Set(['cart.create', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link', 'products.update', 'products.archive', 'orders.update_status']);
 
 function sha256Hex(input) {
   return crypto.createHash('sha256').update(input).digest('hex');
@@ -304,6 +304,9 @@ class BridgeClient {
   listOrders(params = {}) { return this.request('orders.list', params); }
   salesSummary(params = {}) { return this.request('sales.summary', params); }
   getOrderStatus(params) { return this.request('orders.status', params); }
+  updateProduct(params) { return this.request('products.update', params); }
+  archiveProduct(params) { return this.request('products.archive', params); }
+  updateOrderStatus(params) { return this.request('orders.update_status', params); }
 }
 
 function mapHttpStatus(status) {

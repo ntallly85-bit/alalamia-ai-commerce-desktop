@@ -1,7 +1,7 @@
 # عقد التكامل المشترك — Alalamia AI Commerce
 
-**الإصدار:** 0.5
-**الحالة:** الاتصال التلقائي (Zero-Touch) منفذ: اكتشاف UDP، تسجيل بمفتاح Keystore، اعتماد تلقائي على الشبكة الموثوقة، تجديد جلسة موقّع، وحظر الأجهزة، وتنفيذ أوامر هاتف موقعة (حالة/فتح تطبيق/SMS) بعد موافقة بشرية مع نطاق مزامنة افتراضي own؛ اختبار جهاز Android فعلي على شبكة Windows ما زال مطلوبًا
+**الإصدار:** 0.6
+**الحالة:** الاتصال التلقائي (Zero-Touch) منفذ: اكتشاف UDP، تسجيل بمفتاح Keystore، اعتماد تلقائي على الشبكة الموثوقة، تجديد جلسة موقّع، وحظر الأجهزة، وتنفيذ أوامر هاتف موقعة (حالة/فتح تطبيق/SMS) بعد موافقة بشرية مع نطاق مزامنة افتراضي own. أُضيف محرك مهام إداري، محادثة إدارية مع بطاقات موافقة، محاكي محادثة عميل، وقدرات قراءة/تعديل المنتجات والطلبات عبر الجسر. اختبار جهاز Android فعلي على شبكة Windows ما زال مطلوبًا.
 
 ## 1. الملكية والمعمارية
 
@@ -11,6 +11,32 @@
 - Android يتصل بـ Backend Windows فقط، ولا يتصل بقاعدة البيانات أو بجسر Laravel مباشرة.
 - جسر المتجر خاص بـ Windows: `https://alalamia.shop/ai-agent-bridge.php`.
 - لا يوضع Secret الجسر أو أي مفتاح إدارة داخل Android أو APK.
+
+## 1.1 القدرات الإدارية الجديدة (v0.6)
+
+### محادثة إدارية
+- `GET /api/ai/chat` يعيد رسائل الأوامر مع `state` مشتق من الحالة الداخلية:
+  `planned | awaiting_approval | approved | running | completed_verified | failed | uncertain | rejected | cancelled`.
+- `POST /api/ai/chat` ينفذ أمرًا عربيًا. الأوامر الحساسة تعود `awaiting_approval` مع `result.params` و`result.risk` و`result.recipient` و`result.messageText` و`result.expected`.
+- `POST /api/ai/commands/:id/approve` و`reject` و`cancel` تدير الموافقة. لا يُنفذ أمر حساس قبل الموافقة.
+
+### المهام
+- `GET/POST /api/ai/tasks`، و`PATCH/DELETE /api/ai/tasks/:id`.
+- `POST /api/ai/tasks/:id/run|pause|resume|cancel`، و`GET /api/ai/tasks/:id/history`.
+- الأنواع: `instant | scheduled | recurring | event | approval`، والجدولة: `once | interval | daily`.
+- المهام التلقائية للقراءة فقط افتراضيًا؛ الإجراءات الحساسة تُنشأ بنوع `approval` وتتوقف عند بطاقة الموافقة.
+
+### محاكي محادثة العميل
+- `POST /api/customer-chat/sessions` ينشئ جلسة معزولة.
+- `POST /api/customer-chat/sessions/:id/messages` يرسل رسالة عميل ويعيد رد المساعد الحقيقي.
+- `POST /api/customer-chat/sessions/:id/reset` يمسح الجلسة ويعيد فتحها.
+- لا يستطيع المحاكي الوصول إلى أوامر الإدارة أو الموافقات.
+
+### قدرات المتجر المضافة
+- قراءة: `store.orders.get` (يتطلب رقم الطلب + هاتف)، `store.orders.list`، `store.sales.summary`، `store.products.low_stock`، `crm.customers.get`.
+- كتابة بعد موافقة: `store.products.update` (اسم/سعر/مخزون/حالة)، `store.products.archive`، `store.orders.update_status`، `crm.customers.update`.
+- إجراءات الجسر الجديدة: `orders.list`, `sales.summary`, `products.low_stock`, `orders.status/get`, `products.update`, `products.archive`, `orders.update_status`.
+- `orders.status` يتحقق من هوية العميل برقم الهاتف قبل إرجاع الحالة.
 
 ## 2. عناوين الاتصال
 

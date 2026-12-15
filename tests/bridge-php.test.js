@@ -65,6 +65,34 @@ test('PHP bridge enforces HMAC, replay protection and idempotency', { skip: !php
   assert.equal(health.json.ok, true);
   assert.equal(health.json.data.mode, 'test');
 
+  const lowStock = await request(port, 'products.low_stock', { threshold: 5 });
+  assert.equal(lowStock.status, 200);
+  assert.equal(lowStock.json.data.items[0].stock, 2);
+
+  const orders = await request(port, 'orders.list', { days: 1 });
+  assert.equal(orders.status, 200);
+  assert.equal(orders.json.data.orders[0].id, 10);
+
+  const sales = await request(port, 'sales.summary', { days: 7 });
+  assert.equal(sales.status, 200);
+  assert.equal(sales.json.data.totals.orders, 1);
+
+  const orderStatus = await request(port, 'orders.status', { order_id: 10, phone: '0501234567' });
+  assert.equal(orderStatus.status, 200);
+  assert.equal(orderStatus.json.data.identity_verified, true);
+
+  const productUpdate = await request(port, 'products.update', { id: 1, fields: { unit_price: 25, current_stock: 7 } });
+  assert.equal(productUpdate.status, 200);
+  assert.equal(productUpdate.json.data.updated, true);
+
+  const productArchive = await request(port, 'products.archive', { id: 1 });
+  assert.equal(productArchive.status, 200);
+  assert.equal(productArchive.json.data.archived, true);
+
+  const orderUpdate = await request(port, 'orders.update_status', { order_id: 10, status: 'completed' });
+  assert.equal(orderUpdate.status, 200);
+  assert.equal(orderUpdate.json.data.status, 'completed');
+
   const bad = await request(port, 'health', {}, { secret: 'wrong-secret-000000000' });
   assert.equal(bad.status, 401);
   assert.equal(bad.json.error.code, 'UNAUTHORIZED');

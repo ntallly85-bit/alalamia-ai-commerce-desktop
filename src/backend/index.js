@@ -89,6 +89,7 @@ async function start({ dataDir, port } = {}) {
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
   const agent = createAgent({ admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
+  commandCenter.attachAutomation(automation);
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
   const androidData = createAndroidDataService({ db, logs, events });

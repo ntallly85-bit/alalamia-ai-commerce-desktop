@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
 
@@ -201,6 +202,42 @@ function createMessagingService({ db, logs, events, channels, sync }) {
     return { customer, conversation, message };
   }
 
+  const SIMULATOR_SUBJECT = 'محاكي العميل';
+
+  function isSimulatorConversation(conversation) {
+    return Boolean(conversation && conversation.subject === SIMULATOR_SUBJECT && String(conversation.customerPhone || '').startsWith('sim-'));
+  }
+
+  function createSimulatorConversation({ name } = {}) {
+    const phone = `sim-${crypto.randomUUID()}`;
+    const customer = upsertCustomer({ name: String(name || 'عميل محاكي').slice(0, 80), phone, channelId: null });
+    const conversation = findOrCreateConversation({ customerId: customer.id, channelId: null, subject: SIMULATOR_SUBJECT });
+    return getConversation(conversation.id);
+  }
+
+  function simulatorConversation(id) {
+    const conversation = getConversation(Number(id));
+    if (!isSimulatorConversation(conversation)) throw notFound('جلسة محاكي العميل غير موجودة');
+    return conversation;
+  }
+
+  function listSimulatorConversations(limit = 20) {
+    const rows = db.all(
+      `SELECT c.id FROM conversations c JOIN customers cu ON cu.id = c.customer_id
+       WHERE c.subject = ? AND cu.phone LIKE 'sim-%' ORDER BY c.last_message_at DESC LIMIT ?`,
+      [SIMULATOR_SUBJECT, Math.min(50, Number(limit) || 20)]
+    );
+    return { items: rows.map((row) => getConversation(row.id)) };
+  }
+
+  function resetSimulatorConversation(id) {
+    const conversation = simulatorConversation(id);
+    db.run('DELETE FROM messages WHERE conversation_id = ?', [conversation.id]);
+    db.run("UPDATE conversations SET status='open', ai_enabled=1, closed_at=NULL, last_message_at=? WHERE id=?", [now(), conversation.id]);
+    addMessage(conversation.id, 'system', 'أُعيد ضبط جلسة المحاكاة.');
+    return getConversation(conversation.id);
+  }
+
   function listCustomers({ q, limit = 100, offset = 0 }) {
     const where = q ? 'WHERE c.name LIKE ? OR c.phone LIKE ?' : '';
     const params = q ? [`%${q}%`, `%${q}%`] : [];
@@ -259,7 +296,8 @@ function createMessagingService({ db, logs, events, channels, sync }) {
 
   return {
     upsertCustomer, findOrCreateConversation, addMessage, listConversations, getConversation,
-    assign, setStatus, setAiEnabled, handoff, inbound, listCustomers, getCustomer, updateCustomer, stats
+    assign, setStatus, setAiEnabled, handoff, inbound, listCustomers, getCustomer, updateCustomer, stats,
+    createSimulatorConversation, simulatorConversation, listSimulatorConversations, resetSimulatorConversation, isSimulatorConversation
   };
 }
 

@@ -37,6 +37,10 @@ function validateParams(spec, params) {
       const value = Number(raw);
       if (!Number.isInteger(value) || value < (rule.min ?? 0) || value > (rule.max ?? 100000)) throw badRequest(`الحقل ${name} غير صالح`);
       output[name] = value;
+    } else if (rule.type === 'number') {
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value < (rule.min ?? 0) || value > (rule.max ?? 1000000000)) throw badRequest(`الحقل ${name} غير صالح`);
+      output[name] = value;
     } else if (rule.type === 'enum') {
       const value = String(raw).trim();
       if (!rule.values.includes(value)) throw badRequest(`قيمة ${name} غير مدعومة`);
@@ -195,6 +199,110 @@ const CAPABILITIES = [
     }
   },
   {
+    id: 'store.products.update',
+    scope: 'desktop',
+    name: 'تعديل منتج',
+    description: 'تحديث الاسم أو السعر أو المخزون أو حالة منتج، بعد موافقة صريحة.',
+    risk: 'high',
+    approval: true,
+    inputs: {
+      id: { type: 'integer', required: true, min: 1 },
+      name: { type: 'string', max: 200 },
+      unitPrice: { type: 'number', min: 0, max: 1000000000 },
+      currentStock: { type: 'integer', min: 0, max: 1000000 },
+      status: { type: 'enum', values: ['active', 'inactive'] }
+    },
+    plan: ['قراءة المنتج الحالي', 'طلب موافقة إدارية', 'تحديث الحقول المسموحة', 'التحقق من القيم الجديدة'],
+    verify: (result) => Boolean(result && result.updated === true && result.product),
+    async execute({ params, services }) {
+      return services.store.updateProduct(params);
+    }
+  },
+  {
+    id: 'store.products.archive',
+    scope: 'desktop',
+    name: 'أرشفة منتج',
+    description: 'إخفاء منتج من الكتالوج دون حذف نهائي، بعد موافقة صريحة.',
+    risk: 'high',
+    approval: true,
+    inputs: { id: { type: 'integer', required: true, min: 1 } },
+    plan: ['قراءة المنتج', 'طلب موافقة إدارية', 'تعيين حالة المنتج إلى غير نشط', 'التحقق'],
+    verify: (result) => Boolean(result && result.archived === true),
+    async execute({ params, services }) {
+      return services.store.archiveProduct(params.id);
+    }
+  },
+  {
+    id: 'store.orders.update_status',
+    scope: 'desktop',
+    name: 'تحديث حالة طلب',
+    description: 'تغيير حالة طلب في المتجر بعد موافقة صريحة.',
+    risk: 'high',
+    approval: true,
+    inputs: {
+      orderId: { type: 'integer', required: true, min: 1 },
+      status: { type: 'enum', values: ['pending', 'processing', 'completed', 'canceled', 'returned', 'failed'] }
+    },
+    plan: ['قراءة الطلب', 'طلب موافقة إدارية', 'تحديث الحالة', 'التحقق من الحالة الجديدة'],
+    verify: (result) => Boolean(result && result.updated === true && result.status),
+    async execute({ params, services }) {
+      return services.store.updateOrderStatus(params);
+    }
+  },
+  {
+    id: 'crm.customers.update',
+    scope: 'desktop',
+    name: 'تعديل بيانات عميل',
+    description: 'تحديث اسم أو هاتف أو ملاحظات عميل محلي، بعد موافقة.',
+    risk: 'medium',
+    approval: true,
+    inputs: {
+      id: { type: 'integer', required: true, min: 1 },
+      name: { type: 'string', max: 120 },
+      phone: { type: 'phone' },
+      notes: { type: 'string', max: 2000 }
+    },
+    plan: ['قراءة العميل', 'طلب موافقة', 'تحديث الحقول المسموحة', 'التحقق'],
+    verify: (result) => Boolean(result && result.customer),
+    async execute({ params, services }) {
+      const customer = services.messaging.updateCustomer(params.id, { name: params.name, phone: params.phone, notes: params.notes });
+      return { customer, source: 'قاعدة بيانات النظام' };
+    }
+  },
+  {
+    id: 'store.orders.get',
+    scope: 'desktop',
+    name: 'حالة طلب محدد',
+    description: 'قراءة حالة طلب واحد من المتجر بعد التحقق من رقم الهاتف.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      orderId: { type: 'integer', required: true, min: 1 },
+      phone: { type: 'phone', required: true },
+      email: { type: 'string', max: 160 }
+    },
+    plan: ['قراءة الطلب من جسر المتجر', 'التحقق من تطابق هوية العميل', 'عرض الحالة الفعلية'],
+    verify: (result) => Boolean(result && (result.order || result.status || result.orders)),
+    async execute({ params, services }) {
+      return services.store.getOrderStatus({ orderId: params.orderId, phone: params.phone, email: params.email || null });
+    }
+  },
+  {
+    id: 'crm.customers.get',
+    scope: 'desktop',
+    name: 'تفاصيل عميل',
+    description: 'قراءة بيانات عميل واحد ومحادثاته من قاعدة بيانات النظام.',
+    risk: 'low',
+    approval: false,
+    inputs: { id: { type: 'integer', required: true, min: 1 } },
+    plan: ['قراءة العميل', 'قراءة محادثاته', 'عرض البيانات المسموح بها'],
+    verify: (result) => Boolean(result && result.customer),
+    async execute({ params, services }) {
+      const customer = services.messaging.getCustomer(params.id);
+      return { customer, source: 'قاعدة بيانات النظام' };
+    }
+  },
+  {
     id: 'messaging.send_whatsapp',
     scope: 'desktop',
     name: 'إرسال رسالة WhatsApp',
@@ -335,6 +443,12 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     if (capability.id === 'store.orders.today') return `طلبات آخر ${params.days} يوم`;
     if (capability.id === 'store.sales.summary') return `ملخص المبيعات آخر ${params.days} يوم`;
     if (capability.id === 'crm.customers.search') return `البحث عن عميل «${params.query}»`;
+    if (capability.id === 'crm.customers.get') return `تفاصيل العميل #${params.id}`;
+    if (capability.id === 'store.orders.get') return `حالة الطلب #${params.orderId} للرقم ${params.phone}`;
+    if (capability.id === 'store.products.update') return `تعديل المنتج #${params.id}`;
+    if (capability.id === 'store.products.archive') return `أرشفة المنتج #${params.id}`;
+    if (capability.id === 'store.orders.update_status') return `تحديث حالة الطلب #${params.orderId} إلى ${params.status}`;
+    if (capability.id === 'crm.customers.update') return `تعديل بيانات العميل #${params.id}`;
     if (capability.id === 'messaging.send_whatsapp') return `إرسال WhatsApp إلى المحادثة #${params.conversationId}`;
     return capability.name;
   }

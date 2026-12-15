@@ -414,6 +414,32 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_android_commands_device ON android_commands(device_id, status, created_at);
     CREATE INDEX IF NOT EXISTS idx_android_commands_ai ON android_commands(ai_command_id);
+  ` },
+  { version: 15, name: 'admin-task-engine', sql: `
+    ALTER TABLE ai_automations ADD COLUMN description TEXT;
+    ALTER TABLE ai_automations ADD COLUMN task_type TEXT NOT NULL DEFAULT 'recurring';
+    ALTER TABLE ai_automations ADD COLUMN schedule_kind TEXT NOT NULL DEFAULT 'interval';
+    ALTER TABLE ai_automations ADD COLUMN run_at TEXT;
+    ALTER TABLE ai_automations ADD COLUMN time_of_day TEXT;
+    ALTER TABLE ai_automations ADD COLUMN conditions TEXT;
+    ALTER TABLE ai_automations ADD COLUMN priority INTEGER NOT NULL DEFAULT 5;
+    ALTER TABLE ai_automations ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+    ALTER TABLE ai_automations ADD COLUMN paused_at TEXT;
+    ALTER TABLE ai_automations ADD COLUMN last_result TEXT;
+    ALTER TABLE ai_automations ADD COLUMN last_command_id INTEGER;
+    CREATE TABLE IF NOT EXISTS ai_task_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      automation_id INTEGER NOT NULL,
+      command_id INTEGER,
+      status TEXT NOT NULL,
+      result TEXT,
+      error TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      FOREIGN KEY (automation_id) REFERENCES ai_automations(id) ON DELETE CASCADE,
+      FOREIGN KEY (command_id) REFERENCES ai_commands(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_task_runs_automation ON ai_task_runs(automation_id, id);
   ` }
 ];
 

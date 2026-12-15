@@ -164,6 +164,32 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return { orders, total: result.data?.total ?? orders.length, days, source: 'جسر المتجر' };
   }
 
+  async function getOrderStatus({ orderId, phone, email = null } = {}) {
+    const result = await bridge.getOrderStatus({ order_id: orderId, phone, email });
+    return { ...result.data, source: 'جسر المتجر' };
+  }
+
+  async function updateProduct({ id, name, unitPrice, currentStock, status } = {}) {
+    const fields = {};
+    if (name !== undefined) fields.name = name;
+    if (unitPrice !== undefined) fields.unit_price = unitPrice;
+    if (currentStock !== undefined) fields.current_stock = currentStock;
+    if (status !== undefined) fields.status = status === 'active' ? 1 : 0;
+    if (!Object.keys(fields).length) throw badRequest('لا توجد حقول للتعديل');
+    const result = await bridge.request('products.update', { id, fields });
+    return { ...result.data, updated: true, source: 'جسر المتجر' };
+  }
+
+  async function archiveProduct(id) {
+    const result = await bridge.request('products.archive', { id });
+    return { ...result.data, archived: true, source: 'جسر المتجر' };
+  }
+
+  async function updateOrderStatus({ orderId, status } = {}) {
+    const result = await bridge.request('orders.update_status', { order_id: orderId, status });
+    return { ...result.data, updated: true, source: 'جسر المتجر' };
+  }
+
   async function salesSummary({ days = 7 } = {}) {
     const result = await bridge.salesSummary({ days });
     return { ...result.data, days, source: 'جسر المتجر' };
@@ -292,7 +318,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, lowStock, listOrders, salesSummary, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, salesSummary, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }

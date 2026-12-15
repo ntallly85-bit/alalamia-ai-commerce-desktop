@@ -415,8 +415,26 @@ function alamia_dispatch(string $action, array $payload): array
             return alamia_checkout_link($payload);
 
         case 'orders.status':
-            alamia_error(501, 'IDENTITY_REQUIRED', 'حالة الطلبات تتطلب التحقق من هوية العميل، وهي مؤجلة إلى مرحلة لاحقة');
-            // no break
+        case 'orders.get':
+            return alamia_order_status($payload);
+
+        case 'orders.list':
+            return alamia_orders_list($payload);
+
+        case 'sales.summary':
+            return alamia_sales_summary($payload);
+
+        case 'products.low_stock':
+            return alamia_products_low_stock($payload);
+
+        case 'products.update':
+            return alamia_products_update($payload);
+
+        case 'products.archive':
+            return alamia_products_archive($payload);
+
+        case 'orders.update_status':
+            return alamia_orders_update_status($payload);
 
         default:
             alamia_error(404, 'NOT_FOUND', 'الإجراء غير معروف: ' . $action);
@@ -458,6 +476,8 @@ function alamia_capabilities(): array
             'health', 'capabilities', 'products.search', 'products.get', 'products.similar',
             'catalog.categories', 'catalog.vendors', 'catalog.brands', 'catalog.offers',
             'cart.create', 'cart.get', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link',
+            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'products.low_stock',
+            'products.update', 'products.archive', 'orders.update_status',
         ],
         'local_shopping_engine_used' => false,
         'api_version' => ALAMIA_API_VERSION,
@@ -846,6 +866,268 @@ function alamia_cart_open(): never
 }
 
 /* ------------------------------------------------------------------------- */
+/* Orders, sales and stock (read-only, schema-aware)                          */
+/* ------------------------------------------------------------------------- */
+
+function alamia_columns(string $table): array
+{
+    static $cache = [];
+    if (!isset($cache[$table])) {
+        $cache[$table] = \Illuminate\Support\Facades\Schema::hasTable($table)
+            ? \Illuminate\Support\Facades\Schema::getColumnListing($table)
+            : [];
+    }
+    return $cache[$table];
+}
+
+function alamia_require_table(string $table): void
+{
+    if (!\Illuminate\Support\Facades\Schema::hasTable($table)) {
+        alamia_error(501, 'NOT_CONFIGURED', 'الجدول ' . $table . ' غير متاح في المتجر');
+    }
+}
+
+function alamia_order_status(array $payload): array
+{
+    $orderId = (int) ($payload['order_id'] ?? $payload['orderId'] ?? 0);
+    $phone = trim((string) ($payload['phone'] ?? ''));
+    if ($orderId <= 0 || $phone === '') {
+        throw new InvalidArgumentException('order_id و phone مطلوبان');
+    }
+    alamia_require_table('orders');
+    $columns = alamia_columns('orders');
+    $order = \Illuminate\Support\Facades\DB::table('orders')->where('id', $orderId)->first();
+    if (!$order) {
+        alamia_error(404, 'NOT_FOUND', 'الطلب غير موجود');
+    }
+
+    $ownerPhone = null;
+    if (in_array('customer_id', $columns, true) && \Illuminate\Support\Facades\Schema::hasTable('users')) {
+        $userColumns = alamia_columns('users');
+        if (in_array('phone', $userColumns, true)) {
+            $ownerPhone = \Illuminate\Support\Facades\DB::table('users')->where('id', (int) $order->customer_id)->value('phone');
+        }
+    }
+    if (!$ownerPhone && in_array('shipping_address', $columns, true) && is_string($order->shipping_address ?? null)) {
+        $shipping = json_decode((string) $order->shipping_address, true);
+        $ownerPhone = is_array($shipping) ? ($shipping['phone'] ?? null) : null;
+    }
+    if (!$ownerPhone) {
+        alamia_error(403, 'FORBIDDEN', 'لا يمكن التحقق من هوية صاحب الطلب');
+    }
+    $normalize = static fn ($value): string => preg_replace('/[^0-9]/', '', (string) $value) ?? '';
+    if ($normalize($ownerPhone) !== $normalize($phone)) {
+        alamia_error(403, 'FORBIDDEN', 'رقم الهاتف لا يطابق صاحب الطلب');
+    }
+
+    $status = $order->order_status ?? $order->status ?? null;
+    return [
+        'order_id' => (int) $order->id,
+        'status' => $status,
+        'payment_status' => $order->payment_status ?? null,
+        'order_amount' => isset($order->order_amount) ? (float) $order->order_amount : null,
+        'created_at' => $order->created_at ?? null,
+        'identity_verified' => $ownerPhone !== null,
+        'order' => [
+            'id' => (int) $order->id,
+            'status' => $status,
+            'payment_status' => $order->payment_status ?? null,
+            'amount' => isset($order->order_amount) ? (float) $order->order_amount : null,
+            'created_at' => $order->created_at ?? null,
+        ],
+    ];
+}
+
+function alamia_orders_list(array $payload): array
+{
+    alamia_require_table('orders');
+    $columns = alamia_columns('orders');
+    $days = max(1, min(90, (int) ($payload['days'] ?? 1)));
+    $limit = alamia_limit($payload, 20, 50);
+    $query = \Illuminate\Support\Facades\DB::table('orders');
+    if (in_array('created_at', $columns, true)) {
+        $query->where('created_at', '>=', now()->subDays($days));
+    }
+    if (isset($payload['status']) && in_array('order_status', $columns, true)) {
+        $query->where('order_status', (string) $payload['status']);
+    }
+    $total = (clone $query)->count();
+    $orderBy = in_array('id', $columns, true) ? 'id' : ($columns[0] ?? 'id');
+    $rows = $query->orderByDesc($orderBy)->limit($limit)->get();
+    $orders = [];
+    foreach ($rows as $row) {
+        $orders[] = [
+            'id' => (int) ($row->id ?? 0),
+            'customer_id' => $row->customer_id ?? null,
+            'status' => $row->order_status ?? $row->status ?? null,
+            'payment_status' => $row->payment_status ?? null,
+            'amount' => isset($row->order_amount) ? (float) $row->order_amount : null,
+            'created_at' => $row->created_at ?? null,
+        ];
+    }
+    return ['orders' => $orders, 'total' => $total, 'days' => $days];
+}
+
+function alamia_sales_summary(array $payload): array
+{
+    alamia_require_table('orders');
+    $columns = alamia_columns('orders');
+    $days = max(1, min(90, (int) ($payload['days'] ?? 7)));
+    $query = \Illuminate\Support\Facades\DB::table('orders');
+    if (in_array('created_at', $columns, true)) {
+        $query->where('created_at', '>=', now()->subDays($days));
+    }
+    if (in_array('order_status', $columns, true)) {
+        $query->whereNotIn('order_status', ['canceled', 'cancelled', 'returned', 'failed']);
+    }
+    $amountColumn = in_array('order_amount', $columns, true) ? 'order_amount' : null;
+    $daily = [];
+    if (in_array('created_at', $columns, true)) {
+        $daily = (clone $query)
+            ->selectRaw('DATE(created_at) as day, COUNT(*) as orders' . ($amountColumn ? ', SUM(' . $amountColumn . ') as revenue' : ''))
+            ->groupByRaw('DATE(created_at)')
+            ->orderBy('day')
+            ->get()
+            ->map(static fn ($row) => [
+                'day' => $row->day,
+                'orders' => (int) $row->orders,
+                'revenue' => isset($row->revenue) ? (float) $row->revenue : null,
+            ])->all();
+    }
+    $orders = (clone $query)->count();
+    $revenue = $amountColumn ? (float) (clone $query)->sum($amountColumn) : null;
+    return [
+        'days' => $days,
+        'daily' => $daily,
+        'totals' => ['orders' => $orders, 'revenue' => $revenue],
+        'currency' => null,
+        'source' => 'Laravel orders',
+    ];
+}
+
+function alamia_products_low_stock(array $payload): array
+{
+    alamia_require_table('products');
+    $columns = alamia_columns('products');
+    $stockColumn = in_array('current_stock', $columns, true) ? 'current_stock'
+        : (in_array('stock', $columns, true) ? 'stock' : (in_array('quantity', $columns, true) ? 'quantity' : null));
+    if ($stockColumn === null) {
+        alamia_error(501, 'NOT_CONFIGURED', 'عمود المخزون غير معروف في جدول المنتجات');
+    }
+    $threshold = max(0, min(1000, (int) ($payload['threshold'] ?? 5)));
+    $limit = alamia_limit($payload, 20, 50);
+    $query = \Illuminate\Support\Facades\DB::table('products')->where($stockColumn, '<=', $threshold);
+    if (in_array('status', $columns, true)) {
+        $query->where('status', 1);
+    }
+    $rows = $query->orderBy($stockColumn)->limit($limit)->get();
+    $items = [];
+    foreach ($rows as $row) {
+        $items[] = [
+            'id' => (int) ($row->id ?? 0),
+            'name' => $row->name ?? null,
+            'stock' => (int) ($row->{$stockColumn} ?? 0),
+            'current_stock' => (int) ($row->{$stockColumn} ?? 0),
+            'unit_price' => isset($row->unit_price) ? (float) $row->unit_price : null,
+            'thumbnail' => $row->thumbnail ?? null,
+        ];
+    }
+    return ['items' => $items, 'products' => $items, 'total' => count($items), 'threshold' => $threshold, 'source' => 'Laravel products'];
+}
+
+function alamia_products_update(array $payload): array
+{
+    alamia_require_table('products');
+    $id = (int) ($payload['id'] ?? 0);
+    $fields = is_array($payload['fields'] ?? null) ? $payload['fields'] : [];
+    if ($id <= 0 || !$fields) {
+        throw new InvalidArgumentException('id و fields مطلوبان');
+    }
+    $columns = alamia_columns('products');
+    $allowed = ['name', 'unit_price', 'current_stock', 'status'];
+    $data = [];
+    foreach ($allowed as $field) {
+        if (!array_key_exists($field, $fields)) {
+            continue;
+        }
+        if (!in_array($field, $columns, true)) {
+            alamia_error(501, 'NOT_CONFIGURED', 'العمود ' . $field . ' غير متاح في جدول المنتجات');
+        }
+        if ($field === 'name') {
+            $name = trim((string) $fields[$field]);
+            if ($name === '' || mb_strlen($name) > 200) {
+                throw new InvalidArgumentException('اسم المنتج غير صالح');
+            }
+            $data['name'] = $name;
+        } elseif ($field === 'unit_price') {
+            $price = (float) $fields[$field];
+            if ($price < 0) {
+                throw new InvalidArgumentException('سعر المنتج غير صالح');
+            }
+            $data['unit_price'] = $price;
+        } elseif ($field === 'current_stock') {
+            $stock = (int) $fields[$field];
+            if ($stock < 0) {
+                throw new InvalidArgumentException('المخزون غير صالح');
+            }
+            $data['current_stock'] = $stock;
+        } elseif ($field === 'status') {
+            $data['status'] = $fields[$field] === 'active' || $fields[$field] === 1 || $fields[$field] === true ? 1 : 0;
+        }
+    }
+    if (!$data) {
+        throw new InvalidArgumentException('لا توجد حقول مسموحة للتعديل');
+    }
+    $exists = \Illuminate\Support\Facades\DB::table('products')->where('id', $id)->exists();
+    if (!$exists) {
+        alamia_error(404, 'NOT_FOUND', 'المنتج غير موجود');
+    }
+    \Illuminate\Support\Facades\DB::table('products')->where('id', $id)->update($data);
+    $product = \Illuminate\Support\Facades\DB::table('products')->where('id', $id)->first();
+    return ['updated' => true, 'product' => $product, 'changed' => array_keys($data)];
+}
+
+function alamia_products_archive(array $payload): array
+{
+    alamia_require_table('products');
+    $id = (int) ($payload['id'] ?? 0);
+    if ($id <= 0) {
+        throw new InvalidArgumentException('id مطلوب');
+    }
+    $columns = alamia_columns('products');
+    if (!in_array('status', $columns, true)) {
+        alamia_error(501, 'NOT_CONFIGURED', 'عمود حالة المنتج غير متاح');
+    }
+    $exists = \Illuminate\Support\Facades\DB::table('products')->where('id', $id)->exists();
+    if (!$exists) {
+        alamia_error(404, 'NOT_FOUND', 'المنتج غير موجود');
+    }
+    \Illuminate\Support\Facades\DB::table('products')->where('id', $id)->update(['status' => 0]);
+    return ['archived' => true, 'id' => $id, 'product' => \Illuminate\Support\Facades\DB::table('products')->where('id', $id)->first()];
+}
+
+function alamia_orders_update_status(array $payload): array
+{
+    alamia_require_table('orders');
+    $id = (int) ($payload['order_id'] ?? 0);
+    $status = trim((string) ($payload['status'] ?? ''));
+    $allowed = ['pending', 'processing', 'completed', 'canceled', 'returned', 'failed'];
+    if ($id <= 0 || !in_array($status, $allowed, true)) {
+        throw new InvalidArgumentException('order_id وحالة صالحة مطلوبان');
+    }
+    $columns = alamia_columns('orders');
+    if (!in_array('order_status', $columns, true)) {
+        alamia_error(501, 'NOT_CONFIGURED', 'عمود حالة الطلب غير متاح');
+    }
+    $exists = \Illuminate\Support\Facades\DB::table('orders')->where('id', $id)->exists();
+    if (!$exists) {
+        alamia_error(404, 'NOT_FOUND', 'الطلب غير موجود');
+    }
+    \Illuminate\Support\Facades\DB::table('orders')->where('id', $id)->update(['order_status' => $status]);
+    return ['updated' => true, 'order_id' => $id, 'status' => $status];
+}
+
+/* ------------------------------------------------------------------------- */
 /* Test mode (local only)                                                     */
 /* ------------------------------------------------------------------------- */
 
@@ -855,6 +1137,14 @@ function alamia_test_action(string $action, array $payload): array
         'health' => ['status' => 'ok', 'mode' => 'test', 'time' => gmdate('c')],
         'capabilities' => ['services' => [], 'actions' => ['health', 'capabilities', 'products.search', 'cart.create']],
         'products.search' => ['total' => 1, 'products' => [['id' => 1, 'name' => 'منتج اختبار', 'unit_price' => 10]]],
+        'products.low_stock' => ['items' => [['id' => 1, 'name' => 'منتج اختبار', 'stock' => 2]], 'total' => 1, 'threshold' => 5],
+        'orders.list' => ['orders' => [['id' => 10, 'status' => 'processing', 'amount' => 100, 'created_at' => gmdate('c')]], 'total' => 1, 'days' => 1],
+        'sales.summary' => ['days' => 7, 'daily' => [['day' => gmdate('Y-m-d'), 'orders' => 1, 'revenue' => 100]], 'totals' => ['orders' => 1, 'revenue' => 100], 'currency' => 'USD'],
+        'orders.status' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
+        'orders.get' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
+        'products.update' => ['updated' => true, 'product' => ['id' => (int) ($payload['id'] ?? 1), 'name' => 'منتج محدث'], 'changed' => array_keys(is_array($payload['fields'] ?? null) ? $payload['fields'] : [])],
+        'products.archive' => ['archived' => true, 'id' => (int) ($payload['id'] ?? 1)],
+        'orders.update_status' => ['updated' => true, 'order_id' => (int) ($payload['order_id'] ?? 10), 'status' => (string) ($payload['status'] ?? 'processing')],
         'cart.create' => ['guest_id' => 1, 'is_guest' => true],
         default => ['echo' => $payload],
     };
