@@ -190,9 +190,28 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return { ...result.data, updated: true, source: 'جسر المتجر' };
   }
 
-  async function salesSummary({ days = 7 } = {}) {
-    const result = await bridge.salesSummary({ days });
-    return { ...result.data, days, source: 'جسر المتجر' };
+  async function salesSummary({ days = 7, from, to } = {}) {
+    const params = { days };
+    if (from) params.from = from;
+    if (to) params.to = to;
+    const result = await bridge.salesSummary(params);
+    return { ...result.data, days, from: from || result.data?.from || null, to: to || result.data?.to || null, source: result.data?.source || 'جسر المتجر' };
+  }
+
+  async function compareSalesPeriods({ current, previous } = {}) {
+    if (!current?.from || !current?.to || !previous?.from || !previous?.to) {
+      throw new Error('يجب تحديد بداية ونهاية الفترتين للمقارنة');
+    }
+    const [{ data: currentData }, { data: previousData }] = await Promise.all([
+      bridge.salesSummary({ from: current.from, to: current.to }),
+      bridge.salesSummary({ from: previous.from, to: previous.to })
+    ]);
+    const { compareSalesPeriods: compare } = require('./sales-analytics');
+    return compare(
+      { ...currentData, from: current.from, to: current.to, source: currentData?.source || 'جسر المتجر' },
+      { ...previousData, from: previous.from, to: previous.to, source: previousData?.source || 'جسر المتجر' },
+      { current, previous }
+    );
   }
 
   async function getCart(conversationId) {
@@ -318,7 +337,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, lowStock, listOrders, salesSummary, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, salesSummary, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }

@@ -1008,9 +1008,19 @@ function alamia_sales_summary(array $payload): array
     alamia_require_table('orders');
     $columns = alamia_columns('orders');
     $days = max(1, min(90, (int) ($payload['days'] ?? 7)));
+    $from = isset($payload['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $payload['from']) ? (string) $payload['from'] : null;
+    $to = isset($payload['to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $payload['to']) ? (string) $payload['to'] : null;
+    if ((($payload['from'] ?? null) !== null && !$from) || (($payload['to'] ?? null) !== null && !$to)) {
+        alamia_error(422, 'INVALID_PERIOD', 'يجب أن تكون حدود الفترة بصيغة YYYY-MM-DD');
+    }
+    if ($from && $to && $from > $to) {
+        alamia_error(422, 'INVALID_PERIOD', 'بداية الفترة لا يمكن أن تتجاوز نهايتها');
+    }
     $query = \Illuminate\Support\Facades\DB::table('orders');
     if (in_array('created_at', $columns, true)) {
-        $query->where('created_at', '>=', now()->subDays($days));
+        if ($from) $query->whereDate('created_at', '>=', $from);
+        else $query->where('created_at', '>=', now()->subDays($days));
+        if ($to) $query->whereDate('created_at', '<=', $to);
     }
     if (in_array('order_status', $columns, true)) {
         $query->whereNotIn('order_status', ['canceled', 'cancelled', 'returned', 'failed']);
@@ -1033,6 +1043,8 @@ function alamia_sales_summary(array $payload): array
     $revenue = $amountColumn ? (float) (clone $query)->sum($amountColumn) : null;
     return [
         'days' => $days,
+        'from' => $from,
+        'to' => $to,
         'daily' => $daily,
         'totals' => ['orders' => $orders, 'revenue' => $revenue],
         'currency' => alamia_currency_code(),

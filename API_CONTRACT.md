@@ -80,7 +80,7 @@ v1
 | `checkout.link` | `guest_id` | `{result,checkout_url,expires_at}` |
 | `orders.status` / `orders.get` | `order_id`, `phone` | `{order_id,status,identity_verified,order}` — يرفض 403 إن لم تطابق الهوية |
 | `orders.list` | `days` 1–90, `limit` 1–50, `status` | `{orders,total,days}` |
-| `sales.summary` | `days` 1–90 | `{daily,totals,currency}` |
+| `sales.summary` | `days` 1–90؛ اختياريًا `from` و`to` بصيغة `YYYY-MM-DD` | `{days,from,to,daily,totals,currency,source}`؛ تُرفض الفترة المعكوسة |
 | `products.low_stock` | `threshold` 0–1000, `limit` 1–50 | `{items,total,threshold}` |
 | `products.update` | `id`, `fields` (`name`, `unit_price`, `current_stock`, `status`) | `{updated,product,changed}` |
 | `products.archive` | `id` | `{archived,product}` |
