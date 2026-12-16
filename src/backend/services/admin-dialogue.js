@@ -348,6 +348,8 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     }
     let result;
     try {
+      // Approval must cover the exact parameters already validated by the dialogue.
+      if (registered(a.capability)?.approval) direct = false;
       // Legacy submit checks scheduling before SMS, including its body. Keep message content out of that path.
       if (['device.send_sms', 'messaging.send_whatsapp'].includes(a.capability) && /كل يوم|كل اسبوع|كل شهر|كل ساعه|يوميا|اسبوعيا|(?:انشئ|اضف|اعمل).*مهمه/.test(normalizeText(a.text))) direct = false;
       // Keep existing submit return shape and its guard for complete, direct commands.

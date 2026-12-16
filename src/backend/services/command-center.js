@@ -652,7 +652,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
       if (/(مخزون|الكميه|الكمية)/.test(n) && newValue !== undefined) params.currentStock = newValue;
       if (nameMatch) params.name = nameMatch[1].trim();
       if (/(اوقف|أوقف|عطل|اخف|إخفاء|غير نشط)/.test(n)) params.status = 'inactive';
-      if (/(فعل|نشط|اعادة|إعادة)/.test(n)) params.status = 'active';
+      else if (/(فعل|نشط|اعادة|إعادة)/.test(n)) params.status = 'active';
       if (!Object.keys(params).some((key) => key !== 'id')) return { clarification: 'حدد القيمة الجديدة: سعر أو مخزون أو اسم أو حالة المنتج.' };
       return { capability: 'store.products.update', params };
     }

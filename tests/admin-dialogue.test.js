@@ -654,3 +654,28 @@ test('device selection clarification keeps compound tasks as a draft until expli
   assert.equal(plan.tasks[1].capability, 'store.orders.today');
   assert.equal(f.capabilities.listCommands().items.length, 0);
 });
+
+test('sensitive direct product changes preserve validated inactive status through approval', async (t) => {
+  const f = await setup(t);
+  const pending = await f.send('غير المنتج 12 إلى غير نشط');
+  assert.equal(pending.status, 'awaiting_approval');
+  assert.equal(pending.result.params.status, 'inactive');
+  assert.deepEqual(f.calls.updates, []);
+  await f.commandCenter.approve(pending.id, 2);
+  assert.equal(f.calls.updates.length, 1);
+  assert.equal(f.calls.updates[0].status, 'inactive');
+  const legacy = await f.commandCenter.submit({ text: 'غير المنتج 12 إلى غير نشط', employeeId: 1 });
+  assert.equal(legacy.status, 'awaiting_approval');
+  assert.equal(legacy.result.params.status, 'inactive');
+});
+
+test('sensitive direct product changes preserve a value equal to the product id', async (t) => {
+  const f = await setup(t);
+  const pending = await f.send('عدل سعر المنتج 12 إلى 12');
+  assert.equal(pending.status, 'awaiting_approval');
+  assert.equal(pending.result.params.id, 12);
+  assert.equal(pending.result.params.unitPrice, 12);
+  assert.deepEqual(f.calls.updates, []);
+  await f.commandCenter.approve(pending.id, 2);
+  assert.equal(f.calls.updates[0].unitPrice, 12);
+});
