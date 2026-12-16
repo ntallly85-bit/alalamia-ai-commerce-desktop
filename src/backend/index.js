@@ -14,6 +14,7 @@ const { createBackupService, createTaskService } = require('./services/backup');
 const { createStoreService } = require('./services/store');
 const { createPurchaseSegmentsService } = require('./services/purchase-segments');
 const { createFcmCampaignsService } = require('./services/fcm-campaigns');
+const { createFcmSender } = require('./services/fcm-sender');
 const { createDeviceService } = require('./services/devices');
 const { createDeviceAuthService } = require('./services/device-auth');
 const { createDeviceProvisioningService } = require('./services/device-provisioning');
@@ -91,7 +92,8 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
-  const fcmCampaigns = createFcmCampaignsService({ db, store, purchaseSegments, logs });
+  const fcmSender = createFcmSender({ logs, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
+  const fcmCampaigns = createFcmCampaignsService({ db, store, purchaseSegments, logs, sender: fcmSender });
   const execution = createExecutionEngine({
     db, logs, events,
     handlers: {
@@ -113,7 +115,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmCampaigns, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue,
     provisioning,
     channelManager,

@@ -15,7 +15,7 @@ function cleanText(value, field, max) {
   return text;
 }
 
-function createFcmCampaignsService({ db, store, purchaseSegments, logs } = {}) {
+function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender } = {}) {
   async function preview({ title, body, imageUrl = null, deepLink = null, data = {}, segment = 'custom', days = 60, minTotal = 0, productId = null, conditions = {}, limit = 500 } = {}) {
     const subject = cleanText(title, 'عنوان الإشعار', 120);
     const content = cleanText(body, 'نص الإشعار', 2000);
@@ -69,7 +69,9 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs } = {}) {
   function simulate(id) {
     const plan = get(id);
     if (plan.approvalStatus !== 'approved') throw badRequest('المحاكاة تتطلب موافقة الخطة أولًا');
-    const result = { provider: 'mock-fcm', sendAttempted: false, wouldTarget: plan.tokenCount, successes: 0, failures: 0, note: 'محاكاة محلية؛ لم يتم الاتصال بـ Firebase ولم تُرسل رسالة.' };
+    const result = sender
+      ? sender.send(plan, { dryRun: true })
+      : { provider: 'mock-fcm', mode: 'dry_run', sendAttempted: false, acceptedByProvider: false, delivered: false, wouldTarget: plan.tokenCount, successes: 0, failures: 0, note: 'محاكاة محلية؛ لم يتم الاتصال بـ Firebase ولم تُرسل رسالة.' };
     const at = now();
     db.run("UPDATE notification_campaign_plans SET status='simulated', result_json=?, updated_at=? WHERE id=?", [JSON.stringify(result), at, Number(id)]);
     return get(id);

@@ -45,6 +45,12 @@
     "healthIntervalSec": 120,
     "healthMaxBackoffSec": 600
   },
+  "notifications": {
+    "fcm": {
+      "mode": "mock",
+      "allowLive": false
+    }
+  },
   "ai": {
     "enabled": true,
     "provider": "auto",
