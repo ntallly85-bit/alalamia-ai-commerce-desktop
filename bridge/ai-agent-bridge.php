@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Alalamia AI Commerce System - Laravel Bridge
- * Version: 1.0.0  |  API: v1
+ * Version: 1.0.1  |  API: v1
  *
  * Standalone single-file bridge. It bootstraps the existing Laravel application
  * read-only and reuses the store's real services. It does not modify Laravel
@@ -21,7 +21,7 @@ declare(strict_types=1);
  *   ALAMIA_BRIDGE_ALLOW_HTTP   "1" only for local testing over plain HTTP
  */
 
-const ALAMIA_BRIDGE_VERSION = '1.0.0';
+const ALAMIA_BRIDGE_VERSION = '1.0.1';
 const ALAMIA_API_VERSION = 'v1';
 const ALAMIA_MAX_BODY = 1048576;
 const ALAMIA_CLOCK_SKEW = 300;
@@ -602,6 +602,41 @@ function alamia_convert_to_usd(float $amount, string $currencyCode): float
     return $priceInBase;
 }
 
+function alamia_currency_code(): ?string
+{
+    try {
+        if (class_exists(\App\Utils\Helpers::class) && method_exists(\App\Utils\Helpers::class, 'currency_code')) {
+            $code = \App\Utils\Helpers::currency_code();
+            if (is_string($code) && trim($code) !== '') {
+                return strtoupper(trim($code));
+            }
+        }
+    } catch (\Throwable $e) {
+        // Fall back to the database settings below.
+    }
+
+    if (\Illuminate\Support\Facades\Schema::hasTable('business_settings')) {
+        $currencyId = \Illuminate\Support\Facades\DB::table('business_settings')
+            ->where('type', 'system_default_currency')
+            ->value('value');
+        if ($currencyId && \Illuminate\Support\Facades\Schema::hasTable('currencies')) {
+            $code = \Illuminate\Support\Facades\DB::table('currencies')->where('id', (int) $currencyId)->value('code');
+            if (is_string($code) && trim($code) !== '') {
+                return strtoupper(trim($code));
+            }
+        }
+    }
+
+    if (\Illuminate\Support\Facades\Schema::hasTable('currencies')) {
+        $code = \Illuminate\Support\Facades\DB::table('currencies')->where('status', 1)->orderBy('id')->value('code');
+        if (is_string($code) && trim($code) !== '') {
+            return strtoupper(trim($code));
+        }
+    }
+
+    return null;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Cart                                                                       */
 /* ------------------------------------------------------------------------- */
@@ -1000,7 +1035,7 @@ function alamia_sales_summary(array $payload): array
         'days' => $days,
         'daily' => $daily,
         'totals' => ['orders' => $orders, 'revenue' => $revenue],
-        'currency' => null,
+        'currency' => alamia_currency_code(),
         'source' => 'Laravel orders',
     ];
 }
