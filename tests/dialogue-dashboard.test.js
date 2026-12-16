@@ -87,8 +87,8 @@ function dashboard() {
     setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
     confirm() { return true; }, console
   });
-  vm.runInContext(`${source}\nglobalThis.ui = { S, isAdmin, esc, adminDialogueHistory, adminDialogueMessage, draftPlanHtml, customerDiagnosticsHtml, loadCustomerDiagnostics, adminChatRequest, renderCommandCenter, renderConversations, navigate, setApi(fn) { api = fn; } };`, context);
-  return { ui: context.ui, nodes, all };
+  vm.runInContext(`${source}\nglobalThis.ui = { S, isAdmin, esc, adminDialogueHistory, adminDialogueMessage, draftPlanHtml, customerDiagnosticsHtml, loadCustomerDiagnostics, adminChatRequest, renderCommandCenter, renderConversations, navigate, openWhatsappWebManually, setApi(fn) { api = fn; } };`, context);
+  return { ui: context.ui, nodes, all, window: context.window };
 }
 
 function adminFixture(ui, extra = {}) {
@@ -167,6 +167,16 @@ test('admin chat cannot be reached by permission or direct renderer without admi
   assert.equal(calls, 0);
   assert.equal(ui.S.view, 'dashboard');
   assert.equal(nodes.get('content').innerHTML, '');
+});
+
+test('WhatsApp Web opens only as a manual external page and never sends or automates', () => {
+  const { ui, window } = dashboard();
+  const calls = [];
+  window.open = (...args) => { calls.push(args); return {}; };
+  assert.equal(ui.openWhatsappWebManually(), true);
+  assert.deepEqual(calls, [['https://web.whatsapp.com', '_blank', 'noopener,noreferrer']]);
+  assert.match(source, /لا يستخرج التطبيق Cookies أو مفاتيح الجلسة/);
+  assert.doesNotMatch(source, /playwright|selenium/i);
 });
 
 test('admin renderer keeps original selectors, dialogue bubbles and command approval/result cards', async () => {

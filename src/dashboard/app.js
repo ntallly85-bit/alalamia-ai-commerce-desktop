@@ -785,11 +785,21 @@ function channelModal(channel) {
 async function renderWhatsapp() {
   const data = await api('/api/channels');
   const whatsapp = data.items.filter((c) => c.type.startsWith('whatsapp'));
-  $('#content').innerHTML = `<div class="note">الربط الرسمي يتم عبر WhatsApp Business Platform. قناة WhatsApp Web غير مفعّلة وتتطلب موافقتك الصريحة ومكوّن ربط منفصل، ولا يتم تجاوز حماية المنصة.</div>
-    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>الأرقام والحسابات</h3></div>
+  $('#content').innerHTML = `<div class="note">الربط الرسمي يتم عبر WhatsApp Business Platform. يمكنك فتح WhatsApp Web يدويًا لمسح QR وإدارة الجلسة بنفسك؛ لا يستخرج التطبيق Cookies أو مفاتيح الجلسة ولا ينفذ أتمتة داخل الموقع.</div>
+    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>الأرقام والحسابات</h3><button class="btn primary" id="open-whatsapp-web">فتح WhatsApp Web يدويًا</button></div>
     <div class="table-wrap"><table><thead><tr><th>القناة</th><th>الرقم</th><th>التسمية</th><th>الحالة</th></tr></thead><tbody>
     ${whatsapp.flatMap((c) => c.accounts.map((a) => `<tr><td>${esc(c.name)}</td><td dir="ltr">${esc(a.phone)}</td><td>${esc(a.label || '—')}</td><td><span class="badge ${esc(a.status)}">${channelStatus(a.status)}</span></td></tr>`)).join('') || '<tr><td colspan="4" class="empty">لا حسابات مرتبطة</td></tr>'}
     </tbody></table></div></div>`;
+  $('#open-whatsapp-web').onclick = openWhatsappWebManually;
+}
+
+function openWhatsappWebManually() {
+  const opened = typeof window.open === 'function'
+    ? window.open('https://web.whatsapp.com', '_blank', 'noopener,noreferrer')
+    : null;
+  if (opened) toast('تم فتح WhatsApp Web. امسح QR وسجّل الدخول يدويًا؛ لا يتم التحكم في الجلسة من التطبيق.', 'ok');
+  else toast('تعذر فتح نافذة WhatsApp Web؛ اسمح بالنوافذ المنبثقة ثم حاول مجددًا.', 'error');
+  return Boolean(opened);
 }
 
 /* ----------------------------- campaigns ----------------------------- */
@@ -1633,4 +1643,5 @@ const RENDERERS = {
 
 window.navigate = navigate;
 window.checkBridge = checkBridge;
+window.openWhatsappWebManually = openWhatsappWebManually;
 boot();
