@@ -13,6 +13,11 @@ function parseJson(value, fallback = {}) {
 function createExecutionEngine({ db, logs, events, handlers = {}, workerId = crypto.randomUUID(), lockSeconds = 120 } = {}) {
   const registry = new Map(Object.entries(handlers));
   let running = false;
+  const isFcmSend = (job) => job.type === 'notifications.fcm.send';
+
+  function ownsLock(id, lock) {
+    return Boolean(db.get("SELECT id FROM execution_jobs WHERE id=? AND status='processing' AND locked_by=?", [id, lock]));
+  }
 
   function register(type, handler) {
     if (!type || typeof handler !== 'function') throw badRequest('معالج المهمة غير صالح');
@@ -35,7 +40,14 @@ function createExecutionEngine({ db, logs, events, handlers = {}, workerId = cry
     const cutoff = new Date(Date.now() - Math.max(30, Number(lockSeconds) || 120) * 1000).toISOString();
     const stale = db.all("SELECT * FROM execution_jobs WHERE status='processing' AND locked_at < ?", [cutoff]);
     for (const job of stale) {
-      db.run("UPDATE execution_jobs SET status='retrying', locked_by=NULL, locked_at=NULL, next_run_at=?, updated_at=?, last_error=? WHERE id=?", [now(), now(), 'تمت استعادة مهمة بقفل منتهي بعد إعادة التشغيل', job.id]);
+      if (isFcmSend(job)) {
+        const message = 'انتهى قفل إرسال FCM؛ النتيجة غير مؤكدة ولا تجوز إعادة الإرسال تلقائيًا';
+        db.run("UPDATE execution_jobs SET status='uncertain', locked_by=NULL, locked_at=NULL, next_run_at=NULL, updated_at=?, last_error=? WHERE id=? AND status='processing' AND locked_by=?", [now(), message, job.id, job.locked_by]);
+        db.run("UPDATE execution_job_attempts SET status='uncertain', error=?, finished_at=? WHERE job_id=? AND status='processing'", [message, now(), job.id]);
+        db.flush?.();
+      } else {
+        db.run("UPDATE execution_jobs SET status='retrying', locked_by=NULL, locked_at=NULL, next_run_at=?, updated_at=?, last_error=? WHERE id=? AND status='processing' AND locked_by=?", [now(), now(), 'تمت استعادة مهمة بقفل منتهي بعد إعادة التشغيل', job.id, job.locked_by]);
+      }
     }
     return stale.length;
   }
@@ -51,6 +63,9 @@ function createExecutionEngine({ db, logs, events, handlers = {}, workerId = cry
     const at = now();
     db.run("UPDATE execution_jobs SET status='processing', locked_by=?, locked_at=?, attempts=attempts+1, updated_at=? WHERE id=? AND status IN ('pending','scheduled','retrying')", [lock, at, at, Number(id)]);
     const row = db.get('SELECT * FROM execution_jobs WHERE id = ? AND locked_by = ?', [Number(id), lock]);
+    // SQL.js normally flushes on a timer. Persist the claim before FCM can
+    // cross the external submission boundary, including a crash mid-request.
+    if (row && isFcmSend(row)) db.flush?.();
     return row ? { row: normalize(row), lock } : null;
   }
 
@@ -62,12 +77,28 @@ function createExecutionEngine({ db, logs, events, handlers = {}, workerId = cry
     const started = now();
     db.run('INSERT INTO execution_job_attempts (job_id, attempt_no, status, started_at) VALUES (?,?,?,?)', [current.id, current.attempts, 'processing', started]);
     const attemptId = db.lastId();
-    if (!handler) return fail(current, attemptId, new Error(`لا يوجد معالج للمهمة: ${current.type}`));
+    if (!handler) {
+      const error = new Error(`لا يوجد معالج للمهمة: ${current.type}`);
+      if (isFcmSend(current)) Object.assign(error, { uncertain: false, retryable: false, sendAttempted: false });
+      return fail(current, attemptId, error, claimed.lock);
+    }
     try {
       const result = await handler(current.payload, current);
-      const status = result?.status === 'partially_succeeded' ? 'partially_succeeded' : 'succeeded';
+      if (isFcmSend(current)) recoverStale();
+      if (!ownsLock(current.id, claimed.lock)) return normalize(db.get('SELECT * FROM execution_jobs WHERE id=?', [current.id]));
+      const outcome = result?.result || result;
+      if (outcome?.uncertain === true || outcome?.status === 'uncertain' || result?.status === 'uncertain') {
+        throw Object.assign(new Error('نتيجة التنفيذ الخارجي غير مؤكدة'), { code: 'UNCERTAIN_EXTERNAL_RESULT', uncertain: true, retryable: false });
+      }
+      if (isFcmSend(current) && (outcome?.status === 'failed' || result?.status === 'failed')) {
+        throw Object.assign(new Error('رفض المزود إرسال FCM'), { code: 'FCM_PROVIDER_REJECTED', uncertain: false, retryable: false });
+      }
+      const partial = result?.status === 'partially_succeeded' || outcome?.status === 'partially_succeeded'
+        || (isFcmSend(current) && (result?.status === 'partial' || outcome?.attempt_status === 'partial'));
+      const status = partial ? 'partially_succeeded' : 'succeeded';
       db.run('UPDATE execution_job_attempts SET status=?, result=?, finished_at=? WHERE id=?', [status, JSON.stringify(result || {}), now(), attemptId]);
       db.run('UPDATE execution_jobs SET status=?, completed_at=?, locked_by=NULL, locked_at=NULL, updated_at=? WHERE id=? AND locked_by=?', [status, now(), now(), current.id, claimed.lock]);
+      if (isFcmSend(current)) db.flush?.();
       events?.emit('execution.job.completed', { jobId: current.id, status });
       return normalize(db.get('SELECT * FROM execution_jobs WHERE id=?', [current.id]));
     } catch (error) {
@@ -76,9 +107,15 @@ function createExecutionEngine({ db, logs, events, handlers = {}, workerId = cry
   }
 
   function fail(current, attemptId, error, lock = null) {
-    const message = String(error?.message || error).slice(0, 1000);
-    const uncertain = error?.code === 'UNCERTAIN_EXTERNAL_RESULT' || error?.uncertain === true;
-    const terminal = uncertain || current.attempts >= current.max_attempts;
+    if (isFcmSend(current)) recoverStale();
+    if (lock && !ownsLock(current.id, lock)) return normalize(db.get('SELECT * FROM execution_jobs WHERE id=?', [current.id]));
+    const uncertain = error?.code === 'UNCERTAIN_EXTERNAL_RESULT' || error?.uncertain === true
+      || (isFcmSend(current) && error?.uncertain !== false && error?.retryable !== false && error?.sendAttempted !== false);
+    // Do not persist/log arbitrary FCM provider text, which can contain tokens.
+    const message = isFcmSend(current)
+      ? uncertain ? 'نتيجة إرسال FCM غير مؤكدة؛ يلزم التحقق دون إعادة إرسال' : 'فشل إرسال FCM دون قبول مؤكد من المزود'
+      : String(error?.message || error).slice(0, 1000);
+    const terminal = uncertain || error?.retryable === false || isFcmSend(current) || current.attempts >= current.max_attempts;
     const status = uncertain ? 'uncertain' : terminal ? 'failed' : 'retrying';
     const delay = Math.min(3600000, 1000 * 2 ** Math.max(0, current.attempts - 1));
     const next = terminal ? null : new Date(Date.now() + delay).toISOString();
@@ -87,6 +124,7 @@ function createExecutionEngine({ db, logs, events, handlers = {}, workerId = cry
     if (terminal && !uncertain) {
       db.run('INSERT INTO execution_dead_letters (job_id, type, payload, error, attempts, created_at) VALUES (?,?,?,?,?,?)', [current.id, current.type, JSON.stringify(current.payload || {}), message, current.attempts, now()]);
     }
+    if (isFcmSend(current)) db.flush?.();
     logs?.error('execution', 'فشل تنفيذ Job', { jobId: current.id, status, attempts: current.attempts, error: message });
     events?.emit('execution.job.failed', { jobId: current.id, status });
     return normalize(db.get('SELECT * FROM execution_jobs WHERE id=?', [current.id]));
@@ -112,6 +150,7 @@ function createExecutionEngine({ db, logs, events, handlers = {}, workerId = cry
     const row = db.get('SELECT * FROM execution_jobs WHERE id=?', [Number(id)]);
     if (!row) throw notFound('Job غير موجود');
     if (!['failed', 'uncertain', 'expired'].includes(row.status)) throw badRequest('لا يمكن إعادة محاولة Job بهذه الحالة');
+    if (isFcmSend(row) && row.status === 'uncertain') throw badRequest('نتيجة FCM غير مؤكدة؛ يجب المصالحة قبل أي إعادة إرسال');
     db.run("UPDATE execution_jobs SET status='pending', next_run_at=NULL, last_error=NULL, locked_by=NULL, locked_at=NULL, completed_at=NULL, cancelled_at=NULL, updated_at=? WHERE id=?", [now(), Number(id)]);
     return normalize(db.get('SELECT * FROM execution_jobs WHERE id=?', [Number(id)]));
   }

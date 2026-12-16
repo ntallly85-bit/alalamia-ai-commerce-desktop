@@ -174,7 +174,7 @@ function requestOnce({ urlObj, address, family, body, headers, connectTimeoutMs,
  * POST to the bridge trying each resolved address in order.
  * Throws a classified error object when every address fails.
  */
-async function postJson({ url, body, headers, timeoutMs = 20000, connectTimeoutMs = 8000 }) {
+async function postJson({ url, body, headers, timeoutMs = 20000, connectTimeoutMs = 8000, noRetries = false }) {
   const urlObj = new URL(url);
   let addresses;
   try {
@@ -190,6 +190,8 @@ async function postJson({ url, body, headers, timeoutMs = 20000, connectTimeoutM
       return response;
     } catch (error) {
       failures.push(error);
+      // A reset may occur after submission; FCM must not try another address.
+      if (noRetries) break;
       // A refused/unreachable address is worth trying the next one (IPv6 -> IPv4 or vice versa).
       // A TLS failure or timeout will repeat identically, so stop early.
       if (!['tcp', 'dns'].includes(error.stage)) break;

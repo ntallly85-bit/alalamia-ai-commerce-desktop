@@ -72,7 +72,13 @@ function createScheduler({ db, execution, logs, workerId = crypto.randomUUID(), 
   }
 
   function map(row) {
-    return { id: row.id, name: row.name, taskType: row.task_type, jobType: row.job_type, payload: json(row.payload), scheduleKind: row.schedule_kind, runAt: row.run_at, intervalMinutes: row.interval_minutes, timeOfDay: row.time_of_day, dayOfWeek: row.day_of_week, dayOfMonth: row.day_of_month, timezone: row.timezone, status: row.status, approvalRequired: !!row.approval_required, approvalStatus: row.approval_status, missedPolicy: row.missed_policy, nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, runCount: row.run_count, lastJobId: row.last_job_id, lastError: row.last_error, createdBy: row.created_by, createdAt: row.created_at, updatedAt: row.updated_at };
+    const payload = json(row.payload);
+    const fcm = ['notifications.fcm.send', 'notifications.fcm.simulate'].includes(row.job_type);
+    const pending = ['active', 'paused', 'awaiting_approval'].includes(row.status);
+    const mode = fcm ? (payload.mode || (pending ? (row.job_type === 'notifications.fcm.send' ? 'live' : 'dry_run') : 'unknown')) : null;
+    const name = fcm && pending && row.job_type === 'notifications.fcm.send' && /^FCM Dry Run/.test(row.name)
+      ? row.name.replace(/^FCM Dry Run/, 'FCM Live Campaign (requires independent confirmation)') : row.name;
+    return { id: row.id, name, mode, taskType: row.task_type, jobType: row.job_type, payload, scheduleKind: row.schedule_kind, runAt: row.run_at, intervalMinutes: row.interval_minutes, timeOfDay: row.time_of_day, dayOfWeek: row.day_of_week, dayOfMonth: row.day_of_month, timezone: row.timezone, status: row.status, approvalRequired: !!row.approval_required, approvalStatus: row.approval_status, missedPolicy: row.missed_policy, nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, runCount: row.run_count, lastJobId: row.last_job_id, lastError: row.last_error, createdBy: row.created_by, createdAt: row.created_at, updatedAt: row.updated_at };
   }
   function get(id) { const row = db.get('SELECT * FROM scheduler_tasks WHERE id=?', [Number(id)]); if (!row) throw notFound('المهمة المجدولة غير موجودة'); return map(row); }
   function list(limit = 100) { return db.all('SELECT * FROM scheduler_tasks ORDER BY CASE WHEN next_run_at IS NULL THEN 1 ELSE 0 END, next_run_at ASC, id DESC LIMIT ?', [clamp(limit, 1, 200)]).map(map); }

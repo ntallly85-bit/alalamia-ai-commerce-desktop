@@ -47,8 +47,8 @@
   },
   "notifications": {
     "fcm": {
-      "mode": "live",
-      "allowLive": true
+      "mode": "mock",
+      "allowLive": false
     }
   },
   "ai": {

@@ -92,12 +92,12 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
-  const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock' });
+  const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
   let fcmCampaigns;
   const execution = createExecutionEngine({
     db, logs, events,
     handlers: {
-      'notifications.fcm.simulate': async (payload) => fcmCampaigns.simulate(Number(payload.planId)),
+      'notifications.fcm.simulate': async (payload) => fcmCampaigns.simulate(Number(payload.planId), { mode: payload.mode || 'dry_run' }),
       'notifications.fcm.send': async (payload) => fcmCampaigns.send(Number(payload.planId)),
     }
   });
@@ -177,6 +177,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
           php: bridgeStatus.connected ? bridgeStatus.versions?.php : null
         },
         auth: { keyId: bridgeStatus.keyId, secretConfigured: bridgeStatus.configured, secretReadable: bridgeStatus.secretReadable, error: bridgeStatus.secretError },
+        fcm: { mode: fcmSender.mode, liveEnabled: fcmSender.liveEnabled, allowLive: config.notifications.fcm.allowLive, configFile: config.__localFile },
         ai: { configured: ai.providers.some((provider) => provider.enabled), ...ai },
         search: store.searchStatus?.() || null,
         backup: { lastCreatedAt: lastBackup?.created_at || null, lastSize: lastBackup?.size || null },

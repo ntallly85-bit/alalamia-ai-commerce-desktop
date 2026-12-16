@@ -27,6 +27,9 @@ function loadConfig({ dataDir, defaultsPath }) {
     fs.writeFileSync(localFile, JSON.stringify(defaults, null, 2));
   }
   const merged = deepMerge(defaults, local);
+  const fcm = local.notifications?.fcm;
+  const mode = ['mock', 'dry_run', 'live'].includes(fcm?.mode) ? fcm.mode : 'mock';
+  merged.notifications = { ...merged.notifications, fcm: { mode, allowLive: mode === 'live' && fcm?.allowLive === true } };
   merged.__localFile = localFile;
   return merged;
 }

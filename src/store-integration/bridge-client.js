@@ -90,6 +90,7 @@ class BridgeClient {
 
   /** A request that never reached the server is always safe to repeat. */
   retryable(netError, action) {
+    if (action === 'notifications.fcm.send') return false;
     if (['dns', 'tcp', 'tls'].includes(netError?.stage)) return true;
     if (WRITE_ACTIONS.has(action)) return false;
     return ['timeout', 'network'].includes(netError?.stage);
@@ -101,7 +102,8 @@ class BridgeClient {
     const timeoutMs = options.timeoutMs || cfg.timeoutMs || this.defaultTimeout;
     const connectTimeoutMs = options.connectTimeoutMs || cfg.connectTimeoutMs || this.defaultConnectTimeout;
     const retryCfg = { attempts: 3, baseDelayMs: 500, ...(cfg.retry || {}) };
-    const attempts = options.retries !== undefined ? options.retries : retryCfg.attempts;
+    const fcmSend = action === 'notifications.fcm.send';
+    const attempts = fcmSend ? 1 : options.retries !== undefined ? options.retries : retryCfg.attempts;
     const idempotencyKey = options.idempotencyKey || `idem_${crypto.randomBytes(12).toString('hex')}`;
     const correlationId = options.correlationId || newCorrelationId();
     const url = `${cfg.baseUrl}${cfg.baseUrl.includes('?') ? '&' : '?'}action=${encodeURIComponent(action)}&v=${API_VERSION}`;
@@ -126,7 +128,7 @@ class BridgeClient {
 
       let response;
       try {
-        response = await postJson({ url, body, headers, timeoutMs, connectTimeoutMs });
+        response = await postJson({ url, body, headers, timeoutMs, connectTimeoutMs, noRetries: fcmSend });
       } catch (netError) {
         lastError = new AppError(
           netError.code === 'TIMEOUT' ? ERROR_CODES.UPSTREAM_TIMEOUT : ERROR_CODES.UPSTREAM_UNAVAILABLE,
@@ -135,6 +137,13 @@ class BridgeClient {
           { stage: netError.stage, code: netError.code, hint: netError.hint, address: netError.address, attempts: netError.attempts }
         );
         lastError.correlationId = correlationId;
+        if (fcmSend) {
+          const definitelyNotSubmitted = ['DNS_FAILED', 'TCP_REFUSED', 'TCP_UNREACHABLE'].includes(netError.code);
+          lastError.retryable = false;
+          lastError.uncertain = !definitelyNotSubmitted;
+          lastError.sendAttempted = !definitelyNotSubmitted;
+          if (lastError.uncertain) lastError.code = 'UNCERTAIN_EXTERNAL_RESULT';
+        }
         this.logs?.warn('bridge', 'فشل النقل إلى الجسر', { action, stage: netError.stage, code: netError.code, address: netError.address });
         if (attempt === attempts - 1 || !this.retryable(netError, action)) {
           this.record({
@@ -162,6 +171,16 @@ class BridgeClient {
         const error = new AppError(errCode, errMsg, response.statusCode >= 400 ? response.statusCode : 502, data?.error?.details);
         error.correlationId = data?.correlation_id || correlationId;
         error.stage = 'http';
+        if (fcmSend) {
+          error.retryable = false;
+          const clearRejection = (response.statusCode >= 400 && response.statusCode < 500 && ![408, 409].includes(response.statusCode))
+            || (data?.ok === false && ['FCM_PROVIDER_REJECTED', 'VALIDATION_ERROR', 'UNAUTHORIZED', 'FORBIDDEN', 'UPSTREAM_AUTH_ERROR', 'BRIDGE_NOT_CONFIGURED', 'NOT_FOUND'].includes(errCode)
+              && response.statusCode < 500);
+          error.uncertain = !clearRejection || data?.error?.uncertain === true || data?.error?.details?.uncertain === true
+            || ['UNCERTAIN_EXTERNAL_RESULT', 'UPSTREAM_TIMEOUT', 'TIMEOUT'].includes(errCode);
+          error.sendAttempted = error.uncertain;
+          if (error.uncertain) error.code = 'UNCERTAIN_EXTERNAL_RESULT';
+        }
         lastError = error;
         if (!isRetryableStatus(response.statusCode) || attempt === attempts - 1) {
           this.record({ ok: false, error: errMsg, code: errCode, stage: 'http', httpStatus: response.statusCode, checkedAt: new Date().toISOString(), addresses });

@@ -17,8 +17,9 @@
     "build:installer": "bash scripts/build-installer.sh"
   },
   "dependencies": {
+    "proper-lockfile": "4.1.2",
     "sql.js": "1.13.0",
-    "ws": "8.18.0"
+    "ws": "8.23.3"
   },
   "devDependencies": {
     "@electron/packager": "18.3.6",

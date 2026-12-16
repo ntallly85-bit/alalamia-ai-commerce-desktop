@@ -385,6 +385,7 @@ test('persisted dialogue and local order survive Database close/reopen without s
   await makeOrder(h);
   const expected = structuredClone(h.context().orders);
   h.db.flush();
+  h.db.close();
   const second = await new Database(h.dir).init();
   try {
     const messaging = createMessagingService({ db: second, logs: { info() {} } });

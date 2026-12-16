@@ -212,14 +212,67 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return { ...result.data, source: result.data?.source || 'Laravel' };
   }
 
-  async function sendFcmCampaign({ customerIds = [], title, body, data = {}, campaignId = null } = {}) {
+  async function sendFcmCampaign({ customerIds = [], title, body, data = {}, campaignId = null, planId = null, correlationId, idempotencyKey, approvedBy, approvedAt, liveConfirmedBy, liveConfirmedAt } = {}) {
     const ids = Array.isArray(customerIds) ? customerIds.map(Number).filter((id) => Number.isInteger(id) && id > 0).slice(0, 5000) : [];
-    if (!ids.length) throw badRequest('لا يوجد عملاء مؤهلون للإرسال');
-    if (!title || !body) throw badRequest('عنوان ونص الإشعار مطلوبان');
-    const result = await bridge.request('notifications.fcm.send', {
-      customer_ids: ids, title: String(title), body: String(body), data: data && typeof data === 'object' ? data : {}, campaign_id: campaignId
-    }, { idempotencyKey: `fcm-live:${campaignId || 'manual'}:${ids.join(',')}:${crypto.createHash('sha256').update(`${title}\n${body}`).digest('hex').slice(0, 16)}`, retries: 1 });
-    return { ...result.data, source: result.data?.source || 'Laravel Notification Center' };
+    if (!ids.length) throw Object.assign(badRequest('لا يوجد عملاء مؤهلون للإرسال'), { uncertain: false, retryable: false, sendAttempted: false });
+    if (!title || !body) throw Object.assign(badRequest('عنوان ونص الإشعار مطلوبان'), { uncertain: false, retryable: false, sendAttempted: false });
+    const correlation = correlationId || `cor_fcm_${crypto.randomUUID()}`;
+    const trace = {
+      campaign_id: campaignId, plan_id: planId, correlation_id: correlation,
+      ...(approvedBy != null ? { approved_by: approvedBy } : {}),
+      ...(approvedAt != null ? { approved_at: approvedAt } : {}),
+      ...(liveConfirmedBy != null ? { live_confirmed_by: liveConfirmedBy } : {}),
+      ...(liveConfirmedAt != null ? { live_confirmed_at: liveConfirmedAt } : {})
+    };
+    let result;
+    try {
+      result = await bridge.request('notifications.fcm.send', {
+        customer_ids: ids, title: String(title), body: String(body),
+        data: data && typeof data === 'object' && !Array.isArray(data) ? data : {}, ...trace
+      }, { idempotencyKey: idempotencyKey || `fcm-live:${planId || campaignId || 'manual'}:${ids.join(',')}:${crypto.createHash('sha256').update(`${title}\n${body}`).digest('hex').slice(0, 16)}`, correlationId: correlation, retries: 1 });
+    } catch (error) {
+      const definite = error?.uncertain !== true && error?.code !== 'UNCERTAIN_EXTERNAL_RESULT'
+        && (error?.uncertain === false || ['VALIDATION_ERROR', 'UPSTREAM_AUTH_ERROR', 'UNAUTHORIZED', 'FORBIDDEN', 'BRIDGE_NOT_CONFIGURED', 'STORE_SECRET_UNREADABLE', 'FCM_PROVIDER_REJECTED'].includes(error?.code)
+          || [400, 401, 403, 404, 422, 429].includes(error?.status));
+      const failure = new AppError(definite ? error?.code || 'FCM_PROVIDER_REJECTED' : 'UNCERTAIN_EXTERNAL_RESULT',
+        definite ? 'رفض إرسال FCM؛ لم يتم تأكيد قبول المزود' : 'نتيجة إرسال FCM غير مؤكدة؛ لا تعِد الإرسال قبل المصالحة',
+        definite ? error?.status || 502 : 502);
+      failure.uncertain = !definite;
+      failure.retryable = false;
+      failure.sendAttempted = error?.sendAttempted ?? !definite;
+      failure.correlationId = error?.correlationId || correlation;
+      throw failure;
+    }
+    const provider = result?.data;
+    const successes = Number(provider?.successes);
+    const failures = Number(provider?.failures);
+    const rejected = provider?.status === 'failed' || provider?.sendAttempted === false || provider?.send_attempted === false
+      || (Number.isFinite(successes) && successes === 0 && Number.isFinite(failures) && failures > 0);
+    const uncertain = provider?.uncertain === true || provider?.status === 'uncertain' || !provider
+      || (!rejected && !(successes > 0 || provider.acceptedByProvider === true || provider.accepted_by_provider === true));
+    if (rejected || uncertain) {
+      const error = new AppError(uncertain ? 'UNCERTAIN_EXTERNAL_RESULT' : 'FCM_PROVIDER_REJECTED',
+        uncertain ? 'نتيجة إرسال FCM غير مؤكدة؛ لا تعِد الإرسال قبل المصالحة' : 'لم يقبل المزود إرسال FCM', 502);
+      error.uncertain = uncertain;
+      error.retryable = false;
+      error.sendAttempted = provider?.sendAttempted ?? provider?.send_attempted ?? true;
+      error.correlationId = result?.correlationId || correlation;
+      if (provider && typeof provider === 'object') {
+        const receiptId = (value) => typeof value === 'string' ? value.slice(0, 256)
+          : typeof value === 'number' && Number.isFinite(value) ? value : null;
+        error.fcmResult = {
+          provider: typeof provider.provider === 'string' ? provider.provider.slice(0, 100) : null,
+          successes: Math.max(0, successes || 0), failures: Math.max(0, failures || 0),
+          message_id: receiptId(provider.message_id), delivery_id: receiptId(provider.delivery_id),
+          acceptedByProvider: false, sendAttempted: error.sendAttempted !== false
+        };
+      }
+      throw error;
+    }
+    return { ...provider, ...trace, correlationId: result.correlationId || correlation,
+      mode: 'live', status: failures > 0 ? 'partially_succeeded' : 'succeeded',
+      sendAttempted: true, acceptedByProvider: true, delivered: false,
+      source: provider.source || 'Laravel Notification Center' };
   }
 
   async function compareSalesPeriods({ current, previous } = {}) {

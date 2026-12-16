@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
+const lockfile = require('proper-lockfile');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -603,6 +604,27 @@ const MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_scheduler_runs_task ON scheduler_runs(task_id, id);
   ` }
 
+  ,{ version: 22, name: 'fcm-explicit-live-approval-and-attempts', sql: `
+    ALTER TABLE notification_campaign_plans ADD COLUMN approved_fingerprint TEXT;
+    ALTER TABLE notification_campaign_plans ADD COLUMN live_fingerprint TEXT;
+    ALTER TABLE notification_campaign_plans ADD COLUMN live_confirmed_by INTEGER REFERENCES employees(id);
+    ALTER TABLE notification_campaign_plans ADD COLUMN live_confirmed_at TEXT;
+    ALTER TABLE notification_campaign_plans ADD COLUMN creation_key TEXT;
+    DROP INDEX IF EXISTS idx_notification_campaign_plans_preview;
+    CREATE INDEX IF NOT EXISTS idx_notification_campaign_plans_preview ON notification_campaign_plans(preview_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_campaign_creation_key ON notification_campaign_plans(creation_key);
+    CREATE TABLE IF NOT EXISTS notification_campaign_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plan_id INTEGER NOT NULL UNIQUE REFERENCES notification_campaign_plans(id),
+      idempotency_key TEXT NOT NULL UNIQUE,
+      correlation_id TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL,
+      result_json TEXT NOT NULL DEFAULT '{}',
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+  ` }
+
 ];
 
 class Database {
@@ -614,23 +636,37 @@ class Database {
     this.flushTimer = null;
     this.flushSoonTimer = null;
     this.flushIntervalMs = 1500;
+    this.releaseWriter = null;
   }
 
   async init() {
     fs.mkdirSync(this.dataDir, { recursive: true });
-    const SQL = await initSqlJs({
-      locateFile: (file) => require.resolve(`sql.js/dist/${file}`)
+    if (this.releaseWriter) throw new Error('DATABASE_ALREADY_INITIALIZED');
+    // SQL.js exports whole snapshots, not cross-process SQLite transactions.
+    // Canonicalize the directory so symlink aliases cannot bypass ownership.
+    this.releaseWriter = lockfile.lockSync(fs.realpathSync(this.dataDir), {
+      stale: 120000, update: 10000,
+      lockfilePath: path.join(fs.realpathSync(this.dataDir), '.alalamia-writer.lock')
     });
-    const buffer = fs.existsSync(this.file) ? fs.readFileSync(this.file) : null;
-    this.db = buffer ? new SQL.Database(buffer) : new SQL.Database();
-    this.db.run('PRAGMA foreign_keys = ON;');
-    this.db.exec(SCHEMA);
-    this.applyMigrations();
-    this.seed();
-    this.flush();
-    this.flushTimer = setInterval(() => this.flush(), this.flushIntervalMs);
-    this.flushTimer.unref?.();
-    return this;
+    try {
+      const SQL = await initSqlJs({ locateFile: (file) => require.resolve(`sql.js/dist/${file}`) });
+      const buffer = fs.existsSync(this.file) ? fs.readFileSync(this.file) : null;
+      this.db = buffer ? new SQL.Database(buffer) : new SQL.Database();
+      this.db.run('PRAGMA foreign_keys = ON;');
+      this.db.exec(SCHEMA);
+      this.applyMigrations();
+      this.seed();
+      this.flush();
+      this.flushTimer = setInterval(() => this.flush(), this.flushIntervalMs);
+      this.flushTimer.unref?.();
+      return this;
+    } catch (error) {
+      if (this.db) this.db.close();
+      this.db = null;
+      this.releaseWriter();
+      this.releaseWriter = null;
+      throw error;
+    }
   }
 
   applyMigrations() {
@@ -756,6 +792,10 @@ class Database {
     this.flush();
     if (this.db) this.db.close();
     this.db = null;
+    if (this.releaseWriter) {
+      this.releaseWriter();
+      this.releaseWriter = null;
+    }
   }
 }
 

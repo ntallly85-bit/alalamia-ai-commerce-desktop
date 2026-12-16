@@ -817,6 +817,115 @@ function renderCampaigns() {
 
 /* -------------------------- command center -------------------------- */
 
+const FCM_MODES = { mock: 'Mock — محاكاة محلية بلا إرسال', dry_run: 'Dry Run — اختبار بلا إرسال لأجهزة العملاء', live: 'Live — إرسال حقيقي لأجهزة العملاء' };
+const FCM_LIVE_WARNING = 'الإرسال الحقيقي عبر FCM يستهدف أجهزة العملاء وقد يصل إليها. قبول المزود ليس إثبات التسليم. تسجيل التأكيد لا يرسل ولا يضع إشعارًا في قائمة الانتظار ولا يجدوله.';
+
+function fcmEmployee(value) {
+  return value && typeof value === 'object' ? value.name || (value.id != null ? `موظف #${value.id}` : '—') : value == null ? '—' : `موظف #${value}`;
+}
+
+function isFcmCommand(command) {
+  return /fcm/i.test([command.intent, command.capability, command.result?.capability, command.result?.data?.provider, command.result?.data?.channel].filter(Boolean).join(' '));
+}
+
+function fcmPlanHtml(plan) {
+  // Deliberately allowlist visible fields: never render data, result JSON or device tokens.
+  const id = plan.id ?? plan.planId;
+  const approved = plan.approvalStatus === 'approved';
+  const locked = id == null;
+  const mode = plan.mode || plan.providerMode;
+  return `<div class="approval-card"><div class="approval-title">خطة FCM #${esc(id)} · ${esc(plan.campaignName || plan.title)}</div>
+    <dl class="kv"><dt>العنوان</dt><dd class="dialogue-copy">${esc(plan.title)}</dd><dt>المحتوى</dt><dd class="dialogue-copy">${esc(plan.body)}</dd>
+    <dt>عدد العملاء</dt><dd>${esc(plan.customerCount ?? '—')}</dd><dt>عدد الأجهزة المستهدفة (tokens)</dt><dd>${esc(plan.tokenCount ?? '—')}</dd>
+    <dt>الشريحة</dt><dd>${esc(plan.segment || plan.audience?.segment || '—')}</dd><dt>القناة</dt><dd>FCM</dd>
+    <dt>الوضع</dt><dd>${esc(FCM_MODES[mode] || 'لم يحدد وضع التنفيذ')}</dd><dt>حالة الخطة</dt><dd>${esc(plan.status || '—')}</dd>
+    <dt>الموافقة العادية</dt><dd>${approved ? 'معتمدة' : esc(plan.approvalStatus || 'بانتظار الموافقة')} · ${esc(fcmEmployee(plan.approvedBy))} · ${esc(fmt(plan.approvedAt))}</dd>
+    <dt>التأكيد المستقل للإرسال الحقيقي</dt><dd>${plan.liveConfirmedAt ? `${esc(fcmEmployee(plan.liveConfirmedBy))} · ${esc(fmt(plan.liveConfirmedAt))}` : 'لم يسجل بعد'}</dd>
+    <dt>قبول المزود</dt><dd>${plan.result?.acceptedByProvider === true ? 'قبله المزود — ليس إثبات التسليم' : 'غير مثبت'}</dd><dt>الوصول لأجهزة العملاء</dt><dd>غير مثبت (unknown) — لا توجد نتيجة تسليم مؤكدة هنا</dd>
+    <dt>إعداد الإرسال الحقيقي</dt><dd>${plan.liveEnabled === true ? 'مفعّل' : plan.liveEnabled === false ? 'غير مفعّل' : 'يُتحقق منه في الخادم'}</dd></dl>
+    <div class="note danger">${FCM_LIVE_WARNING}</div><div class="approval-actions">
+    <button type="button" class="btn sm primary" data-fcm-approve="${esc(id)}" data-locked="${locked || approved || plan.status !== 'awaiting_approval'}" ${locked || approved || plan.status !== 'awaiting_approval' ? 'disabled' : ''}>موافقة الخطة فقط</button>
+    <button type="button" class="btn sm" data-fcm-confirm="${esc(id)}" data-locked="${locked}" ${locked ? 'disabled' : ''}>مراجعة وتأكيد الإرسال الحقيقي فقط</button>
+    <button type="button" class="btn sm" data-fcm-schedule="${esc(id)}" data-locked="${locked || !approved}" ${locked || !approved ? 'disabled' : ''}>جدولة منفصلة (افتراضيًا Dry Run)</button>
+    <button type="button" class="btn sm" data-fcm-simulate="${esc(id)}" data-locked="${locked || !approved}" ${locked || !approved ? 'disabled' : ''}>إدراج اختبار Dry Run فقط</button></div></div>`;
+}
+
+function fcmPlansHtml(plans, unavailable = false) {
+  return `<section id="fcm-plans" aria-label="خطط إشعارات FCM المحلية"><h3>خطط إشعارات FCM المحلية</h3><p class="small muted">الموافقة العادية والتأكيد الحقيقي والجدولة إجراءات مستقلة؛ التأكيد وحده لا ينفذ إرسالًا.</p>
+    ${unavailable ? '<div class="note danger">تعذر تحميل خطط FCM المحلية. استخدم تحديث للمحاولة مجددًا.</div>' : plans.filter(Boolean).map(fcmPlanHtml).join('') || '<div class="empty">لا توجد خطط FCM محلية</div>'}</section>`;
+}
+
+async function fcmPlanRequest(id, action, body, token = S.token) {
+  if (!isAdmin() || S.adminBusy || S.token !== token || S.view !== 'command-center') return false;
+  setAdminChatBusy(true);
+  try {
+    await api(`/api/notifications/fcm/plans/${encodeURIComponent(id)}/${action}`, { method: 'POST', body });
+    if (S.token !== token || !isAdmin()) return false;
+    toast({ approve: 'تمت موافقة الخطة فقط؛ لم يرسل إشعار', 'confirm-live': 'تم تسجيل التأكيد فقط؛ لم يرسل أو يجدول إشعار', schedule: 'تم حفظ الجدولة المنفصلة؛ لا يعني ذلك تسليم إشعار', 'queue-simulation': 'تم إدراج اختبار Dry Run بلا إرسال لأجهزة العملاء' }[action], 'ok');
+  } finally { setAdminChatBusy(false); }
+  if (S.view === 'command-center') {
+    try { await renderCommandCenter(); }
+    catch { toast('سجل الخادم الإجراء؛ تعذر تحديث العرض', 'error'); }
+  }
+  return true;
+}
+
+async function confirmFcmLive(id) {
+  if (!isAdmin() || S.adminBusy || S.view !== 'command-center') return;
+  const token = S.token;
+  const generation = S.adminRenderGeneration;
+  let info;
+  setAdminChatBusy(true);
+  try { info = await api(`/api/notifications/fcm/plans/${encodeURIComponent(id)}/confirmation`); }
+  finally { setAdminChatBusy(false); }
+  if (!isAdmin() || S.token !== token || S.view !== 'command-center' || S.adminRenderGeneration !== generation) return;
+  if (!info || String(info.planId) !== String(id) || info.channel !== 'FCM' || info.mode !== 'live' || typeof info.approvalFingerprint !== 'string' || !info.approvalFingerprint || !Array.isArray(info.customerIds) || !info.customerIds.every((customerId) => Number.isSafeInteger(customerId) && customerId > 0) || info.customerIds.length !== info.customerCount || !Number.isInteger(info.customerCount) || info.customerCount < 0 || typeof info.title !== 'string' || typeof info.body !== 'string') throw new Error('بيانات تأكيد FCM غير مكتملة؛ حدّث الخطة وحاول مجددًا');
+  const details = [['الخطة', info.planId], ['الحملة', `${info.campaignName || '—'} (#${info.campaignId ?? '—'})`], ['عدد العملاء', info.customerCount], ['عدد الأجهزة المستهدفة (tokens)', info.tokenCount ?? '—'], ['الشريحة', info.segment || '—'], ['القناة', 'FCM'], ['الوضع', FCM_MODES.live], ['عنوان الإشعار', info.title], ['نص الإشعار', info.body], ['معرّفات العملاء كاملة', info.customerIds.join(', ') || 'لا يوجد عملاء'], ['الموافقة العادية بواسطة', fcmEmployee(info.approvedBy)], ['وقت الموافقة العادية', fmt(info.approvedAt)], ['تأكيد حقيقي سابق بواسطة', fcmEmployee(info.liveConfirmedBy)], ['وقت التأكيد السابق', fmt(info.liveConfirmedAt)], ['إعداد الإرسال الحقيقي', info.liveEnabled === true ? 'مفعّل' : 'غير مفعّل']];
+  let submitted = false;
+  modal('تأكيد مستقل للإرسال الحقيقي — مراجعة أحدث بيانات الخطة', `<div class="note danger">${FCM_LIVE_WARNING}</div>${info.warning ? `<div class="note danger">${esc(info.warning)}</div>` : ''}<dl class="kv">${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd class="dialogue-copy">${esc(value)}</dd>`).join('')}</dl>
+    <label class="field"><span><input type="checkbox" name="confirmLive" id="fcm-confirm-live-check" required style="width:auto"> راجعت الحملة والمحتوى وعدد العملاء ومعرّفاتهم أعلاه، وأؤكد السماح بالإرسال الحقيقي لأجهزة العملاء. هذا تسجيل تأكيد فقط.</span></label>`, async (data) => {
+    if (data.confirmLive !== 'on') throw new Error('يجب تأكيد مراجعة بيانات الإرسال الحقيقي صراحةً');
+    if (submitted) throw new Error('تم تقديم هذا التأكيد؛ انتظر تحديث العرض');
+    submitted = true;
+    try {
+      if (!await fcmPlanRequest(info.planId, 'confirm-live', { confirmLive: true, approvalFingerprint: info.approvalFingerprint }, token)) throw new Error('لم يسجل التأكيد؛ أعد فتح المراجعة وحاول مجددًا');
+    } catch (error) { submitted = false; throw error; }
+  }, { wide: true });
+  $('#modal-form button[type="submit"]').textContent = 'تسجيل التأكيد فقط — دون إرسال أو جدولة';
+}
+
+async function scheduleFcmPlan(plan) {
+  if (!isAdmin() || S.adminBusy || S.view !== 'command-center') return;
+  const token = S.token;
+  const generation = S.adminRenderGeneration;
+  let info;
+  setAdminChatBusy(true);
+  try { info = await api(`/api/notifications/fcm/plans/${encodeURIComponent(plan.id)}/confirmation`); }
+  finally { setAdminChatBusy(false); }
+  if (!isAdmin() || S.token !== token || S.view !== 'command-center' || S.adminRenderGeneration !== generation) return;
+  const liveReady = plan.approvalStatus === 'approved' && String(info?.planId) === String(plan.id) && !!info.liveConfirmedAt && info.liveEnabled === true;
+  let submitted = false;
+  modal('جدولة FCM منفصلة — لا ترسل الآن', `<div class="note danger">${FCM_LIVE_WARNING}</div><div class="form-grid">
+    <label class="field">وضع التنفيذ<select name="mode">${Object.entries(FCM_MODES).map(([mode, label]) => `<option value="${mode}" ${mode === 'dry_run' ? 'selected' : ''} ${mode === 'live' && !liveReady ? 'disabled' : ''}>${label}</option>`).join('')}</select></label>
+    <label class="field">وقت التنفيذ (بتوقيت جهازك)<input name="runAt" type="datetime-local" required></label>
+    <label class="field">المنطقة الزمنية للمهمة (IANA)<input name="timezone" required value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}"></label></div>
+    <p class="small muted">Mock محاكاة محلية؛ Dry Run اختبار بلا إرسال لأجهزة العملاء؛ Live إرسال حقيقي ويتطلب موافقة عادية وتأكيدًا مستقلًا وإعدادًا مفعّلًا. تُحول ساعة جهازك إلى وقت UTC للجدولة.</p>`, async (data) => {
+    const mode = data.mode || 'dry_run';
+    if (!Object.hasOwn(FCM_MODES, mode) || (mode === 'live' && !liveReady)) throw new Error('وضع التنفيذ غير متاح؛ حدّث الخطة');
+    const date = new Date(data.runAt);
+    if (!data.runAt || !Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) throw new Error('اختر موعدًا صحيحًا في المستقبل');
+    const timezone = String(data.timezone || 'UTC').trim();
+    try { new Intl.DateTimeFormat('en', { timeZone: timezone }); } catch { throw new Error('المنطقة الزمنية غير صالحة'); }
+    if (mode === 'live' && !confirm(`جدولة إرسال حقيقي للحملة #${plan.id} إلى ${plan.customerCount} عميل؟ ${FCM_LIVE_WARNING}`)) throw new Error('لم تؤكد الجدولة الحقيقية');
+    if (submitted) throw new Error('تم تقديم هذه الجدولة؛ انتظر تحديث العرض');
+    submitted = true;
+    try {
+      if (!await fcmPlanRequest(plan.id, 'schedule', { mode, runAt: date.toISOString(), timezone }, token)) throw new Error('لم تحفظ الجدولة؛ حاول مجددًا');
+    } catch (error) { submitted = false; throw error; }
+  });
+  $('#modal-form button[type="submit"]').textContent = 'حفظ الجدولة المنفصلة';
+}
+
 const DIALOGUE_STATES = {
   planned: 'مخطط', draft: 'مسودة', pending: 'بانتظار المعلومات', awaiting_approval: 'بانتظار الموافقة',
   approved: 'معتمد', queued: 'في قائمة الانتظار', running: 'قيد التنفيذ', blocked: 'متوقف على مهمة سابقة',
@@ -901,7 +1010,7 @@ async function loadCustomerDiagnostics(id) {
 
 function setAdminChatBusy(busy) {
   S.adminBusy = busy;
-  $$('#admin-chat-form button, #draft-plan button, #refresh-commands, #reset-admin-chat, [data-approve-command], [data-reject-command], [data-cancel-command], [data-cancel-device-command], [data-task-run], [data-task-pause], [data-task-resume], [data-task-cancel]').forEach((button) => { button.disabled = busy || button.dataset.locked === 'true'; });
+  $$('#admin-chat-form button, #draft-plan button, #fcm-plans button, #refresh-commands, #reset-admin-chat, [data-approve-command], [data-reject-command], [data-cancel-command], [data-cancel-device-command], [data-task-run], [data-task-pause], [data-task-resume], [data-task-cancel]').forEach((button) => { button.disabled = busy || button.dataset.locked === 'true'; });
   const send = $('#run-command');
   if (send) send.textContent = busy ? 'جارٍ الإرسال…' : 'إرسال';
 }
@@ -942,13 +1051,15 @@ async function adminChatRequest(path, options, onSuccess) {
 async function renderCommandCenter() {
   if (!isAdmin()) return;
   const generation = ++S.adminRenderGeneration;
-  const [chat, agents, monitoring, deviceCommands] = await Promise.all([
+  const [chat, agents, monitoring, deviceCommands, fcmData] = await Promise.all([
     api('/api/ai/chat?limit=40'),
     api('/api/ai/agents'),
     api('/api/ai/monitoring').catch(() => ({ providers: [], aiLogs: [] })),
-    api('/api/android/commands?limit=20').catch(() => ({ items: [] }))
+    api('/api/android/commands?limit=20').catch(() => ({ items: [] })),
+    api('/api/notifications/fcm/plans').catch(() => null)
   ]);
   if (generation !== S.adminRenderGeneration || S.view !== 'command-center' || !isAdmin()) return;
+  const fcmPlans = Array.isArray(fcmData) ? fcmData : Array.isArray(fcmData?.items) ? fcmData.items : [];
   if (chat.dialogue) S.adminDialogue = chat.dialogue;
   else if (S.adminDialogue) chat.dialogue = S.adminDialogue;
   const stateLabels = DIALOGUE_STATES;
@@ -971,7 +1082,7 @@ async function renderCommandCenter() {
       ['نص الرسالة', result.messageText || '—'],
       ['مستوى الخطورة', riskLabel[result.risk] || result.risk || '—'],
       ['النتيجة المتوقعة', result.expected || '—'],
-      ['البيانات', Object.keys(params).length ? JSON.stringify(params) : '—']
+      ['البيانات', isFcmCommand(command) ? 'تُراجع تفاصيل FCM الآمنة في قسم الخطط المحلية؛ لا تُعرض بيانات الإشعار أو رموز الأجهزة' : Object.keys(params).length ? JSON.stringify(params) : '—']
     ];
     return `<div class="approval-card"><div class="approval-title">بطاقة موافقة</div>
       ${rows.map(([label, value]) => `<div class="approval-row"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join('')}
@@ -995,14 +1106,14 @@ async function renderCommandCenter() {
       lines.push(`<div class="command-products">${products.slice(0, 5).map((product) => `<div class="chat-product"><strong>${esc(product.name || ('#' + product.id))}</strong><span>${esc(product.discounted_price_formatted || product.unit_price_formatted || (product.stock ?? ''))}</span></div>`).join('')}</div>`);
     }
     if (command.error || result.error) lines.push(`<div class="note danger">${esc(dialogueText(command.error || result.error))}</div>`);
-    if (result.data != null) lines.push(`<details class="command-data"><summary>بيانات التنفيذ الفعلية</summary><pre>${esc(JSON.stringify(result.data, null, 2))}</pre></details>`);
+    if (result.data != null && !isFcmCommand(command)) lines.push(`<details class="command-data"><summary>بيانات التنفيذ الفعلية</summary><pre>${esc(JSON.stringify(result.data, null, 2))}</pre></details>`);
     return lines.join('');
   };
   const messageHtml = (command) => {
     return `<div class="admin-command">
       <div class="admin-command-head"><span class="admin-agent">${esc(command.agent?.name || 'مساعد إداري')}</span><span class="badge ${stateClass(command.state || command.status)}">${esc(stateLabels[command.state || command.status] || command.state || command.status)}</span><span class="small muted">#${esc(command.id)} · ${fmt(command.createdAt)}</span></div>
       <div class="admin-command-text">${esc(command.text)}</div>
-      ${Array.isArray(command.plan) && command.plan.length ? `<div class="command-plan">${command.plan.map((step, index) => `<span>${index + 1}. ${esc(dialogueText(step))}</span>`).join('')}</div>` : ''}
+      ${!isFcmCommand(command) && Array.isArray(command.plan) && command.plan.length ? `<div class="command-plan">${command.plan.map((step, index) => `<span>${index + 1}. ${esc(dialogueText(step))}</span>`).join('')}</div>` : ''}
       ${resultCard(command)}
       ${approvalCard(command)}
       ${['planned', 'awaiting_approval'].includes(command.state || command.status) ? `<div class="actions" style="margin-top:8px"><button class="btn sm danger" data-cancel-command="${esc(command.id)}">إلغاء</button></div>` : ''}
@@ -1021,6 +1132,7 @@ async function renderCommandCenter() {
   $('#content').innerHTML = `<div class="admin-chat-layout">
     <aside class="card admin-side">
       ${draftPlanHtml(chat.dialogue)}
+      ${fcmPlansHtml(fcmPlans, fcmData == null)}
       <div class="toolbar"><div><h3>المهام</h3><p class="muted small">إنشاء وتشغيل ومتابعة المهام</p></div><button class="btn sm primary" id="new-automation">مهمة</button></div>
       <div class="list">${taskRows || '<div class="empty">لا توجد مهام بعد. اكتب في المحادثة: أنشئ مهمة لمراجعة الطلبات كل يوم.</div>'}</div>
       <div class="toolbar" style="margin-top:12px"><h3>القدرات المسجلة</h3></div><div class="capability-chips">${capabilityChips}</div>
@@ -1140,6 +1252,21 @@ async function renderCommandCenter() {
         modal('سجل تنفيذ المهمة', `<div class="list">${history.items.map((run) => `<div class="list-row"><div><strong>${esc(run.status)}</strong><div class="small muted">${fmt(run.startedAt)}${run.error ? ` · ${esc(run.error)}` : ''}</div></div><span class="badge ${run.status === 'succeeded' ? 'active' : run.status === 'failed' ? 'error' : 'pending'}">${esc(run.status)}</span></div>`).join('') || '<div class="empty">لا يوجد سجل بعد</div>'}</div>`, async () => closeModal());
       } catch (error) { toast(error.message, 'error'); }
     };
+  });
+  const bindFcmAction = (attribute, action) => $$(`[data-fcm-${attribute}]`).forEach((button) => {
+    button.onclick = guard(async () => {
+      if (!isAdmin() || S.adminBusy || button.dataset.locked === 'true') return;
+      await action(button.dataset[`fcm${attribute[0].toUpperCase()}${attribute.slice(1)}`]);
+    });
+  });
+  bindFcmAction('approve', (id) => fcmPlanRequest(id, 'approve'));
+  bindFcmAction('confirm', confirmFcmLive);
+  bindFcmAction('schedule', (id) => {
+    const plan = fcmPlans.find((item) => item && String(item.id ?? item.planId) === String(id));
+    if (plan) scheduleFcmPlan(plan);
+  });
+  bindFcmAction('simulate', async (id) => {
+    if (confirm('إدراج اختبار Dry Run فقط؟ لن يرسل إشعار لأجهزة العملاء.')) await fcmPlanRequest(id, 'queue-simulation');
   });
 }
 
