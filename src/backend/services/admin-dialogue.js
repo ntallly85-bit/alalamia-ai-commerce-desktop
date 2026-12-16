@@ -156,6 +156,13 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       return action('crm.customers.update', params, raw);
     }
     if (/(?:تفاصيل|معلومات).*(?:العميل|عميل)/.test(n)) return action('crm.customers.get', customer ? { id: Number(customer[1]) } : {}, raw);
+    if (/(?:اعرض|عرض|وريني|شوف).*(?:غير نشط|غير النشط|غير نشطين)/.test(n)) return action('crm.customers.segment_preview', { segment: 'inactive' }, raw);
+    if (/(?:اعرض|عرض|وريني|شوف).*(?:متكرر|المتكررين|متكررين)/.test(n)) return action('crm.customers.segment_preview', { segment: 'repeat' }, raw);
+    if (/(?:اعرض|عرض|وريني|شوف).*(?:سلال? متروك|السلال المتروكة|سلات متروكة)/.test(n)) return action('crm.customers.segment_preview', { segment: 'cart_abandoners' }, raw);
+    if (/(?:اعرض|عرض|وريني|شوف).*(?:مرة واحدة|مره واحده)/.test(n)) return action('crm.customers.segment_preview', { segment: 'one_time' }, raw);
+    if (/(?:اعرض|عرض|وريني|شوف).*(?:vip|في اي بي|كبار العملاء)/.test(n)) return action('crm.customers.segment_preview', { segment: 'vip' }, raw);
+    const segmentProduct = n.match(/(?:مشتري|مشترو|اشتروا|اشترى).*(?:منتج|product)\s*(?:رقم|#)?\s*(\d+)/);
+    if (segmentProduct) return action('crm.customers.segment_preview', { segment: 'product_buyers', productId: Number(segmentProduct[1]) }, raw);
     if (/(?:ابحث|دور|بحث|اعرض|جد|find|search).*(?:عميل|عملاء|customer)/.test(n) && !/رد|مجاب/.test(n)) {
       const query = raw.replace(/ابحث|دور|بحث|اعرض|جد|عن|عميل|عملاء|customer|find|search/gi, ' ').replace(/\s+/g, ' ').trim();
       return action('crm.customers.search', query ? { query } : {}, raw);

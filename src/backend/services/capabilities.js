@@ -227,6 +227,41 @@ const CAPABILITIES = [
     }
   },
   {
+    id: 'crm.customers.segment_preview',
+    scope: 'desktop',
+    name: 'معاينة شريحة عملاء شرائية',
+    description: 'تحديث مؤشرات العملاء من الجسر ثم عرض عدد المطابقين وعينة مموهة محليًا، دون إرسال أو تعديل إنتاج.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      segment: { type: 'enum', values: ['vip', 'repeat', 'inactive', 'one_time', 'product_buyers', 'cart_abandoners', 'custom'], default: 'custom' },
+      productId: { type: 'integer', min: 1, max: 1000000000 },
+      days: { type: 'integer', min: 1, max: 3650, default: 60 },
+      minTotal: { type: 'number', min: 0, max: 1000000000, default: 0 },
+      limit: { type: 'integer', min: 1, max: 500, default: 100 }
+    },
+    plan: ['قراءة مؤشرات العملاء من الجسر', 'تخزين المؤشرات محليًا مع منع التكرار', 'عرض العدد وعينة هواتف مموهة'],
+    verify: (result) => Boolean(result && result.safePreview === true && Array.isArray(result.items) && Number.isInteger(result.total)),
+    async execute({ params, services }) {
+      await services.purchaseSegments.refresh({ limit: 5000 });
+      return services.purchaseSegments.preview(params);
+    }
+  },
+  {
+    id: 'crm.customers.insights',
+    scope: 'desktop',
+    name: 'مؤشرات العملاء الشرائية',
+    description: 'قراءة مؤشرات العملاء من Laravel وتحديث نسخة SQLite المحلية دون كتابة في المصدر أو إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: { limit: { type: 'integer', min: 1, max: 5000, default: 5000 } },
+    plan: ['استدعاء إجراء crm.customers.insights القراءة فقط', 'تحديث المؤشرات المحلية مع upsert حسب customer_id', 'إرجاع عدد السجلات ومصدرها'],
+    verify: (result) => Boolean(result && Number.isInteger(result.count) && result.count >= 0),
+    async execute({ params, services }) {
+      return services.purchaseSegments.refresh(params);
+    }
+  },
+  {
     id: 'store.products.update',
     scope: 'desktop',
     name: 'تعديل منتج',
@@ -400,9 +435,9 @@ const CAPABILITIES = [
   }
 ];
 
-function createCapabilitiesService({ db, key, logs, events, store, messaging, channels }) {
+function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments }) {
   const byId = new Map(CAPABILITIES.map((item) => [item.id, item]));
-  const services = { db, store, messaging, channels };
+  const services = { db, store, messaging, channels, purchaseSegments };
 
   function list() {
     return CAPABILITIES.map((item) => ({

@@ -81,6 +81,7 @@ v1
 | `orders.status` / `orders.get` | `order_id`, `phone` | `{order_id,status,identity_verified,order}` — يرفض 403 إن لم تطابق الهوية |
 | `orders.list` | `days` 1–90, `limit` 1–50, `status` | `{orders,total,days}` |
 | `sales.summary` | `days` 1–90؛ اختياريًا `from` و`to` بصيغة `YYYY-MM-DD` | `{days,from,to,daily,totals,currency,source}`؛ تُرفض الفترة المعكوسة |
+| `crm.customers.insights` | اختياريًا `from`, `to` بصيغة `YYYY-MM-DD` و`limit` حتى 5000 | `{customers,total,from,to,currency,source}`؛ قراءة فقط لمؤشرات العملاء والطلبات والمنتجات والسلال |
 | `products.low_stock` | `threshold` 0–1000, `limit` 1–50 | `{items,total,threshold}` |
 | `products.update` | `id`, `fields` (`name`, `unit_price`, `current_stock`, `status`) | `{updated,product,changed}` |
 | `products.archive` | `id` | `{archived,product}` |
@@ -97,6 +98,7 @@ v1
 - **المسارات:** `/api/auth/*`, `/api/stats`, `/api/diagnostics`, `/api/conversations*`, `/api/customers*`, `/api/employees*`, `/api/roles`, `/api/channels*`, `/api/ai/*`, `/api/store/*`, `/api/knowledge/*`, `/api/settings/*`, `/api/bridge/*`, `/api/logs`, `/api/reports/summary`, `/api/backups*`, `/api/tasks`, `/health`.
 - **معاينة الحملات المحلية:** `POST /api/campaigns/preview` يتطلب `customers.view`، ويعيد snapshot للجمهور والنص والمتغيرات والقناة والموعد وبصمة `previewId`؛ لا يحفظ أو يرسل أي رسالة، ولا يمثل اتصالًا بـMeta/WhatsApp.
 - **خطة الحملة المحلية:** `POST /api/campaigns/plan` و`POST /api/campaigns/approve` يتطلبان `customers.view`، ويرتبطان بـ`previewId` ويعيدان حالة `planned/pending/approved` فقط؛ لا ينفذان إرسالًا ولا يمثلان موافقة Meta أو جدولة مزود خارجي.
+- **Purchase Intelligence:** `POST /api/crm/customer-segments/refresh` و`POST /api/crm/customer-segments/preview` يتطلبان `customers.view`؛ يحدّثان/يقرآن نسخة SQLite المحلية، ويدعمان شرائح VIP والمتكررين وغير النشطين ومشتري المنتج وأصحاب السلال المتروكة وشروط AND/OR. المعاينة تعيد `safePreview: true` وهواتف مموهة، ولا ترسل SMS أو WhatsApp أو FCM.
 - **معرفة محلية:** `GET /api/knowledge/documents`, `POST /api/knowledge/documents` (title/kind/content، حد 200KB)، `DELETE /api/knowledge/documents/{id}`؛ الإدارة تتطلب `knowledge.manage`.
 - **Webhook WhatsApp:** `GET/POST /webhooks/whatsapp` مع التحقق من `verifyToken` وتوقيع `X-Hub-Signature-256`.
 - **التشخيص:** `GET /api/diagnostics` يتطلب `settings.view`، ويعيد حالة قاعدة البيانات والجسر وAI وآخر نسخة احتياطية دون أسرار.

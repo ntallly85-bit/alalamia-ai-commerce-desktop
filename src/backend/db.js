@@ -456,6 +456,37 @@ const MIGRATIONS = [
     CREATE UNIQUE INDEX IF NOT EXISTS idx_android_notifications_fingerprint ON android_notifications(device_id, fingerprint);
     CREATE INDEX IF NOT EXISTS idx_android_notifications_source ON android_notifications(source, notification_timestamp);
   ` }
+  ,{ version: 18, name: 'purchase-intelligence-insights', sql: `
+    CREATE TABLE IF NOT EXISTS store_customer_insights (
+      customer_id INTEGER PRIMARY KEY,
+      name TEXT,
+      phone TEXT,
+      orders_count INTEGER NOT NULL DEFAULT 0,
+      total_spent REAL NOT NULL DEFAULT 0,
+      last_order_at TEXT,
+      first_order_at TEXT,
+      avg_order_value REAL NOT NULL DEFAULT 0,
+      product_ids TEXT NOT NULL DEFAULT '[]',
+      product_names TEXT NOT NULL DEFAULT '[]',
+      abandoned_cart_count INTEGER NOT NULL DEFAULT 0,
+      last_cart_at TEXT,
+      source TEXT,
+      refreshed_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_store_customer_insights_spent ON store_customer_insights(total_spent DESC);
+    CREATE INDEX IF NOT EXISTS idx_store_customer_insights_last_order ON store_customer_insights(last_order_at);
+    CREATE TABLE IF NOT EXISTS store_customer_segments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      segment_key TEXT NOT NULL,
+      logic TEXT NOT NULL DEFAULT 'AND',
+      conditions TEXT NOT NULL DEFAULT '{}',
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+  ` }
 
 ];
 

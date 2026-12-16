@@ -424,6 +424,9 @@ function alamia_dispatch(string $action, array $payload): array
         case 'sales.summary':
             return alamia_sales_summary($payload);
 
+        case 'crm.customers.insights':
+            return alamia_customers_insights($payload);
+
         case 'products.low_stock':
             return alamia_products_low_stock($payload);
 
@@ -476,7 +479,7 @@ function alamia_capabilities(): array
             'health', 'capabilities', 'products.search', 'products.get', 'products.similar',
             'catalog.categories', 'catalog.vendors', 'catalog.brands', 'catalog.offers',
             'cart.create', 'cart.get', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link',
-            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'products.low_stock',
+            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'crm.customers.insights', 'products.low_stock',
             'products.update', 'products.archive', 'orders.update_status',
         ],
         'local_shopping_engine_used' => false,
@@ -1178,6 +1181,48 @@ function alamia_orders_update_status(array $payload): array
 /* Test mode (local only)                                                     */
 /* ------------------------------------------------------------------------- */
 
+function alamia_customers_insights(array $payload): array
+{
+    $from = isset($payload['from']) && $payload['from'] !== '' ? (string) $payload['from'] : null;
+    $to = isset($payload['to']) && $payload['to'] !== '' ? (string) $payload['to'] : null;
+    foreach (['from' => $from, 'to' => $to] as $key => $date) {
+        if ($date !== null && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            throw new InvalidArgumentException("{$key} يجب أن يكون بصيغة YYYY-MM-DD");
+        }
+    }
+    if ($from && $to && $from > $to) throw new InvalidArgumentException('from يجب ألا يكون بعد to');
+    $limit = max(1, min(5000, (int) ($payload['limit'] ?? 5000)));
+    $cancelled = ['canceled', 'cancelled', 'returned', 'failed'];
+    $ordersQuery = DB::table('orders')->where('is_guest', 0)->whereNotIn('order_status', $cancelled);
+    if ($from) $ordersQuery->whereDate('created_at', '>=', $from);
+    if ($to) $ordersQuery->whereDate('created_at', '<=', $to);
+    $orders = $ordersQuery->orderBy('created_at')->get();
+    $ids = $orders->pluck('customer_id')->filter()->unique()->values()->all();
+    $users = $ids ? DB::table('users')->whereIn('id', $ids)->get()->keyBy('id') : collect();
+    $details = $orders->isEmpty() ? collect() : DB::table('order_details')->whereIn('order_id', $orders->pluck('id')->all())->get()->groupBy('order_id');
+    $out = [];
+    foreach ($orders->groupBy('customer_id') as $customerId => $customerOrders) {
+        $row = $users->get($customerId);
+        if (!$row) continue;
+        $products = [];
+        foreach ($customerOrders as $order) foreach ($details->get($order->id, []) as $detail) {
+            $productId = (int) ($detail->product_id ?? 0);
+            if ($productId) $products[$productId] = true;
+        }
+        $productNames = $products ? DB::table('products')->whereIn('id', array_keys($products))->pluck('name', 'id')->values()->all() : [];
+        $first = $customerOrders->first()->created_at;
+        $last = $customerOrders->last()->created_at;
+        $spent = (float) $customerOrders->sum(fn ($order) => (float) ($order->order_amount ?? 0));
+        $carts = DB::table('carts')->where('customer_id', $customerId)->where('is_guest', 0)->get();
+        $abandoned = $carts->filter(fn ($cart) => !$customerOrders->contains(fn ($order) => $order->created_at > ($cart->updated_at ?? $cart->created_at)));
+        $out[] = ['customer_id' => (int) $customerId, 'name' => $row->name, 'phone' => $row->phone, 'orders_count' => $customerOrders->count(),
+            'total_spent' => $spent, 'last_order_at' => $last, 'first_order_at' => $first, 'avg_order_value' => $customerOrders->count() ? $spent / $customerOrders->count() : 0,
+            'product_ids' => array_map('intval', array_keys($products)), 'product_names' => $productNames, 'abandoned_cart_count' => $abandoned->count(),
+            'last_cart_at' => $abandoned->max('updated_at'), 'source' => 'Laravel read-only aggregates'];
+    }
+    return ['customers' => array_slice($out, 0, $limit), 'total' => count($out), 'from' => $from, 'to' => $to, 'currency' => config('app.currency', 'USD'), 'source' => 'Laravel read-only aggregates'];
+}
+
 function alamia_test_action(string $action, array $payload): array
 {
     return match ($action) {
@@ -1187,6 +1232,10 @@ function alamia_test_action(string $action, array $payload): array
         'products.low_stock' => ['items' => [['id' => 1, 'name' => 'منتج اختبار', 'stock' => 2]], 'total' => 1, 'threshold' => 5],
         'orders.list' => ['orders' => [['id' => 10, 'status' => 'processing', 'amount' => 100, 'created_at' => gmdate('c')]], 'total' => 1, 'days' => 1],
         'sales.summary' => ['days' => 7, 'daily' => [['day' => gmdate('Y-m-d'), 'orders' => 1, 'revenue' => 100]], 'totals' => ['orders' => 1, 'revenue' => 100], 'currency' => 'USD'],
+        'crm.customers.insights' => ['customers' => [
+            ['customer_id' => 1, 'name' => 'عميل VIP تجريبي', 'phone' => '0501234567', 'orders_count' => 3, 'total_spent' => 350, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 116.67, 'product_ids' => [101, 102], 'product_names' => ['منتج اختبار'], 'abandoned_cart_count' => 0, 'last_cart_at' => null],
+            ['customer_id' => 2, 'name' => 'عميل سلة تجريبي', 'phone' => '0507654321', 'orders_count' => 1, 'total_spent' => 25, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 25, 'product_ids' => [101], 'product_names' => ['منتج اختبار'], 'abandoned_cart_count' => 1, 'last_cart_at' => gmdate('c')]
+        ], 'total' => 2, 'from' => $payload['from'] ?? null, 'to' => $payload['to'] ?? null, 'currency' => 'USD', 'source' => 'fixture:test-mode'],
         'orders.status' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
         'orders.get' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
         'products.update' => ['updated' => true, 'product' => ['id' => (int) ($payload['id'] ?? 1), 'name' => 'منتج محدث'], 'changed' => array_keys(is_array($payload['fields'] ?? null) ? $payload['fields'] : [])],

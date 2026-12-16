@@ -12,6 +12,7 @@ const { createMessagingService } = require('./services/messaging');
 const { createChannelsService } = require('./services/channels');
 const { createBackupService, createTaskService } = require('./services/backup');
 const { createStoreService } = require('./services/store');
+const { createPurchaseSegmentsService } = require('./services/purchase-segments');
 const { createDeviceService } = require('./services/devices');
 const { createDeviceAuthService } = require('./services/device-auth');
 const { createDeviceProvisioningService } = require('./services/device-provisioning');
@@ -86,8 +87,9 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     }
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
+  const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
-  const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels });
+  const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
   const dialogueStore = createDialogueStore({ db });
   const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore });
@@ -99,7 +101,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue,
     provisioning,
     channelManager,
