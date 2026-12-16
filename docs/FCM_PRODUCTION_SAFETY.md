@@ -1,6 +1,6 @@
 # تشغيل FCM من Desktop بأمان
 
-الإعداد الافتراضي للإصدارات الجديدة هو `mock` مع `allowLive: false`. لم تتغير إعدادات أي Desktop منشور أو Laravel Production أثناء تطوير هذا الإصلاح.
+الإعداد الافتراضي للإصدارات الجديدة هو `mock` مع `allowLive: false`. لم يتغير أي Desktop منشور. Laravel Production شُدّد في 2026-12-17: جهاز العميل مطلوب للتوكن والإيصال، والجسر يرفض الإرسال الحي دون مطالبة موافقة كاملة. لا يزال الإرسال الحي محجوبًا لعدم وجود تطبيق عميل.
 
 ## مصدر الإعدادات الفعلي
 
@@ -20,7 +20,7 @@ SQL.js يحتفظ بقاعدة البيانات في الذاكرة ويكتب s
 2. اعتمد المحتوى والجمهور عبر `/plans/:id/approve`. ترتبط الموافقة ببصمة المحتوى والجمهور ومعرف الموظف ووقت الموافقة.
 3. اقرأ `/plans/:id/confirmation`. يعرض اسم الحملة والمحتوى وعدد العملاء والشريحة وقناة FCM ومعرفات الحسابات وحالة Live والتحذير.
 4. يتطلب `/plans/:id/confirm-live` جسمًا مستقلًا `{ "confirmLive": true, "approvalFingerprint": "البصمة الحالية" }`. هوية الموظف تأتي من جلسة مصادق عليها، لا من جسم الطلب. هذا الإجراء يسجل التأكيد فقط، دون إرسال أو إنشاء Job.
-5. نفّذ `/plans/:id/preflight` قبل إعداد اختبار فعلي. فحص Live يتطلب هدفًا مؤهلًا وToken موجودًا وحالة نشاط مثبتة و`opt_out: false` لكل حساب. وجود `registered_unverified` لا يثبت النشاط. غياب الحالة أو Opt-out يبقي الاختبار متوقفًا.
+5. نفّذ `/plans/:id/preflight` قبل إعداد اختبار فعلي. فحص Live يتطلب هدفًا مؤهلًا وToken موجودًا وحالة نشاط مثبتة و`opt_out: false` لكل حساب. منذ تشديد الإنتاج، يتطلب أيضًا ربط Token بجهاز عميل نشط ومصادق (`NCP_FCM_REQUIRE_DEVICE_BINDING=true`). وجود `registered_unverified` أو Token غير مربوط لا يثبت النشاط. غياب الحالة أو Opt-out أو ربط الجهاز يبقي الاختبار متوقفًا.
 6. الجدولة إجراء منفصل. الوضع الافتراضي `dry_run`. أوضاع `mock` و`dry_run` تذهب إلى `notifications.fcm.simulate`، ووضع `live` إلى `notifications.fcm.send` بعد التحقق من الموافقات والإعداد.
 
 تُعرض هذه الإجراءات داخل شاشة Command Center الحالية. لا توجد شاشة ثالثة أو زر إرسال مباشر. صلاحية `AI_MANAGE` مطلوبة لتأكيد Live وجدولة المهام الحساسة وإعادة محاولتها. مشاهدة العملاء لا تمنح هذه الصلاحية.
@@ -51,7 +51,7 @@ node scripts/audit-fcm-runtime.js --data-dir /absolute/path/to/actual/desktop/da
 
 ## الفجوات الإنتاجية المتبقية
 
-نسخة `bridge/ai-agent-bridge.php` الموجودة في هذا المستودع لا تحتوي `notifications.fcm.send`. إجراء الأهداف فيها يعيد عدد Tokens وحالة `registered_unverified` دون Opt-out مثبت. لا يُفترض أن هذه النسخة تطابق Laravel Production عند commit المذكور `7bc338b`؛ يجب فحص ملفات الإنتاج الحقيقية.
+نسخة `bridge/ai-agent-bridge.php` المحلية في هذا المستودع قد تختلف عن Laravel Production. نسخة الإنتاج أصبحت 1.0.2 وتحتوي `notifications.fcm.send` مع رفض صريح لأي طلب حي يفتقد `plan_id` أو `campaign_id` أو `approved_by` أو `approved_at` أو `live_confirmed_by` أو `live_confirmed_at`. يسجل الجسر مطالبة الموافقة في `ncp_audit_logs` قبل أي محاولة، ثم يعيد `blocked` مع `send_attempted: false` إن لم يجد Token مربوطًا بجهاز مؤهل. فحص Production الفعلي في 2026-12-17 أعاد `token_device_unbound` لكل التوكنات القديمة.
 
 مستودع Android المرتبط هنا تطبيق أجهزة إدارة، ولا يحتوي Firebase SDK أو FirebaseMessagingService أو عقد Receipt للعملاء. NotificationListener يراقب إشعارات WhatsApp محلية، ولا يثبت استقبال أو فتح رسالة FCM للعميل. Received وOpened يحتاجان تطبيق العملاء وعقد Backend المصادق عليه. لا يُنشأ مسار بديل أو endpoint افتراضي.
 
