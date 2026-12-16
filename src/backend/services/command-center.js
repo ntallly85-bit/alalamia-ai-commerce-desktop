@@ -213,10 +213,11 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     };
   }
 
-  function createRecord(intent, actorId) {
+  function createRecord(intent, actorId, freshRead = false) {
     const normalized = normalizeArabic(intent.text);
+    const reuseCompleted = !freshRead || intent.mutating || intent.approval;
     const recent = db.all('SELECT id, text, employee_id, status FROM ai_commands WHERE employee_id = ? ORDER BY id DESC LIMIT 20', [actorId || null])
-      .find((row) => normalizeArabic(row.text) === normalized && ['completed', 'awaiting_approval'].includes(row.status));
+      .find((row) => normalizeArabic(row.text) === normalized && (row.status === 'awaiting_approval' || (reuseCompleted && row.status === 'completed')));
     if (recent) return { id: recent.id, reused: true };
     const plan = planFor(intent);
     db.run(`INSERT INTO ai_commands (text, intent, agent, status, plan, result, employee_id, created_at, updated_at)
@@ -815,7 +816,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     return null;
   }
 
-  async function submit({ text, execute = true, employeeId }) {
+  async function submit({ text, execute = true, employeeId, freshRead = false }) {
     const taskResult = await handleTaskCommand(text, employeeId);
     if (taskResult) return taskResult;
     const direct = directCapabilityCommand(text);
@@ -851,7 +852,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
         }
       }
     }
-    const record = createRecord(intent, employeeId);
+    const record = createRecord(intent, employeeId, freshRead);
     const id = record.id;
     if (record.reused) return get(id);
     const meta = {

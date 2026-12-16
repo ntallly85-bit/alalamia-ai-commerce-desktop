@@ -342,9 +342,12 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   }
   async function runAction(state, a, execute, direct = false) {
     const fingerprint = JSON.stringify([a.capability, a.params, a.deviceId || null, execute]);
+    const descriptor = registered(a.capability);
+    const intent = a.capability.startsWith('command:') ? commandCenter.classify(a.text) : null;
+    const readOnly = descriptor ? descriptor.scope === 'desktop' && !descriptor.approval : intent && !intent.mutating && !intent.approval;
     if (state.lastAction?.fingerprint === fingerprint && state.lastAction.commandId) {
       const existing = ownedCommand(state, state.lastAction.commandId);
-      if (existing.status !== 'cancelled' && existing.status !== 'rejected') return { ...existing, reply: replyFor(existing), dialogue: dialogue(state) };
+      if (!['cancelled', 'rejected'].includes(existing.status) && !(readOnly && ['completed', 'failed'].includes(existing.status))) return { ...existing, reply: replyFor(existing), dialogue: dialogue(state) };
     }
     let result;
     try {
@@ -354,7 +357,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       if (['device.send_sms', 'messaging.send_whatsapp'].includes(a.capability) && /كل يوم|كل اسبوع|كل شهر|كل ساعه|يوميا|اسبوعيا|(?:انشئ|اضف|اعمل).*مهمه/.test(normalizeText(a.text))) direct = false;
       // Keep existing submit return shape and its guard for complete, direct commands.
       result = direct || a.capability.startsWith('command:')
-        ? await commandCenter.submit({ text: a.text, employeeId: Number(state.owner), execute })
+        ? await commandCenter.submit({ text: a.text, employeeId: Number(state.owner), execute, freshRead: !!readOnly })
         : await commandCenter.submitCapability({ capability: a.capability, params: a.params, deviceId: a.deviceId, employeeId: Number(state.owner), execute });
     } catch (error) { return answer(state, `تعذر تنفيذ الطلب: ${error.message}`, 'failed'); }
     state.pending = null;
@@ -375,7 +378,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       try {
         validate(action(item.capability, item.params, item.text, { deviceId: item.deviceId }));
         const result = item.capability.startsWith('command:')
-          ? await commandCenter.submit({ text: item.text, employeeId: Number(state.owner), execute: true })
+          ? await commandCenter.submit({ text: item.text, employeeId: Number(state.owner), execute: true, freshRead: true })
           : await commandCenter.submitCapability({ capability: item.capability, params: item.params, deviceId: item.deviceId, employeeId: Number(state.owner), execute: true });
         item.commandId = result.id;
         item.status = result.state === 'completed_verified' ? 'completed_verified' : result.status;

@@ -679,3 +679,28 @@ test('sensitive direct product changes preserve a value equal to the product id'
   await f.commandCenter.approve(pending.id, 2);
   assert.equal(f.calls.updates[0].unitPrice, 12);
 });
+
+test('repeated read questions refetch current store facts instead of reusing completed results', async (t) => {
+  let orderId = 7;
+  let reads = 0;
+  const f = await setup(t, { listOrders: async () => { reads += 1; return { orders: [{ id: orderId }], source: 'test-store' }; } });
+  const first = await f.send('اعرض طلبات اليوم');
+  orderId = 8;
+  const second = await f.send('اعرض طلبات اليوم');
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.state, 'completed_verified');
+  assert.equal(second.result.data.orders[0].id, 8);
+  assert.equal(reads, 2);
+});
+
+test('repeated read questions refresh legacy monitoring commands but confirmation does not execute again', async (t) => {
+  let checks = 0;
+  const f = await setup(t, { health: async () => { checks += 1; return { ok: true, laravel: 'test' }; } });
+  const first = await f.send('افحص اتصال المتجر');
+  const second = await f.send('افحص اتصال المتجر');
+  assert.notEqual(second.id, first.id);
+  assert.equal(checks, 2);
+  const confirmation = await f.send('موافق');
+  assert.equal(confirmation.id, second.id);
+  assert.equal(checks, 2);
+});
