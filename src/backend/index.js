@@ -92,7 +92,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
-  const fcmSender = createFcmSender({ logs, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
+  const fcmSender = createFcmSender({ logs, mode: config.notifications?.fcm?.mode || 'mock' });
   const fcmCampaigns = createFcmCampaignsService({ db, store, purchaseSegments, logs, sender: fcmSender });
   const execution = createExecutionEngine({
     db, logs, events,
