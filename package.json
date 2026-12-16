@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "server": "node scripts/run-server.js",
+    "worker": "node scripts/run-worker.js",
     "test": "node --test tests/*.test.js",
     "test:e2e": "node --test tests/e2e/*.e2e.test.js",
     "test:bridge": "node --test tests/bridge-php.test.js",

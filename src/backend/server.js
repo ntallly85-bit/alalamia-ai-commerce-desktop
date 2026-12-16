@@ -199,6 +199,16 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/execution\/jobs\/(\d+)\/cancel$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.execution.cancel(Number(params[0])));
   route('POST', /^\/api\/execution\/jobs\/(\d+)\/retry$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.execution.retry(Number(params[0])));
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/queue-simulation$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.execution.enqueue('notifications.fcm.simulate', { planId: Number(params[0]) }, { idempotencyKey: `fcm-simulate:${Number(params[0])}` }));
+  route('GET', /^\/api\/scheduler\/tasks$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.scheduler.list(query.limit) }));
+  route('POST', /^\/api\/scheduler\/tasks$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body, employee }) => services.scheduler.save(body || {}, employee?.id));
+  route('PATCH', /^\/api\/scheduler\/tasks\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, body, employee }) => services.scheduler.save({ ...(body || {}), id: Number(params[0]) }, employee?.id));
+  route('GET', /^\/api\/scheduler\/tasks\/(\d+)\/history$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, query }) => services.scheduler.history(Number(params[0]), query.limit));
+  route('POST', /^\/api\/scheduler\/tasks\/(\d+)\/pause$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.scheduler.pause(Number(params[0])));
+  route('POST', /^\/api\/scheduler\/tasks\/(\d+)\/resume$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.scheduler.resume(Number(params[0])));
+  route('POST', /^\/api\/scheduler\/tasks\/(\d+)\/cancel$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.scheduler.cancel(Number(params[0])));
+  route('POST', /^\/api\/scheduler\/tasks\/(\d+)\/approve$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.scheduler.approve(Number(params[0])));
+  route('POST', /^\/api\/scheduler\/tasks\/(\d+)\/run-now$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.scheduler.runNow(Number(params[0])));
+  route('GET', /^\/api\/scheduler\/status$/, PERMISSIONS.CUSTOMERS_VIEW, () => services.scheduler.status());
   route('PATCH', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params, body }) => services.messaging.updateCustomer(Number(params[0]), body));
 
   route('GET', /^\/api\/employees$/, PERMISSIONS.EMPLOYEES_VIEW, () => ({ items: services.admin.listEmployees() }));

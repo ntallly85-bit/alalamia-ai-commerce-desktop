@@ -557,6 +557,51 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_execution_dead_letters_created ON execution_dead_letters(created_at);
   ` }
+  ,{ version: 21, name: 'durable-scheduler', sql: `
+    CREATE TABLE IF NOT EXISTS scheduler_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      task_type TEXT NOT NULL,
+      job_type TEXT NOT NULL,
+      payload TEXT NOT NULL DEFAULT '{}',
+      schedule_kind TEXT NOT NULL DEFAULT 'once',
+      run_at TEXT,
+      interval_minutes INTEGER,
+      time_of_day TEXT,
+      day_of_week INTEGER,
+      day_of_month INTEGER,
+      timezone TEXT NOT NULL DEFAULT 'UTC',
+      status TEXT NOT NULL DEFAULT 'active',
+      approval_required INTEGER NOT NULL DEFAULT 0,
+      approval_status TEXT NOT NULL DEFAULT 'not_required',
+      missed_policy TEXT NOT NULL DEFAULT 'skip_missed',
+      next_run_at TEXT,
+      last_run_at TEXT,
+      run_count INTEGER NOT NULL DEFAULT 0,
+      last_job_id INTEGER,
+      lease_owner TEXT,
+      lease_until TEXT,
+      last_error TEXT,
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL,
+      FOREIGN KEY (last_job_id) REFERENCES execution_jobs(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_scheduler_due ON scheduler_tasks(status, next_run_at, lease_until);
+    CREATE TABLE IF NOT EXISTS scheduler_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL,
+      job_id INTEGER,
+      status TEXT NOT NULL,
+      scheduled_for TEXT NOT NULL,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES scheduler_tasks(id) ON DELETE CASCADE,
+      FOREIGN KEY (job_id) REFERENCES execution_jobs(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_scheduler_runs_task ON scheduler_runs(task_id, id);
+  ` }
 
 ];
 

@@ -68,6 +68,12 @@ function createBackground({ config, services, logs }) {
     catch (error) { logs.warn('execution', 'فشل دورة محرك التنفيذ المركزي', { error: error.message }); }
   }
 
+  function processScheduler() {
+    if (!running || !services.scheduler) return;
+    try { services.scheduler.tick(20); }
+    catch (error) { logs.warn('scheduler', 'فشل دورة Scheduler', { error: error.message }); }
+  }
+
   async function maintenance() {
     if (!running) return;
     services.auth.cleanupSessions();
@@ -90,8 +96,10 @@ function createBackground({ config, services, logs }) {
     if (running) return;
     running = true;
     services.execution?.start();
+    services.scheduler?.start();
     timers.push(setInterval(processTasks, config.maintenance.taskPollMs || 5000));
     timers.push(setInterval(processExecution, Math.max(1000, config.maintenance.taskPollMs || 5000)));
+    timers.push(setInterval(processScheduler, Math.max(1000, config.maintenance.taskPollMs || 5000)));
     timers.push(setInterval(processAutomations, Math.max(30000, config.maintenance.taskPollMs || 5000)));
     timers.push(setInterval(maintenance, 3600000));
     timers.push(setTimeout(maintenance, 8000));
@@ -102,12 +110,13 @@ function createBackground({ config, services, logs }) {
   function stop() {
     running = false;
     services.execution?.stop();
+    services.scheduler?.stop();
     timers.forEach((timer) => clearInterval(timer));
     timers.length = 0;
     clearTimeout(healthTimer);
   }
 
-  return { start, stop, checkBridge, processTasks, processExecution, processAutomations, maintenance, isRunning: () => running };
+  return { start, stop, checkBridge, processTasks, processExecution, processScheduler, processAutomations, maintenance, isRunning: () => running };
 }
 
 module.exports = { createBackground };
