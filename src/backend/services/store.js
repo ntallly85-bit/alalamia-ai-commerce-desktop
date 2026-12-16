@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { now } = require('../db');
 const { badRequest, AppError, ERROR_CODES } = require('../../shared/errors');
+const { aggregateFcmResult } = require('./fcm-result');
 
 function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {} }) {
   const searchCache = new Map();
@@ -244,37 +245,48 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
       throw failure;
     }
     const provider = result?.data;
-    const successes = Number(provider?.successes);
-    const failures = Number(provider?.failures);
-    const deliveries = Array.isArray(provider?.deliveries) ? provider.deliveries : [];
-    const firstDelivery = deliveries[0] && typeof deliveries[0] === 'object' ? deliveries[0] : {};
+    const aggregate = aggregateFcmResult(provider);
     const receiptId = (value) => typeof value === 'string' ? value.slice(0, 256)
       : typeof value === 'number' && Number.isFinite(value) ? value : null;
     const receipt = {
-      message_id: receiptId(provider?.message_id ?? firstDelivery.message_id),
-      delivery_id: receiptId(provider?.delivery_id ?? firstDelivery.delivery_id),
-      attempt_status: firstDelivery.attempt_status ?? provider?.attempt_status ?? null,
-      provider_attempt_status: firstDelivery.attempt_status ?? provider?.attempt_status ?? null,
-      provider_delivery_status: firstDelivery.delivery_status ?? provider?.delivery_status ?? null,
-      delivered_at_present: Boolean(firstDelivery.delivered_at_present ?? provider?.delivered_at_present),
-      read_at_present: Boolean(firstDelivery.read_at_present ?? provider?.read_at_present),
-      delivery_count: deliveries.length || null
+      message_id: receiptId(aggregate.message_id),
+      delivery_id: receiptId(aggregate.delivery_id),
+      attempt_status: aggregate.attempt_status,
+      provider_attempt_status: aggregate.attempt_status,
+      provider_delivery_status: aggregate.delivery_status,
+      delivered_at_present: aggregate.delivered_at_present,
+      read_at_present: aggregate.read_at_present,
+      delivery_count: aggregate.delivery_count
     };
-    const rejected = provider?.status === 'failed' || provider?.sendAttempted === false || provider?.send_attempted === false
-      || (Number.isFinite(successes) && successes === 0 && Number.isFinite(failures) && failures > 0);
-    const uncertain = provider?.uncertain === true || provider?.status === 'uncertain' || !provider
-      || (!rejected && !(successes > 0 || provider.acceptedByProvider === true || provider.accepted_by_provider === true));
+    if (aggregate.dry_run) {
+      const error = new AppError('FCM_DRY_RUN_NOT_LIVE', 'الجسر نفّذ محاكاة Dry-run؛ لا تُعرض كنتيجة إرسال حقيقي', 502);
+      error.uncertain = false;
+      error.retryable = false;
+      error.sendAttempted = false;
+      error.dryRun = true;
+      error.correlationId = result?.correlationId || correlation;
+      error.fcmResult = { provider: 'fcm_v1_http', status: 'dry_run', dry_run: true,
+        successes: 0, failures: 0, acceptedByProvider: false, sendAttempted: false };
+      throw error;
+    }
+    const rejected = aggregate.status === 'failed' || aggregate.status === 'blocked'
+      || aggregate.send_attempted === false
+      || (aggregate.successes === 0 && aggregate.failures > 0);
+    const uncertain = aggregate.status === 'uncertain'
+      || (aggregate.uncertain && aggregate.succeeded_customers === 0)
+      || aggregate.status === 'unknown'
+      || (aggregate.successes === 0 && aggregate.failures === 0);
     if (rejected || uncertain) {
       const error = new AppError(uncertain ? 'UNCERTAIN_EXTERNAL_RESULT' : 'FCM_PROVIDER_REJECTED',
         uncertain ? 'نتيجة إرسال FCM غير مؤكدة؛ لا تعِد الإرسال قبل المصالحة' : 'لم يقبل المزود إرسال FCM', 502);
       error.uncertain = uncertain;
       error.retryable = false;
-      error.sendAttempted = provider?.sendAttempted ?? provider?.send_attempted ?? true;
+      error.sendAttempted = aggregate.send_attempted;
       error.correlationId = result?.correlationId || correlation;
       if (provider && typeof provider === 'object') {
         error.fcmResult = {
           provider: typeof provider.provider === 'string' ? provider.provider.slice(0, 100) : null,
-          successes: Math.max(0, successes || 0), failures: Math.max(0, failures || 0),
+          successes: aggregate.successes, failures: aggregate.failures,
           message_id: receipt.message_id, delivery_id: receipt.delivery_id,
           acceptedByProvider: false, sendAttempted: error.sendAttempted !== false
         };
@@ -282,8 +294,13 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
       throw error;
     }
     return { ...provider, ...trace, ...receipt, correlationId: result.correlationId || correlation,
-      mode: 'live', status: failures > 0 ? 'partially_succeeded' : 'succeeded',
-      sendAttempted: true, acceptedByProvider: true, delivered: false, delivery_status: 'unknown',
+      mode: aggregate.mode, status: aggregate.status,
+      sendAttempted: aggregate.send_attempted, acceptedByProvider: aggregate.accepted_by_provider,
+      delivered: false, delivery_status: 'unknown', dry_run: false,
+      customers_total: aggregate.customers_total, succeeded_customers: aggregate.succeeded_customers,
+      failed_customers: aggregate.failed_customers, blocked_customers: aggregate.blocked_customers,
+      uncertain_customers: aggregate.uncertain_customers, partial: aggregate.partial,
+      uncertain: aggregate.uncertain,
       source: provider.source || 'Laravel Notification Center' };
   }
 

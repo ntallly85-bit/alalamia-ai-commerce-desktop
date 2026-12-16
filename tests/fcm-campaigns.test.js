@@ -96,6 +96,26 @@ test('mock, dry run and live tasks are independent and named by actual mode', as
   assert.equal(f.db.get('SELECT COUNT(*) AS n FROM notification_campaign_attempts').n, 0);
 });
 
+test('central live job records dry-run without claiming provider success', async (t) => {
+  const sender = { liveEnabled: true, send: async () => {
+    const error = new Error('bridge dry run');
+    error.dryRun = true;
+    error.uncertain = false;
+    error.retryable = false;
+    error.fcmResult = { dry_run: true, status: 'dry_run', successes: 0, failures: 0 };
+    throw error;
+  } };
+  const f = await fixture(t, { sender });
+  const plan = await approved(f);
+  liveConfirmed(f, plan.id);
+  const job = f.execution.enqueue('notifications.fcm.send', { planId: plan.id }, { idempotencyKey: 'fcm-central-dry-run' });
+  const outcome = await f.execution.runOne(job);
+
+  assert.equal(outcome.status, 'failed');
+  assert.equal(f.service.get(plan.id).status, 'dry_run');
+  assert.equal(f.db.get('SELECT status FROM notification_campaign_attempts WHERE plan_id=?', [plan.id]).status, 'dry_run');
+});
+
 test('a plan can be sent only once under concurrent requests and after database restart', async (t) => {
   let calls = 0;
   const sender = { liveEnabled: true, send: async () => { calls++; return { provider: 'mock-provider', successes: 1, failures: 0, message_id: 'fixture-message', delivery_id: 'fixture-delivery' }; } };
