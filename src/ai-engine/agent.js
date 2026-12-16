@@ -127,7 +127,11 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     const preview = options.preview === true;
     const conversation = messaging.getConversation(conversationId);
     const trace = options.trace;
-    if (trace) trace.messageCount = conversation?.messages?.length || 0;
+    if (trace) {
+      trace.messageCount = conversation?.messages?.length || 0;
+      trace.maxContextMessages = config.ai.maxContextMessages || 24;
+      trace.maxIterations = Math.min(config.ai.maxIterations || 4, 4);
+    }
     if (messaging.isSimulatorConversation?.(conversation)) {
       return customerDialogue.reply(conversationId, userText, { preview });
     }
@@ -258,6 +262,13 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
       trace.status = result?.error ? 'error' : 'success';
       trace.provider = result?.provider || null;
       trace.intent = result?.intent || null;
+      trace.stopReason = result?.error
+        ? 'error'
+        : trace.provider === 'offline' || trace.provider === 'offline_fallback'
+          ? 'offline_fallback'
+          : trace.provider === 'grounded'
+            ? 'grounded_direct'
+            : 'model_reply';
       trace.responseChars = String(result?.text || '').length;
       trace.durationMs = Date.now() - trace.startedAt;
       logs?.info?.('ai_trace', 'تشغيل وكيل خدمة العملاء', {
@@ -270,6 +281,9 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
         responseChars: trace.responseChars,
         toolCalls: trace.toolCalls,
         iterations: trace.iterations,
+        maxContextMessages: trace.maxContextMessages,
+        maxIterations: trace.maxIterations,
+        stopReason: trace.stopReason,
         durationMs: trace.durationMs,
         preview: trace.preview
       });
@@ -284,6 +298,9 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
         userChars: String(userText || '').length,
         toolCalls: trace.toolCalls,
         iterations: trace.iterations,
+        maxContextMessages: trace.maxContextMessages,
+        maxIterations: trace.maxIterations,
+        stopReason: 'error',
         durationMs: trace.durationMs,
         error: error.message
       });

@@ -233,6 +233,9 @@ test('agent trace records safe execution metrics without message or secret conte
   assert.equal(trace.meta.status, 'success');
   assert.equal(trace.meta.messageCount, 0);
   assert.ok(trace.meta.toolCalls >= 1);
+  assert.equal(trace.meta.maxContextMessages, 10);
+  assert.equal(trace.meta.maxIterations, 2);
+  assert.equal(trace.meta.stopReason, 'model_reply');
   assert.ok(trace.meta.durationMs >= 0);
   assert.equal(JSON.stringify(trace), JSON.stringify(trace).replace('token=do-not-store', '[redacted]'));
   assert.equal(Object.prototype.hasOwnProperty.call(trace.meta, 'userText'), false);
