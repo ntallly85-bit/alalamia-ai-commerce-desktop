@@ -96,6 +96,7 @@ v1
 - **WebSocket:** `/ws?token=...` للأحداث `message.created`, `conversation.updated`, إلخ.
 - **المسارات:** `/api/auth/*`, `/api/stats`, `/api/diagnostics`, `/api/conversations*`, `/api/customers*`, `/api/employees*`, `/api/roles`, `/api/channels*`, `/api/ai/*`, `/api/store/*`, `/api/knowledge/*`, `/api/settings/*`, `/api/bridge/*`, `/api/logs`, `/api/reports/summary`, `/api/backups*`, `/api/tasks`, `/health`.
 - **معاينة الحملات المحلية:** `POST /api/campaigns/preview` يتطلب `customers.view`، ويعيد snapshot للجمهور والنص والمتغيرات والقناة والموعد وبصمة `previewId`؛ لا يحفظ أو يرسل أي رسالة، ولا يمثل اتصالًا بـMeta/WhatsApp.
+- **خطة الحملة المحلية:** `POST /api/campaigns/plan` و`POST /api/campaigns/approve` يتطلبان `customers.view`، ويرتبطان بـ`previewId` ويعيدان حالة `planned/pending/approved` فقط؛ لا ينفذان إرسالًا ولا يمثلان موافقة Meta أو جدولة مزود خارجي.
 - **معرفة محلية:** `GET /api/knowledge/documents`, `POST /api/knowledge/documents` (title/kind/content، حد 200KB)، `DELETE /api/knowledge/documents/{id}`؛ الإدارة تتطلب `knowledge.manage`.
 - **Webhook WhatsApp:** `GET/POST /webhooks/whatsapp` مع التحقق من `verifyToken` وتوقيع `X-Hub-Signature-256`.
 - **التشخيص:** `GET /api/diagnostics` يتطلب `settings.view`، ويعيد حالة قاعدة البيانات والجسر وAI وآخر نسخة احتياطية دون أسرار.

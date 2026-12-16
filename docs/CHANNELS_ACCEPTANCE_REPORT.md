@@ -15,6 +15,7 @@
 - إرسال Cloud يحد النص إلى 4096 حرفًا ويعيد provider message ID.
 - تصنيف العملاء محليًا للقراءة فقط عبر `GET /api/customers?segment=active|inactive|new|unreplied|all`، اعتمادًا على قاعدة بيانات المحادثات والرسائل مع فترة ومعيار ومصدر واضحين.
 - معاينة حملة محلية للقراءة فقط عبر `POST /api/campaigns/preview`: تعرض الجمهور والنص الكامل والقيم المفقودة والقناة والموعد ونوع الحملة، وتنتج `previewId` لمنع اعتماد snapshot قديم عند تغير المدخلات. لا تحفظ أو ترسل رسائل ولا تثبت اتصال Meta/WhatsApp.
+- خطة جدولة وموافقة محلية مرتبطة بـ`previewId` عبر `POST /api/campaigns/plan` و`POST /api/campaigns/approve`: تُبقي الحالة `planned/pending/approved` وتمنع الإرسال (`sendAttempted=false`). لا تُعد جدولة مزود أو موافقة إرسال فعلية قبل ربط قناة معتمدة.
 - WhatsApp Web والحملات الجماعية محجوبان بموافقة صريحة.
 
 ## غير منفذ

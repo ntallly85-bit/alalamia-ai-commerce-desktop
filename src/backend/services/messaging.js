@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
 const { buildCampaignPreview } = require('./campaign-preview');
+const { createCampaignPlan, approveCampaignPlan, isPlanCurrent } = require('./campaign-workflow');
 
 function createMessagingService({ db, logs, events, channels, sync }) {
   function upsertCustomer({ name, phone, channelId, notes }) {
@@ -322,6 +323,18 @@ function createMessagingService({ db, logs, events, channels, sync }) {
     return { current: current.previewId === preview?.previewId, previewId: current.previewId, preview: current };
   }
 
+  function planCampaign(preview, schedule) {
+    return createCampaignPlan(preview, schedule);
+  }
+
+  function approveCampaignPlanLocal(plan, approval) {
+    return approveCampaignPlan(plan, approval);
+  }
+
+  function isCampaignPlanCurrent(plan, preview) {
+    return isPlanCurrent(plan, preview);
+  }
+
   function stats() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -342,7 +355,7 @@ function createMessagingService({ db, logs, events, channels, sync }) {
 
   return {
     upsertCustomer, findOrCreateConversation, addMessage, listConversations, getConversation,
-    assign, setStatus, setAiEnabled, handoff, inbound, listCustomers, segmentCustomers, previewCampaign, isCampaignPreviewCurrent, getCustomer, updateCustomer, stats,
+    assign, setStatus, setAiEnabled, handoff, inbound, listCustomers, segmentCustomers, previewCampaign, isCampaignPreviewCurrent, planCampaign, approveCampaignPlanLocal, isCampaignPlanCurrent, getCustomer, updateCustomer, stats,
     createSimulatorConversation, simulatorConversation, listSimulatorConversations, resetSimulatorConversation, isSimulatorConversation
   };
 }
