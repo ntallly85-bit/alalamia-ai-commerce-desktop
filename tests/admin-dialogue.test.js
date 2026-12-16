@@ -599,3 +599,58 @@ test('device status reports presence freshness when a heartbeat exists', async (
   assert.equal(response.state, 'completed_verified');
   assert.equal(response.result.data.devices[0].presence, 'fresh');
 });
+
+function addSecondPhone(f) {
+  const at = new Date().toISOString();
+  f.db.run('INSERT INTO android_devices (device_uuid, device_name, status, approval_status, command_secret, registered_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    ['second-dialogue-phone', 'هاتف ثان', 'active', 'approved', security.encryptSecret(security.newToken(), Buffer.alloc(32, 23)), at, at, at]);
+  return f.db.lastId();
+}
+
+test('device selection clarification retains a direct phone action and rejects unavailable choices', async (t) => {
+  const f = await setup(t);
+  const secondId = addSecondPhone(f);
+  const first = await f.send('افتح واتساب على الهاتف');
+  assertPending(first);
+  assert.equal(first.dialogue.pending.field, 'deviceId');
+  assert.match(first.reply, /هاتف الاختبار/);
+  assert.match(first.reply, /هاتف ثان/);
+  assert.equal(f.db.get('SELECT COUNT(*) AS n FROM ai_commands').n, 0);
+  const invalid = await f.send('الجهاز 999');
+  assertPending(invalid);
+  assert.equal(invalid.dialogue.pending.action.capability, 'device.open_app');
+  const selected = await f.send(`الجهاز ${secondId}`);
+  assert.equal(selected.status, 'queued');
+  assert.equal(f.capabilities.listCommands().items[0].deviceId, secondId);
+  assert.equal(f.capabilities.listCommands().items.length, 1);
+});
+
+test('device selection clarification preserves SMS fields and requires approval after service recreation', async (t) => {
+  const f = await setup(t);
+  const secondId = addSecondPhone(f);
+  const first = await f.send('أرسل SMS إلى 0501234567 النص: أهلا', { sessionId: 'phone-choice' });
+  assertPending(first);
+  assert.equal(first.dialogue.pending.field, 'deviceId');
+  assert.equal(f.commandCenter.approvals().length, 0);
+  const restored = createAdminDialogue({ ...f.options, dialogueStore: createDialogueStore({ db: f.db }) });
+  const selected = await restored.send({ text: String(secondId), employeeId: 1, sessionId: 'phone-choice' });
+  assert.equal(selected.status, 'awaiting_approval');
+  assert.equal(selected.result.deviceId, secondId);
+  assert.equal(selected.result.params.to, '0501234567');
+  assert.equal(selected.result.params.text, 'أهلا');
+  assert.equal(f.capabilities.listCommands().items.length, 0);
+});
+
+test('device selection clarification keeps compound tasks as a draft until explicitly executed', async (t) => {
+  const f = await setup(t);
+  const secondId = addSecondPhone(f);
+  const first = await f.send('افتح واتساب على الهاتف ثم اعرض طلبات اليوم');
+  assertPending(first);
+  assert.equal(first.dialogue.plan, null);
+  const selected = await f.send(`الهاتف ${secondId}`);
+  const plan = planOf(selected);
+  assert.equal(plan.tasks.length, 2);
+  assert.equal(plan.tasks[0].deviceId, secondId);
+  assert.equal(plan.tasks[1].capability, 'store.orders.today');
+  assert.equal(f.capabilities.listCommands().items.length, 0);
+});

@@ -88,6 +88,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     return /(?:انشئ|انشي|اضف|اعمل|سجل|راقب|ذكرني).*(?:مهمه|تذكير)|(?:كل يوم|كل اسبوع|كل شهر|كل ساعه|يوميا|اسبوعيا)/.test(header);
   }
   function missing(a) {
+    if (a.deviceOptions?.length && !a.deviceId) return 'deviceId';
     if (a.capability === 'store.products.update') {
       if (!a.params.id) return 'id';
       if (!['unitPrice', 'currentStock', 'name', 'status'].some((key) => a.params[key] !== undefined)) return a.field || 'value';
@@ -98,6 +99,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     return Object.entries(spec?.inputs || {}).find(([key, rule]) => rule.required && (a.params[key] === undefined || a.params[key] === null || a.params[key] === ''))?.[0] || null;
   }
   function question(a, field) {
+    if (field === 'deviceId') return `أي جهاز تريد استخدامه: ${a.deviceOptions.map((item) => `#${item.id} ${item.name}`).join('، ')}؟`;
     if (field === 'days') return 'أي فترة تريد تحليلها: اليوم أم الأسبوع أم عدد أيام محدد؟';
     if (field === 'to' || field === 'phone') return a.capability === 'store.orders.get' ? 'ما رقم الهاتف المسجل في الطلب للتحقق من الهوية؟' : 'ما رقم الهاتف الذي أرسل إليه رسالة SMS؟';
     if (field === 'text') return 'ما نص الرسالة الذي تريد إرساله؟';
@@ -206,7 +208,12 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     }
     if (!registered(a.capability)) throw badRequest('هذه القدرة غير مسجلة أو غير متاحة حاليًا');
     if (missing(a)) return a;
-    const planned = capabilities.plan(a.capability, a.params, a.deviceId);
+    let planned;
+    try { planned = capabilities.plan(a.capability, a.params, a.deviceId); }
+    catch (error) {
+      if (error.devices?.length && !a.deviceId) return { ...a, deviceOptions: error.devices };
+      throw error;
+    }
     return { ...a, params: planned.params, deviceId: planned.deviceId || undefined, title: planned.summary };
   }
   async function resolveProduct(state, a) {
@@ -234,6 +241,12 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     // Corrections replace only explicitly supplied fields, not old values from an appended sentence.
     if (parsed.capability === a.capability) Object.assign(a.params, parsed.params);
     const field = pending.field;
+    if (field === 'deviceId') {
+      const selection = n.match(/^(?:(?:الجهاز|الهاتف|جهاز|هاتف|device)\s*(?:رقم|#)?\s*|#)?(\d+)[.!؟?]*$/);
+      const selected = selection && a.deviceOptions.find((item) => item.id === Number(selection[1]));
+      if (selected) { a.deviceId = selected.id; a.contextual = true; }
+      return a;
+    }
     if (analyzeMessage(text).isCorrection) {
       const correctedId = productId(n);
       if (correctedId && a.capability.startsWith('store.products.')) {
@@ -484,7 +497,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
             : action('device.send_sms', { to: recipient, text: messageText }, pending.original);
           try {
             const validated = validate(a);
-            response = await runAction(state, validated, execute, false);
+            response = missing(validated) ? ask(state, validated) : await runAction(state, validated, execute, false);
           } catch (error) { response = answer(state, `${error.message}. لم يتم الإرسال.`); }
         }
       } else if (state.pending?.kind === 'action') {
