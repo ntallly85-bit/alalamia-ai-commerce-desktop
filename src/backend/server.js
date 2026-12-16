@@ -194,6 +194,11 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/approve$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, employee }) => services.fcmCampaigns.approve(Number(params[0]), employee?.id));
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/simulate$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.fcmCampaigns.simulate(Number(params[0])));
   route('GET', /^\/api\/notifications\/fcm\/plans$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.fcmCampaigns.list(query.limit));
+  route('GET', /^\/api\/execution\/jobs$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.list(query.limit) }));
+  route('GET', /^\/api\/execution\/jobs\/dead-letters$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.deadLetters(query.limit) }));
+  route('POST', /^\/api\/execution\/jobs\/(\d+)\/cancel$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.execution.cancel(Number(params[0])));
+  route('POST', /^\/api\/execution\/jobs\/(\d+)\/retry$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.execution.retry(Number(params[0])));
+  route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/queue-simulation$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.execution.enqueue('notifications.fcm.simulate', { planId: Number(params[0]) }, { idempotencyKey: `fcm-simulate:${Number(params[0])}` }));
   route('PATCH', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params, body }) => services.messaging.updateCustomer(Number(params[0]), body));
 
   route('GET', /^\/api\/employees$/, PERMISSIONS.EMPLOYEES_VIEW, () => ({ items: services.admin.listEmployees() }));

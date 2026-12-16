@@ -54,7 +54,7 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs } = {}) {
       JSON.stringify(previewData.content.data || {}), JSON.stringify({ segment: previewData.audience.segment, conditions: previewData.audience.conditions, customerIds: previewData.customerIds }),
       previewData.audience.customerCount, previewData.audience.tokenCount, input.scheduledAt || null, 'awaiting_approval', 'pending', 'mock', '{}', created, created
     ]);
-    logs?.info('fcm_campaigns', 'إنشاء خطة إشعار FCM محلية', { planId: db.lastId(), previewId: preview.previewId, employeeId: employeeId || null });
+    logs?.info('fcm_campaigns', 'إنشاء خطة إشعار FCM محلية', { planId: db.lastId(), previewId: previewData.previewId, employeeId: employeeId || null });
     return get(db.lastId());
   }
 

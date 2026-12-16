@@ -513,6 +513,50 @@ const MIGRATIONS = [
     CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_campaign_plans_preview ON notification_campaign_plans(preview_id);
     CREATE INDEX IF NOT EXISTS idx_notification_campaign_plans_status ON notification_campaign_plans(status, scheduled_at);
   ` }
+  ,{ version: 20, name: 'central-execution-engine', sql: `
+    CREATE TABLE IF NOT EXISTS execution_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      type TEXT NOT NULL,
+      payload TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'pending',
+      run_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 3,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      locked_by TEXT,
+      locked_at TEXT,
+      next_run_at TEXT,
+      last_error TEXT,
+      completed_at TEXT,
+      cancelled_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_execution_jobs_due ON execution_jobs(status, run_at, next_run_at);
+    CREATE TABLE IF NOT EXISTS execution_job_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      attempt_no INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      result TEXT,
+      error TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      FOREIGN KEY (job_id) REFERENCES execution_jobs(id) ON DELETE CASCADE,
+      UNIQUE(job_id, attempt_no)
+    );
+    CREATE TABLE IF NOT EXISTS execution_dead_letters (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER,
+      type TEXT NOT NULL,
+      payload TEXT NOT NULL DEFAULT '{}',
+      error TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (job_id) REFERENCES execution_jobs(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_execution_dead_letters_created ON execution_dead_letters(created_at);
+  ` }
 
 ];
 

@@ -62,6 +62,12 @@ function createBackground({ config, services, logs }) {
     catch (error) { logs.warn('background', 'فشل فحص أتمتة AI', { error: error.message }); }
   }
 
+  async function processExecution() {
+    if (!running || !services.execution) return;
+    try { await services.execution.process(10); }
+    catch (error) { logs.warn('execution', 'فشل دورة محرك التنفيذ المركزي', { error: error.message }); }
+  }
+
   async function maintenance() {
     if (!running) return;
     services.auth.cleanupSessions();
@@ -83,7 +89,9 @@ function createBackground({ config, services, logs }) {
   function start() {
     if (running) return;
     running = true;
+    services.execution?.start();
     timers.push(setInterval(processTasks, config.maintenance.taskPollMs || 5000));
+    timers.push(setInterval(processExecution, Math.max(1000, config.maintenance.taskPollMs || 5000)));
     timers.push(setInterval(processAutomations, Math.max(30000, config.maintenance.taskPollMs || 5000)));
     timers.push(setInterval(maintenance, 3600000));
     timers.push(setTimeout(maintenance, 8000));
@@ -93,12 +101,13 @@ function createBackground({ config, services, logs }) {
 
   function stop() {
     running = false;
+    services.execution?.stop();
     timers.forEach((timer) => clearInterval(timer));
     timers.length = 0;
     clearTimeout(healthTimer);
   }
 
-  return { start, stop, checkBridge, processTasks, processAutomations, maintenance, isRunning: () => running };
+  return { start, stop, checkBridge, processTasks, processExecution, processAutomations, maintenance, isRunning: () => running };
 }
 
 module.exports = { createBackground };

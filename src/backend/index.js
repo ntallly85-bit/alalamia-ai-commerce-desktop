@@ -31,6 +31,7 @@ const { createAutomationCenter } = require('./services/automation-center');
 const { createChannelManager } = require('../channels/manager');
 const { createApiServer } = require('./server');
 const { createBackground } = require('./background');
+const { createExecutionEngine } = require('./services/execution-engine');
 
 async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const root = path.join(__dirname, '..', '..');
@@ -90,6 +91,12 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const store = createStoreService({ bridge, admin, db, logs, config });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
   const fcmCampaigns = createFcmCampaignsService({ db, store, purchaseSegments, logs });
+  const execution = createExecutionEngine({
+    db, logs, events,
+    handlers: {
+      'notifications.fcm.simulate': async (payload) => fcmCampaigns.simulate(Number(payload.planId)),
+    }
+  });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
@@ -103,7 +110,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmCampaigns, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmCampaigns, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue,
     provisioning,
     channelManager,
