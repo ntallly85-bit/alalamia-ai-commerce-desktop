@@ -2,17 +2,26 @@
 
 const { badRequest } = require('../../shared/errors');
 
-const SAFE_MODES = new Set(['mock', 'dry_run']);
+const SAFE_MODES = new Set(['mock', 'dry_run', 'live']);
 
-function createFcmSender({ logs, mode = 'mock' } = {}) {
+function createFcmSender({ logs, mode = 'mock', store } = {}) {
   const configuredMode = String(mode || 'mock').toLowerCase();
   if (!SAFE_MODES.has(configuredMode)) {
-    throw badRequest('وضع FCM غير مسموح؛ استخدم mock أو dry_run');
+    throw badRequest('وضع FCM غير مسموح؛ استخدم mock أو dry_run أو live');
   }
 
   function send(plan, { dryRun = configuredMode !== 'live' } = {}) {
     if (!plan || typeof plan !== 'object') throw badRequest('خطة FCM مطلوبة');
     if (plan.approvalStatus !== 'approved') throw badRequest('إرسال FCM يتطلب موافقة الخطة أولًا');
+    if (!dryRun && configuredMode === 'live') {
+      if (!store?.sendFcmCampaign) throw badRequest('مسار الإرسال الحقيقي عبر الجسر غير مهيأ');
+      const result = store.sendFcmCampaign({
+        customerIds: plan.audience?.customerIds || plan.customerIds || [],
+        title: plan.title, body: plan.body, data: plan.data || {}, campaignId: plan.id
+      });
+      logs?.info('fcm_sender', 'تنفيذ FCM حقيقي عبر Laravel Bridge', { planId: plan.id || null, provider: result.provider, successes: result.successes, failures: result.failures });
+      return result;
+    }
     const result = {
       provider: 'mock-fcm',
       mode: configuredMode === 'dry_run' || dryRun ? 'dry_run' : 'mock',
@@ -32,7 +41,7 @@ function createFcmSender({ logs, mode = 'mock' } = {}) {
     return result;
   }
 
-  return { send, mode: configuredMode, liveEnabled: false };
+  return { send, mode: configuredMode, liveEnabled: configuredMode === 'live' };
 }
 
 module.exports = { createFcmSender };

@@ -77,6 +77,17 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender, 
     return get(id);
   }
 
+  async function send(id) {
+    const plan = get(id);
+    if (plan.approvalStatus !== 'approved') throw badRequest('الإرسال الحقيقي يتطلب موافقة الخطة أولًا');
+    if (!sender?.liveEnabled) throw badRequest('الإرسال الحقيقي غير مفعّل في إعدادات Desktop');
+    const result = await sender.send(plan, { dryRun: false });
+    const at = now();
+    db.run("UPDATE notification_campaign_plans SET status='sent', result_json=?, updated_at=? WHERE id=?", [JSON.stringify(result), at, Number(id)]);
+    logs?.info('fcm_campaigns', 'إرسال FCM حقيقي عبر الجسر', { planId: plan.id, provider: result.provider, successes: result.successes, failures: result.failures });
+    return get(id);
+  }
+
   function schedule(id, { runAt = null, timezone = 'UTC' } = {}, employeeId = null) {
     if (!scheduler) throw badRequest('Scheduler غير متاح');
     const plan = get(id);
@@ -108,7 +119,7 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender, 
       providerMode: row.provider_mode, result: JSON.parse(row.result_json || '{}'), createdAt: row.created_at, updatedAt: row.updated_at };
   }
 
-  return { preview, plan, approve, schedule, simulate, get, list };
+  return { preview, plan, approve, schedule, simulate, send, get, list };
 }
 
 module.exports = { createFcmCampaignsService };

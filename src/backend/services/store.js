@@ -212,6 +212,16 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return { ...result.data, source: result.data?.source || 'Laravel' };
   }
 
+  async function sendFcmCampaign({ customerIds = [], title, body, data = {}, campaignId = null } = {}) {
+    const ids = Array.isArray(customerIds) ? customerIds.map(Number).filter((id) => Number.isInteger(id) && id > 0).slice(0, 5000) : [];
+    if (!ids.length) throw badRequest('لا يوجد عملاء مؤهلون للإرسال');
+    if (!title || !body) throw badRequest('عنوان ونص الإشعار مطلوبان');
+    const result = await bridge.request('notifications.fcm.send', {
+      customer_ids: ids, title: String(title), body: String(body), data: data && typeof data === 'object' ? data : {}, campaign_id: campaignId
+    }, { idempotencyKey: `fcm-live:${campaignId || 'manual'}:${ids.join(',')}:${crypto.createHash('sha256').update(`${title}\n${body}`).digest('hex').slice(0, 16)}`, retries: 1 });
+    return { ...result.data, source: result.data?.source || 'Laravel Notification Center' };
+  }
+
   async function compareSalesPeriods({ current, previous } = {}) {
     if (!current?.from || !current?.to || !previous?.from || !previous?.to) {
       throw new Error('يجب تحديد بداية ونهاية الفترتين للمقارنة');
@@ -351,7 +361,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, lowStock, listOrders, salesSummary, customerInsights, customerNotificationTargets, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, salesSummary, customerInsights, customerNotificationTargets, sendFcmCampaign, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }

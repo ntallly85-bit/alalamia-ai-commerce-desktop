@@ -15,8 +15,10 @@ test('FCM Sender mock mode never contacts Firebase and reports dry run', () => {
   assert.equal(result.wouldTarget, 3);
 });
 
-test('FCM Sender requires approval and rejects unapproved live mode', () => {
+test('FCM Sender requires approval and live mode requires the Bridge path', () => {
   const sender = createFcmSender({ mode: 'mock' });
   assert.throws(() => sender.send({ approvalStatus: 'pending', tokenCount: 1 }), /موافقة/);
-  assert.throws(() => createFcmSender({ mode: 'live', allowLive: true }), /غير مسموح/);
+  const live = createFcmSender({ mode: 'live' });
+  assert.equal(live.liveEnabled, true);
+  assert.throws(() => live.send({ approvalStatus: 'approved', tokenCount: 1 }, { dryRun: false }), /مسار الإرسال الحقيقي/);
 });

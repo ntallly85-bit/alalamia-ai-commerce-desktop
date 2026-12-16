@@ -92,13 +92,13 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
-  const fcmSender = createFcmSender({ logs, mode: config.notifications?.fcm?.mode || 'mock' });
+  const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock' });
   let fcmCampaigns;
   const execution = createExecutionEngine({
     db, logs, events,
     handlers: {
       'notifications.fcm.simulate': async (payload) => fcmCampaigns.simulate(Number(payload.planId)),
-      'notifications.fcm.send': async (payload) => fcmCampaigns.simulate(Number(payload.planId)),
+      'notifications.fcm.send': async (payload) => fcmCampaigns.send(Number(payload.planId)),
     }
   });
   const scheduler = createScheduler({ db, execution, logs });
