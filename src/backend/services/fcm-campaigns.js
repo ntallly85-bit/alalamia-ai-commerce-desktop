@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
+const { aggregateFcmResult } = require('./fcm-result');
 
 function stable(value) {
   if (Array.isArray(value)) return value.map(stable);
@@ -28,24 +29,28 @@ function binding(plan) {
 }
 // Never store raw provider payloads: they may contain credentials or device tokens.
 function safeResult(result = {}, correlationId = null) {
-  const deliveries = Array.isArray(result.deliveries) ? result.deliveries : [];
-  const firstDelivery = deliveries[0] && typeof deliveries[0] === 'object' ? deliveries[0] : {};
+  const aggregate = aggregateFcmResult(result);
   return {
     provider: typeof result.provider === 'string' ? result.provider : null,
-    mode: result.mode || 'live', sendAttempted: result.sendAttempted !== false,
-    acceptedByProvider: result.acceptedByProvider === true || Number(result.successes) > 0,
+    mode: aggregate.mode, dry_run: aggregate.dry_run,
+    sendAttempted: aggregate.send_attempted,
+    acceptedByProvider: aggregate.accepted_by_provider,
     delivered: false, delivery_status: 'unknown',
-    provider_delivery_status: firstDelivery.delivery_status ?? result.provider_delivery_status ?? null,
-    delivered_at_present: Boolean(firstDelivery.delivered_at_present ?? result.delivered_at_present),
-    read_at_present: Boolean(firstDelivery.read_at_present ?? result.read_at_present),
-    delivery_count: deliveries.length || (result.delivery_count != null && Number.isFinite(Number(result.delivery_count)) ? Number(result.delivery_count) : null),
-    provider_attempt_status: firstDelivery.attempt_status ?? result.provider_attempt_status ?? null,
-    successes: Math.max(0, Number(result.successes) || 0), failures: Math.max(0, Number(result.failures) || 0),
+    provider_delivery_status: aggregate.delivery_status,
+    delivered_at_present: aggregate.delivered_at_present,
+    read_at_present: aggregate.read_at_present,
+    delivery_count: aggregate.delivery_count,
+    provider_attempt_status: aggregate.attempt_status,
+    successes: aggregate.successes, failures: aggregate.failures,
+    customers_total: aggregate.customers_total, succeeded_customers: aggregate.succeeded_customers,
+    failed_customers: aggregate.failed_customers, blocked_customers: aggregate.blocked_customers,
+    uncertain_customers: aggregate.uncertain_customers, partial: aggregate.partial,
+    status: aggregate.status, uncertain: aggregate.uncertain,
     plan_id: result.plan_id ?? null, campaign_id: result.campaign_id ?? null,
-    message_id: result.message_id ?? firstDelivery.message_id ?? null,
-    delivery_id: result.delivery_id ?? firstDelivery.delivery_id ?? null,
+    message_id: aggregate.message_id,
+    delivery_id: aggregate.delivery_id,
     correlation_id: correlationId || result.correlation_id || result.correlationId || null,
-    attempt_status: result.attempt_status || firstDelivery.attempt_status || null
+    attempt_status: aggregate.attempt_status
   };
 }
 
@@ -228,7 +233,7 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender, 
       }
       return get(id);
     } catch (error) {
-      const status = error.uncertain === false ? 'failed' : 'uncertain';
+      const status = error.dryRun === true ? 'dry_run' : (error.uncertain === false ? 'failed' : 'uncertain');
       finish(current.id, status, { ...safeResult(error.fcmResult || {}, correlationId), plan_id: current.id, campaign_id: current.id, attempt_status: status, errorCode: error.code || 'FCM_RESULT_UNKNOWN' });
       error.uncertain = status === 'uncertain';
       throw error;
