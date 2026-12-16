@@ -445,6 +445,25 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     return answer(state, `عدّلت الخطة وألغيت طلبات الموافقة غير المنفذة السابقة.\n${planReply(plan)}`, 'planned');
   }
 
+  async function scheduledTask(state, text, execute) {
+    const prepared = commandCenter.prepareTask(text);
+    if (prepared.field) {
+      state.pending = { kind: 'scheduled_task', text, field: prepared.field };
+      return answer(state, prepared.question);
+    }
+    if (!execute) {
+      state.pending = { kind: 'scheduled_task', text, field: 'ready' };
+      return answer(state, 'طلب المهمة المجدولة محفوظ كمناقشة فقط؛ لم أنشئ مهمة ولم أغيّر جدول التنفيذ.', 'planned');
+    }
+    try {
+      const result = await commandCenter.submit({ text: digits(text), employeeId: Number(state.owner), execute: true });
+      state.pending = null;
+      return { ...result, reply: replyFor(result), dialogue: dialogue(state) };
+    } catch (error) {
+      return answer(state, `${error.message}. ما الإجراء البديل للمهمة؟`);
+    }
+  }
+
   async function send({ text, employeeId, sessionId = 'default', execute = true } = {}) {
     const who = identity(employeeId, sessionId);
     if (!String(text || '').trim() || String(text).length > 4000) throw badRequest('اكتب رسالة لا تتجاوز 4000 حرف');
@@ -461,12 +480,14 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         turn(state, 'user', text);
         response = answer(state, 'بدأنا محادثة جديدة. ما الذي تريد العمل عليه؟', 'planned');
       } else if (analysis.intent === 'greeting') response = answer(state, 'أهلًا، أقدر أراجع بيانات المتجر وأرتب معك خطة قابلة للتنفيذ. ما هدفك الآن؟', 'planned');
+      else if (state.pending?.kind === 'scheduled_task') {
+        const pending = state.pending;
+        const schedule = digits(pending.text).match(/\s+((?:كل|يوميا|يوميًا|يومي|أسبوعيا|اسبوعيا|شهريا|ساعيا|بعد|خلال)(?:\s|$).*)$/)?.[1] || '';
+        const combined = pending.field === 'action' ? `أنشئ مهمة ${text} ${schedule}` : `${pending.text} ${text}`;
+        response = await scheduledTask(state, combined, execute);
+      }
       else if (!state.plan && !state.pending && splitRequests(text).length === 1 && scheduled(text)) {
-        if (!execute) response = answer(state, 'طلب المهمة المجدولة محفوظ كمناقشة فقط؛ لم أنشئ مهمة ولم أغيّر جدول التنفيذ.', 'planned');
-        else {
-          const result = await commandCenter.submit({ text: digits(text), employeeId: Number(state.owner), execute: true });
-          response = { ...result, reply: replyFor(result), dialogue: dialogue(state) };
-        }
+        response = await scheduledTask(state, text, execute);
       }
       else if (analysis.isConfirmation && state.plan) response = execute ? await executeInternal(state, state.plan.id) : answer(state, planReply(state.plan), 'planned');
       else if (state.plan && /^(?:اعرض|وريني|شوف|ما هي|ايش)?\s*(?:الخطه|خطه التنفيذ|الخطة الحاليه)[.!؟?]*$/.test(n)) response = answer(state, planReply(state.plan), 'planned');

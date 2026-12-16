@@ -706,7 +706,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
 
   function scheduleFromText(text) {
     const n = normalizeArabic(text);
-    const timeMatch = n.match(/(?:الساعه|الساعة|ساعه)\s*(\d{1,2})(?::(\d{2}))?/);
+    const timeMatch = commandIntents.normalizeDigits(text).match(/(?:الساعه|الساعة|ساعه|ساعة)\s*(\d{1,2})(?::(\d{2}))?/);
     let timeOfDay = '09:00';
     if (timeMatch) {
       const hour = Math.min(23, Math.max(0, Number(timeMatch[1])));
@@ -734,7 +734,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
   }
 
   function taskCommandTextFromText(text) {
-    const colon = String(text).indexOf(':');
+    const colon = String(text).search(/[:：](?!\d)/);
     if (colon >= 0 && colon < text.length - 2) return String(text).slice(colon + 1).trim();
     const n = normalizeArabic(text);
     if (/طلبات|اوردر|أوردر/.test(n)) return 'اعرض طلبات اليوم';
@@ -744,6 +744,20 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     if (/هاتف|جهاز|بطاريه|بطارية/.test(n)) return 'اعرض حالة الهاتف';
     if (/مهام|مهمه|مهمة/.test(n)) return 'اعرض المهام المتأخرة';
     return String(text).trim();
+  }
+
+  function prepareTask(text) {
+    const normalized = normalizeArabic(commandIntents.normalizeDigits(text));
+    const actionText = normalizeArabic(taskNameFromText(text));
+    const commandText = taskCommandTextFromText(text);
+    const intent = classify(commandText);
+    const hasAction = /طلبات|اوردر|مخزون|نفاد|نفد|مبيعات|ايراد|تقرير|رسائل|عملاء|هاتف|جهاز|بطاريه/.test(actionText)
+      || (String(text).search(/[:：](?!\d)/) >= 0 && !['unsupported', 'needs_clarification'].includes(intent.type));
+    if (!hasAction || ['unsupported', 'needs_clarification'].includes(intent.type)) return { field: 'action', question: 'ما الإجراء الذي تريد تنفيذه في المهمة: مراجعة الطلبات أم المبيعات أم المخزون؟' };
+    if (!/(?:كل يوم|يوميا|كل صباح|كل مساء|يومي|كل اسبوع|اسبوعيا|كل شهر|شهريا|كل ساعه|ساعيا|كل\s*\d+\s*دقيق|(?:بعد|خلال)\s*\d+\s*(?:دقيق|ساع))/.test(normalized)) {
+      return { field: 'schedule', question: 'متى تريد تشغيل المهمة: كل يوم أم كل ساعة أم بعد عدد محدد من الدقائق؟' };
+    }
+    return { commandText, schedule: scheduleFromText(text) };
   }
 
   function taskRecord(text, employeeId, plan, status, result) {
@@ -764,17 +778,20 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     return null;
   }
 
-  async function handleTaskCommand(text, employeeId) {
+  async function handleTaskCommand(text, employeeId, execute = true) {
     if (!automation) return null;
     const kind = taskCommandKind(text);
     if (!kind) return null;
     const tasks = automation.list();
     if (kind === 'create') {
-      const schedule = scheduleFromText(text);
+      const prepared = prepareTask(text);
+      if (prepared.field) return taskRecord(text, employeeId, ['استيضاح تفاصيل المهمة'], 'needs_clarification', { message: prepared.question, field: prepared.field, source: 'محرك المهام' });
+      if (!execute) return taskRecord(text, employeeId, ['معاينة المهمة'], 'planned', { message: 'أُعدت معاينة المهمة دون إنشائها أو تشغيلها.', data: prepared, source: 'محرك المهام' });
+      const schedule = prepared.schedule;
       const task = automation.save({
         name: taskNameFromText(text),
         description: String(text).slice(0, 300),
-        commandText: taskCommandTextFromText(text),
+        commandText: prepared.commandText,
         taskType: /موافقه|موافقة/.test(normalizeArabic(text)) ? 'approval' : schedule.taskType,
         scheduleKind: schedule.scheduleKind,
         intervalMinutes: schedule.intervalMinutes || 60,
@@ -788,6 +805,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
         data: { task }, source: 'محرك المهام'
       });
     }
+    if (!execute && !['list', 'history'].includes(kind)) return taskRecord(text, employeeId, ['معاينة تعديل المهمة'], 'planned', { message: 'أُعدت معاينة الطلب دون تغيير أي مهمة.', source: 'محرك المهام' });
     if (kind === 'list') {
       const overdue = tasks.filter((task) => task.status === 'active' && task.nextRunAt && new Date(task.nextRunAt).getTime() < Date.now());
       const list = /متاخر|متأخر/.test(normalizeArabic(text)) ? overdue : tasks;
@@ -817,7 +835,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
   }
 
   async function submit({ text, execute = true, employeeId, freshRead = false }) {
-    const taskResult = await handleTaskCommand(text, employeeId);
+    const taskResult = await handleTaskCommand(text, employeeId, execute);
     if (taskResult) return taskResult;
     const direct = directCapabilityCommand(text);
     if (direct?.clarification) {
@@ -990,7 +1008,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
   function list(limit = 50) { return db.all('SELECT * FROM ai_commands ORDER BY id DESC LIMIT ?', [Math.min(100, Number(limit) || 50)]).map(map); }
   function approvals(limit = 50) { return db.all('SELECT * FROM ai_approvals ORDER BY id DESC LIMIT ?', [Math.min(100, Number(limit) || 50)]); }
 
-  return { agents: listAgents, saveAgent, deleteAgent, classify, understand, submit, submitCapability, get, list, approvals, approve, reject, cancel, attachAutomation };
+  return { agents: listAgents, saveAgent, deleteAgent, classify, understand, submit, submitCapability, get, list, approvals, approve, reject, cancel, attachAutomation, prepareTask };
 }
 
 module.exports = { createCommandCenter };

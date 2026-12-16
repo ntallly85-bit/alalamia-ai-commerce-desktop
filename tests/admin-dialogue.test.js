@@ -737,3 +737,42 @@ test('expired phone command is detected when reading admin history without a pho
   assert.equal(state.lastAction.status, 'failed');
   assert.match(state.lastAction.result.message, /صلاحية/);
 });
+
+test('scheduled task clarification collects action and schedule before creating a native task', async (t) => {
+  const f = await setup(t);
+  const first = await f.send('أنشئ مهمة', { sessionId: 'task-draft' });
+  assertPending(first);
+  assert.equal(f.automation.list().length, 0);
+  assert.equal(first.dialogue.pending.kind, 'scheduled_task');
+  const action = await f.send('لمراجعة الطلبات', { sessionId: 'task-draft' });
+  assertPending(action);
+  assert.match(action.reply, /موعد|متى/);
+  assert.equal(f.automation.list().length, 0);
+  const restored = createAdminDialogue({ ...f.options, dialogueStore: createDialogueStore({ db: f.db }) });
+  const created = await restored.send({ text: 'كل يوم الساعة ١٤', employeeId: 1, sessionId: 'task-draft' });
+  assert.equal(created.state, 'completed_verified');
+  const task = f.automation.list()[0];
+  assert.equal(task.commandText, 'اعرض طلبات اليوم');
+  assert.equal(task.scheduleKind, 'daily');
+  assert.equal(task.timeOfDay, '14:00');
+  assert.deepEqual(f.calls.sales, []);
+});
+
+test('scheduled task clarification keeps unsupported actions and preview from creating tasks', async (t) => {
+  const f = await setup(t);
+  assertPending(await f.send('أنشئ مهمة لعمل شيء مجهول كل يوم'));
+  assert.equal(f.automation.list().length, 0);
+  const preview = await f.send('أنشئ مهمة لمراجعة الطلبات كل يوم', { execute: false, sessionId: 'preview-task' });
+  assert.equal(preview.status, 'planned');
+  assert.equal(f.automation.list().length, 0);
+  assert.equal(f.commandCenter.approvals().length, 0);
+});
+
+test('scheduled task clarification replaces an unknown action while retaining its schedule', async (t) => {
+  const f = await setup(t);
+  assertPending(await f.send('أنشئ مهمة لعمل شيء مجهول كل يوم الساعة ١٤:٣٥'));
+  const created = await f.send('لمراجعة الطلبات');
+  assert.equal(created.state, 'completed_verified');
+  assert.equal(f.automation.list()[0].timeOfDay, '14:35');
+  assert.equal(f.automation.list()[0].commandText, 'اعرض طلبات اليوم');
+});

@@ -184,3 +184,17 @@ test('task engine runs read-only tasks and records history', async () => {
   assert.ok(history.items[0].commandId);
   db.close();
 });
+
+test('task preview does not create or pause native tasks', async () => {
+  const { db, commandCenter, automation } = await setup();
+  try {
+    const preview = await commandCenter.submit({ text: 'أنشئ مهمة لمراجعة الطلبات كل يوم الساعة 14:35', employeeId: 1, execute: false });
+    assert.equal(preview.status, 'planned');
+    assert.equal(automation.list().length, 0);
+    const created = await commandCenter.submit({ text: 'أنشئ مهمة لمراجعة الطلبات كل يوم الساعة 14:35', employeeId: 1 });
+    assert.equal(created.result.data.task.timeOfDay, '14:35');
+    const paused = await commandCenter.submit({ text: 'أوقف المهمة السابقة', employeeId: 1, execute: false });
+    assert.equal(paused.status, 'planned');
+    assert.equal(automation.get(created.result.data.task.id).status, 'active');
+  } finally { db.close(); }
+});
