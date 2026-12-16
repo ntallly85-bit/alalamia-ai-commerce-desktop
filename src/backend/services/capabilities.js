@@ -560,10 +560,17 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
   function expireStale(deviceId = null) {
     const timestamp = now();
     const where = "status IN ('queued','delivered') AND expires_at < ?";
-    if (deviceId) {
-      db.run(`UPDATE android_commands SET status='expired', finished_at=?, error='انتهت صلاحية الأمر' WHERE ${where} AND device_id=?`, [timestamp, timestamp, Number(deviceId)]);
-    } else {
-      db.run(`UPDATE android_commands SET status='expired', finished_at=?, error='انتهت صلاحية الأمر' WHERE ${where}`, [timestamp, timestamp]);
+    const stale = db.all(`SELECT * FROM android_commands WHERE ${where}${deviceId ? ' AND device_id=?' : ''}`, deviceId ? [timestamp, Number(deviceId)] : [timestamp]);
+    if (!stale.length) return;
+    db.transaction(() => {
+      for (const command of stale) {
+        db.run("UPDATE android_commands SET status='expired', finished_at=?, error='انتهت صلاحية الأمر' WHERE id=?", [timestamp, command.id]);
+        syncAiCommand(command, 'failed', { message: 'انتهت صلاحية أمر الهاتف دون نتيجة مؤكدة؛ لم تتم إعادة الإرسال.', code: 'COMMAND_EXPIRED', capability: command.capability, commandId: command.id });
+      }
+    });
+    for (const command of stale) {
+      events?.emit('android.command.finished', { id: command.id, deviceId: command.device_id, status: 'expired' });
+      logs?.info('android_command', 'انتهت صلاحية أمر Android', { commandId: command.id, deviceId: command.device_id, aiCommandId: command.ai_command_id });
     }
   }
 

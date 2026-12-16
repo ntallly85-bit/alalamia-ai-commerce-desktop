@@ -704,3 +704,36 @@ test('repeated read questions refresh legacy monitoring commands but confirmatio
   assert.equal(confirmation.id, second.id);
   assert.equal(checks, 2);
 });
+
+test('expired phone command terminates its administrative plan without replay or dependent execution', async (t) => {
+  const f = await setup(t);
+  const draft = planOf(await f.send('اعرض حالة الهاتف ثم اعرض المنتجات منخفضة المخزون'));
+  const queued = await f.dialogue.executePlan({ employeeId: 1, planId: draft.id });
+  const commandId = queued.dialogue.plan.tasks[0].commandId;
+  const phoneCommand = f.capabilities.listCommands().items[0];
+  f.db.run('UPDATE android_commands SET expires_at = ? WHERE id = ?', ['2000-01-01T00:00:00.000Z', phoneCommand.id]);
+  assert.equal(f.capabilities.pullForDevice(f.deviceId).items.length, 0);
+  assert.equal(f.commandCenter.get(commandId).status, 'failed');
+  const stopped = await f.dialogue.executePlan({ employeeId: 1, planId: draft.id });
+  assert.equal(stopped.status, 'failed');
+  assert.equal(stopped.dialogue.plan.tasks[0].status, 'failed');
+  assert.equal(stopped.dialogue.plan.tasks[1].commandId, null);
+  assert.deepEqual(f.calls.lowStock, []);
+  const late = f.capabilities.reportResult(f.deviceId, phoneCommand.id, { status: 'succeeded', result: { ok: true, data: { battery: { level: 80 } } } });
+  assert.equal(late.duplicate, true);
+  assert.equal(f.commandCenter.get(commandId).status, 'failed');
+  assert.equal(f.capabilities.listCommands().items.length, 1);
+  const audit = f.db.all("SELECT meta FROM logs WHERE source = 'android_command' AND message LIKE '%صلاحية%'");
+  assert.equal(audit.length, 1);
+});
+
+test('expired phone command is detected when reading admin history without a phone poll', async (t) => {
+  const f = await setup(t);
+  const queued = await f.send('اعرض حالة الهاتف');
+  const phoneCommand = f.capabilities.listCommands().items[0];
+  f.db.run('UPDATE android_commands SET expires_at = ? WHERE id = ?', ['2000-01-01T00:00:00.000Z', phoneCommand.id]);
+  const state = f.dialogue.getHistory(1);
+  assert.equal(state.lastAction.commandId, queued.id);
+  assert.equal(state.lastAction.status, 'failed');
+  assert.match(state.lastAction.result.message, /صلاحية/);
+});

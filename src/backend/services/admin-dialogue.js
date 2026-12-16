@@ -299,6 +299,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     else if (['queued', 'delivered', 'running', 'approved'].includes(current.status)) throw badRequest('بدأ تنفيذ أمر؛ انتظر نتيجته قبل تغيير الخطة');
   }
   function refresh(state) {
+    capabilities.expireStale?.();
     if (state.lastAction?.commandId) {
       const current = ownedCommand(state, state.lastAction.commandId);
       state.lastAction.status = current.status;
