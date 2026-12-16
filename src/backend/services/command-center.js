@@ -5,6 +5,7 @@ const { badRequest, notFound } = require('../../shared/errors');
 const { createProvider } = require('../../ai-engine/providers');
 const commandIntents = require('../../ai-engine/command-intents');
 const { productLine } = require('../../ai-engine/grounding');
+const { buildSalesRecommendations } = require('./sales-insights');
 
 const AGENTS = Object.freeze([
   { key: 'analytics', name: 'وكيل التحليلات', capabilities: ['sales', 'reports', 'top_products'] },
@@ -377,9 +378,10 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
       const data = await store.salesSummary({ days });
       if (Array.isArray(data?.daily) && data.daily.length) {
         const totals = data.totals || {};
+        const insights = buildSalesRecommendations({ ...data, period: { days, label: periodLabel } });
         return {
           summary: `مبيعات ${periodLabel}: ${totals.orders ?? data.daily.length} طلب، الإيراد ${totals.revenue ?? 'غير متاح'} ${data.currency || ''}. المصدر: ${data.source || 'جسر المتجر'}.`,
-          data: { ...data, period: { days, label: periodLabel } },
+          data: { ...data, period: { days, label: periodLabel }, recommendations: insights.recommendations, recommendationBlocks: insights.blocked },
           source: data.source || 'جسر المتجر'
         };
       }
