@@ -269,7 +269,7 @@ const CAPABILITIES = [
     approval: true,
     inputs: {
       orderId: { type: 'integer', required: true, min: 1 },
-      status: { type: 'enum', values: ['pending', 'processing', 'completed', 'canceled', 'returned', 'failed'] }
+      status: { type: 'enum', required: true, values: ['pending', 'processing', 'completed', 'canceled', 'returned', 'failed'] }
     },
     plan: ['قراءة الطلب', 'طلب موافقة إدارية', 'تحديث الحالة', 'التحقق من الحالة الجديدة'],
     verify: (result) => Boolean(result && result.updated === true && result.status),

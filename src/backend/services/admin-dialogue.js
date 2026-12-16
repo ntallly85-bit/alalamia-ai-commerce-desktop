@@ -75,6 +75,12 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     if (/(?:واتساب|whatsapp)/.test(n)) return 'whatsapp';
     return null;
   }
+  function orderStatus(text) {
+    const n = normalizeText(text);
+    return /مكتمل|completed/.test(n) ? 'completed' : /معالجه|processing/.test(n) ? 'processing'
+      : /ملغي|ملغى|الغاء|canceled|cancelled/.test(n) ? 'canceled' : /مرتجع|returned/.test(n) ? 'returned'
+        : /فشل|failed/.test(n) ? 'failed' : /معلق|pending/.test(n) ? 'pending' : null;
+  }
   function messageConversation(text) {
     const match = normalizeText(text).match(/(?:محادثه|محادثة|conversation)\s*(?:رقم|#)?\s*(\d+)/);
     return match ? Number(match[1]) : null;
@@ -170,9 +176,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     if (/(?:ارشف|احذف|اخف|اوقف).*(?:المنتج|منتج)/.test(n)) return action('store.products.archive', id ? { id } : {}, raw);
     if (/(?:غير|حدث|عدل).*(?:حاله|وضع).*(?:طلب)/.test(n)) {
       const order = n.match(/(?:الطلب|طلب)\s*(?:رقم|#)?\s*(\d+)/);
-      const status = /مكتمل|completed/.test(n) ? 'completed' : /معالجه|processing/.test(n) ? 'processing'
-        : /ملغي|الغاء|canceled/.test(n) ? 'canceled' : /مرتجع|returned/.test(n) ? 'returned'
-          : /فشل|failed/.test(n) ? 'failed' : /معلق|pending/.test(n) ? 'pending' : null;
+      const status = orderStatus(raw);
       return action('store.orders.update_status', { ...(order ? { orderId: Number(order[1]) } : {}), ...(status ? { status } : {}) }, raw);
     }
     if (/(?:حاله|تتبع|تفاصيل).*(?:الطلب|طلب)|(?:الطلب|طلب)\s+(?:رقم|#)/.test(n)) {
@@ -269,6 +273,10 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       else if (field === 'id' && /products/.test(a.capability)) a.productName = String(text).replace(/^(?:لا[،, ]+)?(?:اقصد|أقصد|قصدي)\s*/, '').trim();
     } else if (field === 'text') a.params.text = body(text) || String(text).replace(/^(?:لا[،, ]+)?(?:اقصد|أقصد|قصدي)\s*/, '').trim();
     else if (['unitPrice', 'currentStock'].includes(field) && numeric) a.params[field] = Number(numeric[0]);
+    else if (field === 'status' && a.capability === 'store.orders.update_status') {
+      const status = orderStatus(text);
+      if (status) a.params.status = status;
+    }
     else if (field === 'query') a.params.query = String(text).trim();
     else if (field === 'value') {
       const valueField = /سعر/.test(n) ? 'unitPrice' : /مخزون|كميه/.test(n) ? 'currentStock' : null;

@@ -798,3 +798,32 @@ test('goal with an explicit period in preview drafts without reading or executin
   assert.deepEqual(f.calls.lowStock, []);
   assert.equal(f.db.get('SELECT COUNT(*) AS n FROM ai_commands').n, 0);
 });
+
+test('order status clarification persists and never creates an approval with a missing status', async (t) => {
+  const updates = [];
+  const f = await setup(t, { updateOrderStatus: async (params) => { updates.push(params); return { updated: true, status: params.status }; } });
+  const first = await f.send('غير حالة الطلب ٧', { sessionId: 'order-status' });
+  assertPending(first);
+  assert.equal(first.dialogue.pending.field, 'status');
+  assert.equal(f.commandCenter.approvals().length, 0);
+  assertPending(await f.send('حالة مجهولة', { sessionId: 'order-status' }));
+  const restored = createAdminDialogue({ ...f.options, dialogueStore: createDialogueStore({ db: f.db }) });
+  const pending = await restored.send({ text: 'مكتمل', employeeId: 1, sessionId: 'order-status' });
+  assert.equal(pending.status, 'awaiting_approval');
+  assert.deepEqual(pending.result.params, { orderId: 7, status: 'completed' });
+  assert.deepEqual(updates, []);
+  const result = await f.commandCenter.approve(pending.id, 2);
+  assert.equal(result.state, 'completed_verified');
+  assert.deepEqual(updates, [{ orderId: 7, status: 'completed' }]);
+});
+
+test('order status clarification keeps dependent plan tasks and capability validation rejects missing status', async (t) => {
+  const f = await setup(t);
+  assert.throws(() => f.capabilities.plan('store.orders.update_status', { orderId: 7 }), /status/);
+  assertPending(await f.send('غير حالة الطلب 7 ثم اعرض طلبات اليوم'));
+  const plan = planOf(await f.send('قيد المعالجة'));
+  assert.equal(plan.tasks[0].params.status, 'processing');
+  assert.equal(plan.tasks[1].capability, 'store.orders.today');
+  assert.deepEqual(plan.tasks[1].dependsOn, [plan.tasks[0].id]);
+  assert.equal(f.commandCenter.approvals().length, 0);
+});
