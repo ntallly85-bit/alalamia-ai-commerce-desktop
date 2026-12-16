@@ -47,6 +47,18 @@ test('database seeds admin and persists settings', async () => {
   db2.close();
 });
 
+test('database flushes a mutation at the end of the event loop', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-db-flush-'));
+  const db = await new Database(dir).init();
+  db.setSetting('flush.without.manual.call', 'saved');
+  await new Promise((resolve) => setImmediate(resolve));
+  db.close();
+
+  const db2 = await new Database(dir).init();
+  assert.equal(db2.getSetting('flush.without.manual.call'), 'saved');
+  db2.close();
+});
+
 test('database applies numbered migrations once', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-migrations-'));
   const db = await new Database(dir).init();

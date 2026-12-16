@@ -450,6 +450,7 @@ class Database {
     this.db = null;
     this.dirty = false;
     this.flushTimer = null;
+    this.flushSoonTimer = null;
     this.flushIntervalMs = 1500;
   }
 
@@ -504,7 +505,7 @@ class Database {
 
   run(sql, params = []) {
     this.ensure().run(sql, sanitizeParams(params));
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -533,7 +534,7 @@ class Database {
 
   exec(sql) {
     this.ensure().exec(sql);
-    this.dirty = true;
+    this.markDirty();
   }
 
   lastId() {
@@ -546,7 +547,7 @@ class Database {
     try {
       const result = fn();
       this.ensure().run('COMMIT');
-      this.dirty = true;
+      this.markDirty();
       return result;
     } catch (error) {
       this.ensure().run('ROLLBACK');
@@ -567,6 +568,16 @@ class Database {
     return row ? row.value : fallback;
   }
 
+  markDirty() {
+    this.dirty = true;
+    if (this.flushSoonTimer) return;
+    this.flushSoonTimer = setTimeout(() => {
+      this.flushSoonTimer = null;
+      this.flush();
+    }, 0);
+    this.flushSoonTimer.unref?.();
+  }
+
   flush() {
     if (!this.db || !this.dirty) return;
     const data = Buffer.from(this.db.export());
@@ -578,6 +589,8 @@ class Database {
 
   close() {
     if (this.flushTimer) clearInterval(this.flushTimer);
+    if (this.flushSoonTimer) clearTimeout(this.flushSoonTimer);
+    this.flushSoonTimer = null;
     this.flush();
     if (this.db) this.db.close();
     this.db = null;
