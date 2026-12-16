@@ -94,3 +94,17 @@ test('approval-required task never enters Queue before approval', async () => {
     assert.equal(f.scheduler.tick().results[0].status, 'queued');
   } finally { f.close(); }
 });
+
+test('IANA timezone converts local daily time and handles DST gap/repeated hour', async () => {
+  const f = await fixture();
+  try {
+    const riyadh = f.scheduler.save({ name: 'riyadh', jobType: 'mock', scheduleKind: 'daily', timeOfDay: '14:00', timezone: 'Asia/Riyadh' });
+    assert.equal(new Date(riyadh.nextRunAt).getUTCHours(), 11);
+    const dst = createScheduler({ db: f.db, execution: f.execution, clock: () => new Date('2026-03-07T12:00:00.000Z'), workerId: 'dst-worker' });
+    const gap = dst.save({ name: 'dst-gap', jobType: 'mock', scheduleKind: 'daily', timeOfDay: '02:30', timezone: 'America/New_York' });
+    assert.equal(gap.nextRunAt, '2026-03-08T07:00:00.000Z');
+    const repeated = createScheduler({ db: f.db, execution: f.execution, clock: () => new Date('2026-10-31T12:00:00.000Z'), workerId: 'repeat-worker' });
+    const fall = repeated.save({ name: 'dst-repeat', jobType: 'daily', scheduleKind: 'daily', timeOfDay: '01:30', timezone: 'America/New_York' });
+    assert.equal(fall.nextRunAt, '2026-11-01T05:30:00.000Z');
+  } finally { f.close(); }
+});

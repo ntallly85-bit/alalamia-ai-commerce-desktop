@@ -102,8 +102,9 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
+  execution.register('admin.command', async (payload) => commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true }));
   const dialogueStore = createDialogueStore({ db });
-  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore });
+  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);

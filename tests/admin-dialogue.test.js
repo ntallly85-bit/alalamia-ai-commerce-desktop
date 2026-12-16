@@ -15,6 +15,8 @@ const { createCapabilitiesService } = require('../src/backend/services/capabilit
 const { createCommandCenter } = require('../src/backend/services/command-center');
 const { createAutomationCenter } = require('../src/backend/services/automation-center');
 const { createAdminDialogue } = require('../src/backend/services/admin-dialogue');
+const { createExecutionEngine } = require('../src/backend/services/execution-engine');
+const { createScheduler } = require('../src/backend/services/scheduler');
 const { createDialogueStore } = require('../src/ai-engine/dialogue');
 
 async function setup(t, overrides = {}) {
@@ -54,11 +56,13 @@ async function setup(t, overrides = {}) {
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
+  const execution = overrides.scheduler ? createExecutionEngine({ db, handlers: {} }) : null;
+  const scheduler = overrides.scheduler ? createScheduler({ db, execution, clock: () => new Date('2026-12-16T10:00:00.000Z'), workerId: 'dialogue-test-worker' }) : null;
   const dialogueStore = createDialogueStore({ db });
-  const options = { db, commandCenter, capabilities, admin, store, messaging, dialogueStore };
+  const options = { db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler };
   const dialogue = createAdminDialogue(options);
   const send = (text, more = {}) => dialogue.send({ text, employeeId: 1, ...more });
-  return { db, dir, calls, options, dialogue, dialogueStore, send, commandCenter, capabilities, deviceId, automation };
+  return { db, dir, calls, options, dialogue, dialogueStore, send, commandCenter, capabilities, deviceId, automation, scheduler };
 }
 
 function assertPending(response) {
@@ -775,6 +779,18 @@ test('scheduled task clarification replaces an unknown action while retaining it
   assert.equal(created.state, 'completed_verified');
   assert.equal(f.automation.list()[0].timeOfDay, '14:35');
   assert.equal(f.automation.list()[0].commandText, 'اعرض طلبات اليوم');
+});
+
+test('admin dialogue creates a durable Scheduler task when Scheduler is available', async (t) => {
+  const f = await setup(t, { scheduler: true });
+  const created = await f.send('أنشئ مهمة لمراجعة الطلبات كل يوم الساعة ١٤');
+  assert.equal(created.state, 'completed_verified');
+  const tasks = f.scheduler.list();
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].jobType, 'admin.command');
+  assert.equal(tasks[0].scheduleKind, 'daily');
+  assert.equal(tasks[0].timeOfDay, '14:00');
+  assert.equal(f.automation.list().length, 0);
 });
 
 test('goal with an explicit period reads the requested facts and drafts without asking again', async (t) => {

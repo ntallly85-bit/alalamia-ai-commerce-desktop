@@ -13,7 +13,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const stamp = () => new Date().toISOString();
 const digits = (text) => normalizeDigits(String(text || ''));
 
-function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore } = {}) {
+function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler } = {}) {
   if (!commandCenter || !capabilities) throw new Error('Admin dialogue requires commandCenter and capabilities');
   const contexts = dialogueStore || createDialogueStore({ db });
   // admin/store/messaging stay behind the registered read/execute paths. No customer dialogue is read.
@@ -478,6 +478,22 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       return answer(state, 'طلب المهمة المجدولة محفوظ كمناقشة فقط؛ لم أنشئ مهمة ولم أغيّر جدول التنفيذ.', 'planned');
     }
     try {
+      if (scheduler) {
+        const task = scheduler.save({
+          name: commandCenter.prepareTask(text).commandText,
+          taskType: prepared.schedule.taskType,
+          jobType: 'admin.command',
+          payload: { text: prepared.schedule.commandText || prepared.commandText, employeeId: Number(state.owner) },
+          scheduleKind: prepared.schedule.scheduleKind,
+          runAt: prepared.schedule.runAt,
+          intervalMinutes: prepared.schedule.intervalMinutes,
+          timeOfDay: prepared.schedule.timeOfDay,
+          timezone: 'UTC'
+        }, Number(state.owner));
+        state.pending = null;
+        const message = `تم إنشاء المهمة المجدولة «${task.name}». الموعد القادم: ${task.nextRunAt || 'بانتظار الموافقة'}.`;
+        return { id: null, status: 'completed_verified', state: 'completed_verified', result: { message, data: { task } }, plan: [], agent: null, reply: message, dialogue: dialogue(state) };
+      }
       const result = await commandCenter.submit({ text: digits(text), employeeId: Number(state.owner), execute: true });
       state.pending = null;
       return { ...result, reply: replyFor(result), dialogue: dialogue(state) };

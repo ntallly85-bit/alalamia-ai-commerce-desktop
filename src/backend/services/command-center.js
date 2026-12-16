@@ -692,7 +692,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
   function taskCommandKind(text) {
     const n = normalizeArabic(text);
     const hasTaskWord = /(مهمه|مهمة|مهام|تذكير)/.test(n);
-    const hasSchedule = /(كل يوم|يوميا|كل صباح|كل مساء|كل اسبوع|اسبوعيا|كل شهر|شهريا|كل ساعه|ساعيا|كل \d+ دقيق|بعد \d+|الساعه \d+)/.test(n);
+    const hasSchedule = /(كل يوم|يوميا|كل صباح|كل مساء|كل اسبوع|اسبوعيا|كل شهر|شهريا|كل ساعه|ساعيا|يوم الجمعه|يوم الجمعة|كل الجمعه|كل الجمعة|كل \d+ دقيق|بعد \d+|الساعه \d+)/.test(n);
     const hasCreateVerb = /(انشي|انشئ|أنشئ|اضف|أضف|اعمل|سجل|راقب|ذكرني|ارسل تقرير|أرسل تقرير)/.test(n);
     if (hasTaskWord && /(اوقف|أوقف|علق|عطل|ايقاف)/.test(n)) return 'pause';
     if (hasTaskWord && /(استينف|استئنف|استأنف|استانف|شغل|فعل|اعد تشغيل|أعد تشغيل)/.test(n)) return 'resume';
@@ -716,6 +716,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
       timeOfDay = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
     }
     if (/(كل يوم|يوميا|كل صباح|كل مساء|كل مساء|يومي)/.test(n)) return { scheduleKind: 'daily', timeOfDay, taskType: 'recurring' };
+    if (/(يوم الجمعه|يوم الجمعة|كل الجمعه|كل الجمعة)/.test(n)) return { scheduleKind: 'weekly', dayOfWeek: 5, timeOfDay, taskType: 'recurring' };
     if (/(كل اسبوع|اسبوعيا|أسبوعيا)/.test(n)) return { scheduleKind: 'interval', intervalMinutes: 10080, taskType: 'recurring' };
     if (/(كل شهر|شهريا|شهريا)/.test(n)) return { scheduleKind: 'interval', intervalMinutes: 43200, taskType: 'recurring' };
     if (/(كل ساعه|ساعيا|كل ساعة)/.test(n)) return { scheduleKind: 'interval', intervalMinutes: 60, taskType: 'recurring' };
@@ -756,7 +757,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     const hasAction = /طلبات|اوردر|مخزون|نفاد|نفد|مبيعات|ايراد|تقرير|رسائل|عملاء|هاتف|جهاز|بطاريه/.test(actionText)
       || (String(text).search(/[:：](?!\d)/) >= 0 && !['unsupported', 'needs_clarification'].includes(intent.type));
     if (!hasAction || ['unsupported', 'needs_clarification'].includes(intent.type)) return { field: 'action', question: 'ما الإجراء الذي تريد تنفيذه في المهمة: مراجعة الطلبات أم المبيعات أم المخزون؟' };
-    if (!/(?:كل يوم|يوميا|كل صباح|كل مساء|يومي|كل اسبوع|اسبوعيا|كل شهر|شهريا|كل ساعه|ساعيا|كل\s*\d+\s*دقيق|(?:بعد|خلال)\s*\d+\s*(?:دقيق|ساع))/.test(normalized)) {
+    if (!/(?:كل يوم|يوميا|كل صباح|كل مساء|يومي|كل اسبوع|اسبوعيا|كل شهر|شهريا|كل ساعه|ساعيا|يوم الجمعه|يوم الجمعة|كل الجمعه|كل الجمعة|كل\s*\d+\s*دقيق|(?:بعد|خلال)\s*\d+\s*(?:دقيق|ساع))/.test(normalized)) {
       return { field: 'schedule', question: 'متى تريد تشغيل المهمة: كل يوم أم كل ساعة أم بعد عدد محدد من الدقائق؟' };
     }
     return { commandText, schedule: scheduleFromText(text) };

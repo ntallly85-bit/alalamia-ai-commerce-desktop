@@ -271,16 +271,26 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/ai\/chat\/reset$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.reset(employee.id, dialogueSession(body.sessionId)));
   route('PATCH', /^\/api\/ai\/chat\/plan$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.editPlan({ planId: body.planId, action: body.action, taskId: body.taskId, text: body.text, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
   route('POST', /^\/api\/ai\/chat\/plan\/execute$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.executePlan({ planId: body.planId, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
-  route('GET', /^\/api\/ai\/tasks$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.automation.list({ status: query.status || null }) }));
+  const scheduledTaskOrNull = (id) => { try { return services.scheduler?.get(Number(id)) || null; } catch { return null; } };
+  const adminTasks = (status) => {
+    const legacy = services.automation.list({ status: status || null });
+    const scheduled = (services.scheduler?.list(200) || []).filter((item) => !status || item.status === status);
+    return [...legacy, ...scheduled];
+  };
+  const taskAction = (id, action, employeeId) => {
+    if (scheduledTaskOrNull(id)) return services.scheduler[action](Number(id));
+    return services.automation[action](Number(id), employeeId);
+  };
+  route('GET', /^\/api\/ai\/tasks$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: adminTasks(query.status || null) }));
   route('POST', /^\/api\/ai\/tasks$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.automation.save(body, employee.id));
-  route('GET', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_VIEW, ({ params }) => services.automation.get(Number(params[0])));
+  route('GET', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_VIEW, ({ params }) => scheduledTaskOrNull(params[0]) || services.automation.get(Number(params[0])));
   route('PATCH', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.automation.save({ ...body, id: Number(params[0]) }, employee.id));
-  route('DELETE', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.automation.remove(Number(params[0])));
-  route('POST', /^\/api\/ai\/tasks\/(\d+)\/run$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.run(Number(params[0]), employee.id));
-  route('POST', /^\/api\/ai\/tasks\/(\d+)\/pause$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.pause(Number(params[0]), employee.id));
-  route('POST', /^\/api\/ai\/tasks\/(\d+)\/resume$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.resume(Number(params[0]), employee.id));
-  route('POST', /^\/api\/ai\/tasks\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.automation.cancel(Number(params[0]), employee.id));
-  route('GET', /^\/api\/ai\/tasks\/(\d+)\/history$/, PERMISSIONS.AI_VIEW, ({ params, query }) => services.automation.history(Number(params[0]), Number(query.limit) || 50));
+  route('DELETE', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => scheduledTaskOrNull(params[0]) ? services.scheduler.cancel(Number(params[0])) : services.automation.remove(Number(params[0])));
+  route('POST', /^\/api\/ai\/tasks\/(\d+)\/run$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => scheduledTaskOrNull(params[0]) ? services.scheduler.runNow(Number(params[0])) : services.automation.run(Number(params[0]), employee.id));
+  route('POST', /^\/api\/ai\/tasks\/(\d+)\/pause$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => taskAction(params[0], 'pause', employee.id));
+  route('POST', /^\/api\/ai\/tasks\/(\d+)\/resume$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => taskAction(params[0], 'resume', employee.id));
+  route('POST', /^\/api\/ai\/tasks\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => taskAction(params[0], 'cancel', employee.id));
+  route('GET', /^\/api\/ai\/tasks\/(\d+)\/history$/, PERMISSIONS.AI_VIEW, ({ params, query }) => scheduledTaskOrNull(params[0]) ? services.scheduler.history(Number(params[0]), Number(query.limit) || 50) : services.automation.history(Number(params[0]), Number(query.limit) || 50));
   route('GET', /^\/api\/ai\/automations$/, PERMISSIONS.AI_VIEW, () => ({ items: services.automation.list() }));
   route('POST', /^\/api\/ai\/automations$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.automation.save(body, employee.id));
   route('PATCH', /^\/api\/ai\/automations\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.automation.save({ ...body, id: Number(params[0]) }, employee.id));

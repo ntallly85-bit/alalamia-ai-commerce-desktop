@@ -10,6 +10,32 @@ const STATUSES = new Set(['active', 'paused', 'cancelled', 'completed', 'awaitin
 function json(value, fallback = {}) { try { return value ? JSON.parse(value) : fallback; } catch { return fallback; } }
 function iso(value) { const d = new Date(value); if (Number.isNaN(d.getTime())) throw badRequest('وقت التنفيذ غير صالح'); return d.toISOString(); }
 function clamp(n, min, max) { return Math.max(min, Math.min(max, Number(n) || min)); }
+function timezoneParts(date, timezone) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+  return Object.fromEntries(parts.filter((part) => part.type !== 'literal').map((part) => [part.type, Number(part.value)]));
+}
+function validTimezone(timezone) { try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(); return true; } catch { return false; } }
+function addUtcDays(date, days) { const copy = new Date(date); copy.setUTCDate(copy.getUTCDate() + days); return copy; }
+function zonedCandidates(local, timezone) {
+  const naive = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
+  const matches = [];
+  for (let offset = -36 * 60; offset <= 36 * 60; offset += 15) {
+    const candidate = new Date(naive + offset * 60000);
+    const parts = timezoneParts(candidate, timezone);
+    if (parts.year === local.year && parts.month === local.month && parts.day === local.day && parts.hour === local.hour && parts.minute === local.minute) matches.push(candidate);
+  }
+  return matches.sort((a, b) => a - b);
+}
+function resolveZoned(local, timezone) {
+  for (let minute = 0; minute <= 180; minute += 1) {
+    const naive = new Date(Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute) + minute * 60000);
+    const shifted = { year: naive.getUTCFullYear(), month: naive.getUTCMonth() + 1, day: naive.getUTCDate(), hour: naive.getUTCHours(), minute: naive.getUTCMinutes() };
+    const candidates = zonedCandidates(shifted, timezone);
+    if (candidates.length) return candidates[0];
+  }
+  throw badRequest('تعذر حساب الموعد في المنطقة الزمنية المحددة');
+}
+function localDateAt(parts, hour, minute) { return { year: parts.year, month: parts.month, day: parts.day, hour, minute }; }
 
 function createScheduler({ db, execution, logs, workerId = crypto.randomUUID(), clock = () => new Date() } = {}) {
   if (!db || !execution) throw new Error('Scheduler requires db and execution engine');
@@ -18,12 +44,30 @@ function createScheduler({ db, execution, logs, workerId = crypto.randomUUID(), 
 
   function nextAt(task, from) {
     const base = new Date(from || clock());
+    const timezone = task.timezone || 'UTC';
+    if (!validTimezone(timezone)) throw badRequest(`المنطقة الزمنية غير مدعومة: ${timezone}`);
     if (task.scheduleKind === 'once') return task.runAt || base.toISOString();
     if (task.scheduleKind === 'after') return new Date(base.getTime() + clamp(task.intervalMinutes, 1, 525600) * 60000).toISOString();
     if (task.scheduleKind === 'interval' || task.scheduleKind === 'reminder' || task.scheduleKind === 'campaign') return new Date(base.getTime() + clamp(task.intervalMinutes, 1, 525600) * 60000).toISOString();
-    if (task.scheduleKind === 'daily') { const d = new Date(base); const [h, m] = String(task.timeOfDay || '09:00').split(':').map(Number); d.setUTCHours(h, m, 0, 0); if (d <= base) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString(); }
-    if (task.scheduleKind === 'weekly') { const d = new Date(base); const target = clamp(task.dayOfWeek, 0, 6); const delta = (target - d.getUTCDay() + 7) % 7; d.setUTCDate(d.getUTCDate() + delta); const [h, m] = String(task.timeOfDay || '09:00').split(':').map(Number); d.setUTCHours(h, m, 0, 0); if (d <= base) d.setUTCDate(d.getUTCDate() + 7); return d.toISOString(); }
-    if (task.scheduleKind === 'monthly') { const d = new Date(base); const day = clamp(task.dayOfMonth, 1, 31); d.setUTCDate(day); const [h, m] = String(task.timeOfDay || '09:00').split(':').map(Number); d.setUTCHours(h, m, 0, 0); if (d <= base) { d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate())); } return d.toISOString(); }
+    const local = timezoneParts(base, timezone);
+    const [hour, minute] = String(task.timeOfDay || '09:00').split(':').map(Number);
+    if (task.scheduleKind === 'daily') {
+      for (let day = 0; day <= 370; day += 1) {
+        const date = addUtcDays(new Date(Date.UTC(local.year, local.month - 1, local.day)), day);
+        const candidate = resolveZoned(localDateAt({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() }, hour, minute), timezone);
+        if (candidate > base) return candidate.toISOString();
+      }
+    }
+    if (task.scheduleKind === 'weekly' || task.scheduleKind === 'monthly') {
+      const target = task.scheduleKind === 'weekly' ? clamp(task.dayOfWeek, 0, 6) : clamp(task.dayOfMonth, 1, 31);
+      for (let day = 0; day <= 370; day += 1) {
+        const date = addUtcDays(new Date(Date.UTC(local.year, local.month - 1, local.day)), day);
+        const matches = task.scheduleKind === 'weekly' ? date.getUTCDay() === target : date.getUTCDate() === target;
+        if (!matches) continue;
+        const candidate = resolveZoned(localDateAt({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() }, hour, minute), timezone);
+        if (candidate > base) return candidate.toISOString();
+      }
+    }
     return null;
   }
 
@@ -49,7 +93,9 @@ function createScheduler({ db, execution, logs, workerId = crypto.randomUUID(), 
     const approvalRequired = input.approvalRequired === undefined ? !!existing?.approvalRequired : !!input.approvalRequired;
     const approvalStatus = approvalRequired ? String(input.approvalStatus || existing?.approvalStatus || 'pending') : 'not_required';
     const payload = input.payload === undefined ? (existing?.payload || {}) : input.payload;
-    return { name, taskType: String(input.taskType || existing?.taskType || 'task'), jobType, payload: JSON.stringify(payload || {}), scheduleKind, runAt: runAt ? iso(runAt) : null, intervalMinutes: clamp(input.intervalMinutes ?? existing?.intervalMinutes, 1, 525600), timeOfDay, dayOfWeek: input.dayOfWeek ?? existing?.dayOfWeek ?? null, dayOfMonth: input.dayOfMonth ?? existing?.dayOfMonth ?? null, timezone: String(input.timezone || existing?.timezone || 'UTC'), status: approvalRequired && approvalStatus !== 'approved' ? 'awaiting_approval' : status, approvalRequired, approvalStatus, missedPolicy: String(input.missedPolicy || existing?.missedPolicy || 'skip_missed') };
+    const timezone = String(input.timezone || existing?.timezone || 'UTC');
+    if (!validTimezone(timezone)) throw badRequest(`المنطقة الزمنية غير مدعومة: ${timezone}`);
+    return { name, taskType: String(input.taskType || existing?.taskType || 'task'), jobType, payload: JSON.stringify(payload || {}), scheduleKind, runAt: runAt ? iso(runAt) : null, intervalMinutes: clamp(input.intervalMinutes ?? existing?.intervalMinutes, 1, 525600), timeOfDay, dayOfWeek: input.dayOfWeek ?? existing?.dayOfWeek ?? null, dayOfMonth: input.dayOfMonth ?? existing?.dayOfMonth ?? null, timezone, status: approvalRequired && approvalStatus !== 'approved' ? 'awaiting_approval' : status, approvalRequired, approvalStatus, missedPolicy: String(input.missedPolicy || existing?.missedPolicy || 'skip_missed') };
   }
 
   function save(input, employeeId) {
