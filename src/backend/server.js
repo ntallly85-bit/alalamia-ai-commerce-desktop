@@ -177,7 +177,9 @@ function createApiServer({ config, db, services, logs, events }) {
     return services.messaging.resetSimulatorConversation(conversation.id);
   });
 
-  route('GET', /^\/api\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.messaging.listCustomers({ q: query.q, limit: query.limit || 100, offset: query.offset || 0 }));
+  route('GET', /^\/api\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => query.segment
+    ? services.messaging.segmentCustomers({ segment: query.segment, days: query.days, limit: query.limit })
+    : services.messaging.listCustomers({ q: query.q, limit: query.limit || 100, offset: query.offset || 0 }));
   route('GET', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.messaging.getCustomer(Number(params[0])));
   route('PATCH', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params, body }) => services.messaging.updateCustomer(Number(params[0]), body));
 

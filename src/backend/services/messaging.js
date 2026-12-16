@@ -269,6 +269,39 @@ function createMessagingService({ db, logs, events, channels, sync }) {
     return { ...customer, conversations };
   }
 
+  function segmentCustomers({ segment = 'active', days = 30, limit = 100 } = {}) {
+    const allowed = new Set(['active', 'inactive', 'new', 'unreplied', 'all']);
+    const selected = allowed.has(segment) ? segment : 'active';
+    const windowDays = Math.min(365, Math.max(1, Number(days) || 30));
+    const max = Math.min(500, Math.max(1, Number(limit) || 100));
+    const since = new Date(Date.now() - windowDays * 86400000).toISOString();
+    const lastActivity = '(SELECT MAX(last_message_at) FROM conversations WHERE customer_id = c.id)';
+    const latestRole = `(SELECT role FROM messages m JOIN conversations cx ON cx.id = m.conversation_id
+      WHERE cx.customer_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1)`;
+    const conditions = {
+      active: `${lastActivity} >= ?`,
+      inactive: `(${lastActivity} IS NULL OR ${lastActivity} < ?)`,
+      new: 'c.created_at >= ?',
+      unreplied: `${latestRole} = 'user'`,
+      all: '1 = 1'
+    };
+    const params = selected === 'unreplied' || selected === 'all' ? [] : [since];
+    const rows = db.all(`SELECT c.id, c.name, c.phone, c.channel_id, c.created_at,
+      ${lastActivity} AS last_activity,
+      (SELECT COUNT(*) FROM conversations WHERE customer_id = c.id) AS conversations_count
+      FROM customers c WHERE ${conditions[selected]}
+      ORDER BY last_activity DESC, c.updated_at DESC LIMIT ?`, [...params, max]);
+    return {
+      segment: selected,
+      days: windowDays,
+      since: selected === 'unreplied' || selected === 'all' ? null : since,
+      source: 'قاعدة بيانات التطبيق',
+      criteria: selected === 'active' ? 'آخر نشاط داخل الفترة' : selected === 'inactive' ? 'لا نشاط أو آخر نشاط خارج الفترة' : selected === 'new' ? 'تاريخ إنشاء العميل داخل الفترة' : selected === 'unreplied' ? 'آخر رسالة من العميل دون رد' : 'كل العملاء',
+      total: rows.length,
+      items: rows.map((row) => ({ id: row.id, name: row.name, phone: row.phone, channelId: row.channel_id, createdAt: row.created_at, lastActivity: row.last_activity, conversationsCount: row.conversations_count }))
+    };
+  }
+
   function updateCustomer(id, patch) {
     const customer = db.get('SELECT * FROM customers WHERE id = ?', [id]);
     if (!customer) throw notFound('العميل غير موجود');
@@ -298,7 +331,7 @@ function createMessagingService({ db, logs, events, channels, sync }) {
 
   return {
     upsertCustomer, findOrCreateConversation, addMessage, listConversations, getConversation,
-    assign, setStatus, setAiEnabled, handoff, inbound, listCustomers, getCustomer, updateCustomer, stats,
+    assign, setStatus, setAiEnabled, handoff, inbound, listCustomers, segmentCustomers, getCustomer, updateCustomer, stats,
     createSimulatorConversation, simulatorConversation, listSimulatorConversations, resetSimulatorConversation, isSimulatorConversation
   };
 }

@@ -13,6 +13,7 @@
 - تحليل رسائل النص وربط `phone_number_id` و`providerMessageId` بالمحادثة.
 - منع تكرار الحدث عند إعادة استخدام `providerMessageId` نفسه قبل إنشاء رسالة أو تشغيل رد AI.
 - إرسال Cloud يحد النص إلى 4096 حرفًا ويعيد provider message ID.
+- تصنيف العملاء محليًا للقراءة فقط عبر `GET /api/customers?segment=active|inactive|new|unreplied|all`، اعتمادًا على قاعدة بيانات المحادثات والرسائل مع فترة ومعيار ومصدر واضحين.
 - WhatsApp Web والحملات الجماعية محجوبان بموافقة صريحة.
 
 ## غير منفذ
