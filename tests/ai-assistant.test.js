@@ -163,12 +163,12 @@ function createDbShim() {
 const silentLogs = { info() {}, warn() {}, error() {} };
 const silentEvents = { emit() {} };
 
-async function createHarness({ ollamaPort, aiConfig = {}, prompt } = {}) {
+async function createHarness({ ollamaPort, aiConfig = {}, prompt, logs = silentLogs } = {}) {
   const bridge = createFakeBridge();
   const bridgePort = await listen(bridge.server);
   const db = createDbShim();
   const key = crypto.randomBytes(32);
-  const realAdmin = createAdminService({ db, config: {}, key, logs: silentLogs, events: silentEvents });
+  const realAdmin = createAdminService({ db, config: {}, key, logs, events: silentEvents });
   realAdmin.updateConnectionSettings({
     baseUrl: `http://127.0.0.1:${bridgePort}/bridge.php`,
     keyId: 'windows-1',
@@ -185,9 +185,9 @@ async function createHarness({ ollamaPort, aiConfig = {}, prompt } = {}) {
   });
   const bridgeClient = new BridgeClient({
     getConfig: () => ({ ...realAdmin.getConnectionSettings(), secret: realAdmin.getStoreSecret() }),
-    logs: silentLogs
+    logs
   });
-  const store = createStoreService({ bridge: bridgeClient, admin: realAdmin, db, logs: silentLogs, config: {} });
+  const store = createStoreService({ bridge: bridgeClient, admin: realAdmin, db, logs, config: {} });
   const history = [];
   const messagingCalls = { handoff: 0, messages: 0 };
   const messaging = {
@@ -199,7 +199,7 @@ async function createHarness({ ollamaPort, aiConfig = {}, prompt } = {}) {
     admin,
     messaging,
     store,
-    logs: silentLogs,
+    logs,
     config: { ai: { maxIterations: 2, maxContextMessages: 10, temperature: 0, verifyPrices: true, ...aiConfig } },
     commandCenter: { agents: () => [] }
   });
@@ -217,6 +217,25 @@ test('price question returns the real product price and currency', async (t) => 
   assert.match(reply.text, /شوكو رويال/);
   assert.equal(reply.provider, 'Ollama');
   assert.ok(reply.grounded);
+});
+
+test('agent trace records safe execution metrics without message or secret contents', async (t) => {
+  const entries = [];
+  const logs = { info: (source, message, meta) => entries.push({ level: 'info', source, message, meta }), warn() {}, error() {} };
+  const ollama = createFakeOllama(() => ({ content: 'سعر شوكو رويال 200جرام هو YER3,500.' }));
+  const ollamaPort = await listen(ollama.server);
+  const h = await createHarness({ ollamaPort, logs });
+  t.after(() => { ollama.server.close(); h.close(); });
+
+  await h.agent.generateReply(1, 'كم سعر الشوكو؟ token=do-not-store');
+  const trace = entries.find((entry) => entry.source === 'ai_trace');
+  assert.ok(trace);
+  assert.equal(trace.meta.status, 'success');
+  assert.equal(trace.meta.messageCount, 0);
+  assert.ok(trace.meta.toolCalls >= 1);
+  assert.ok(trace.meta.durationMs >= 0);
+  assert.equal(JSON.stringify(trace), JSON.stringify(trace).replace('token=do-not-store', '[redacted]'));
+  assert.equal(Object.prototype.hasOwnProperty.call(trace.meta, 'userText'), false);
 });
 
 test('stock question answers from current_stock, not from the model imagination', async (t) => {

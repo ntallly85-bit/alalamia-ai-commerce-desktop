@@ -123,13 +123,19 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     });
   }
 
-  async function generateReply(conversationId, userText, options = {}) {
+  async function generateReplyInternal(conversationId, userText, options = {}) {
     const preview = options.preview === true;
     const conversation = messaging.getConversation(conversationId);
+    const trace = options.trace;
+    if (trace) trace.messageCount = conversation?.messages?.length || 0;
     if (messaging.isSimulatorConversation?.(conversation)) {
       return customerDialogue.reply(conversationId, userText, { preview });
     }
-    const executor = createToolExecutor({ store, messaging, conversationId, readOnly: preview });
+    const baseExecutor = createToolExecutor({ store, messaging, conversationId, readOnly: preview });
+    const executor = async (...args) => {
+      if (trace) trace.toolCalls += 1;
+      return baseExecutor(...args);
+    };
     const grounder = createGrounder({ tools: executor, memory: conversationMemory, readOnly: preview });
 
     let ground = { intent: 'search', products: [], facts: '', directText: null, query: null };
@@ -171,6 +177,7 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
       try {
         let corrected = false;
         for (let iteration = 0; iteration < Math.min(config.ai.maxIterations || 4, 4); iteration += 1) {
+          if (trace) trace.iterations += 1;
           const response = await provider.chat({
             messages: attemptMessages,
             tools: TOOL_DEFINITIONS,
@@ -242,6 +249,46 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     }
 
     return offlineReply({ executor, userText, ground, groundError, provider: 'offline_fallback', warning: lastError?.message, readOnly: preview });
+  }
+
+  async function generateReply(conversationId, userText, options = {}) {
+    const trace = { startedAt: Date.now(), messageCount: 0, toolCalls: 0, iterations: 0, preview: options.preview === true };
+    try {
+      const result = await generateReplyInternal(conversationId, userText, { ...options, trace });
+      trace.status = result?.error ? 'error' : 'success';
+      trace.provider = result?.provider || null;
+      trace.intent = result?.intent || null;
+      trace.responseChars = String(result?.text || '').length;
+      trace.durationMs = Date.now() - trace.startedAt;
+      logs?.info?.('ai_trace', 'تشغيل وكيل خدمة العملاء', {
+        conversationId,
+        status: trace.status,
+        provider: trace.provider,
+        intent: trace.intent,
+        messageCount: trace.messageCount,
+        userChars: String(userText || '').length,
+        responseChars: trace.responseChars,
+        toolCalls: trace.toolCalls,
+        iterations: trace.iterations,
+        durationMs: trace.durationMs,
+        preview: trace.preview
+      });
+      return result;
+    } catch (error) {
+      trace.status = 'error';
+      trace.durationMs = Date.now() - trace.startedAt;
+      logs?.warn?.('ai_trace', 'فشل تشغيل وكيل خدمة العملاء', {
+        conversationId,
+        status: trace.status,
+        messageCount: trace.messageCount,
+        userChars: String(userText || '').length,
+        toolCalls: trace.toolCalls,
+        iterations: trace.iterations,
+        durationMs: trace.durationMs,
+        error: error.message
+      });
+      throw error;
+    }
   }
 
   async function offlineReply({ executor, userText, ground, groundError, provider, warning, readOnly = false }) {
