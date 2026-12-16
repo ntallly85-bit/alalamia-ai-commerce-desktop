@@ -7,7 +7,8 @@ const KINDS = Object.freeze({
   contacts: { table: 'android_contacts', id: 'contactId', columns: ['display_name', 'phone_number', 'normalized_phone', 'contact_updated_at'] },
   messages: { table: 'android_messages', id: 'messageId', columns: ['thread_id', 'address', 'person_name', 'body', 'message_type', 'message_timestamp', 'read_state'] },
   calls: { table: 'android_calls', id: 'callId', columns: ['phone_number', 'person_name', 'call_type', 'duration_seconds', 'call_timestamp'] },
-  notifications: { table: 'android_notifications', id: 'notificationId', columns: ['package_name', 'app_name', 'title', 'text', 'notification_timestamp'] }
+  notifications: { table: 'android_notifications', id: 'notificationId', columns: ['package_name', 'app_name', 'title', 'text', 'notification_timestamp'] },
+  whatsappNotifications: { table: 'android_notifications', id: 'notificationId', columns: ['package_name', 'source', 'sender', 'title', 'text', 'notification_timestamp', 'group_key', 'is_message', 'preview_available', 'fingerprint'], whatsappOnly: true }
 });
 
 function createAndroidDataService({ db, logs, events }) {
@@ -31,14 +32,20 @@ function createAndroidDataService({ db, logs, events }) {
   function ingest(deviceSession, payload = {}) {
     const current = device(deviceSession.deviceId);
     if (current.status !== 'active' || current.approval_status !== 'approved') throw badRequest('الجهاز غير معتمد للمزامنة');
-    const result = { contacts: 0, messages: 0, calls: 0, notifications: 0, duplicates: 0 };
+    const result = { contacts: 0, messages: 0, calls: 0, notifications: 0, whatsappNotifications: 0, duplicates: 0 };
     const timestamp = now();
 
     for (const [kind, spec] of Object.entries(KINDS)) {
       for (const item of listInput(payload[kind], kind)) {
         const sourceId = clean(item?.[spec.id], 180)?.trim();
         if (!sourceId) throw badRequest(`معرّف مصدر مطلوب في ${kind}`);
-        const values = spec.columns.map((column) => clean(item?.[camel(column)] ?? item?.[column]));
+        if (spec.whatsappOnly && !['com.whatsapp', 'com.whatsapp.w4b'].includes(String(item?.packageName || item?.package_name || ''))) {
+          throw badRequest('إشعار WhatsApp يجب أن يأتي من حزمة WhatsApp المسموح بها');
+        }
+        const values = spec.columns.map((column) => {
+          const value = item?.[camel(column)] ?? item?.[column];
+          return ['is_message', 'preview_available'].includes(column) ? (value ? 1 : 0) : clean(value);
+        });
         const exists = db.get(`SELECT id FROM ${spec.table} WHERE device_id = ? AND source_id = ?`, [current.id, sourceId]);
         if (exists) {
           const assignments = spec.columns.map((column) => `${column} = ?`).join(', ');
@@ -63,7 +70,7 @@ function createAndroidDataService({ db, logs, events }) {
     if (kind === 'contacts') return { ...common, name: row.display_name, phone: row.phone_number, normalizedPhone: row.normalized_phone, contactUpdatedAt: row.contact_updated_at };
     if (kind === 'messages') return { ...common, threadId: row.thread_id, address: row.address, personName: row.person_name, body: row.body, type: row.message_type, timestamp: row.message_timestamp, read: row.read_state };
     if (kind === 'calls') return { ...common, phone: row.phone_number, personName: row.person_name, type: row.call_type, durationSeconds: row.duration_seconds, timestamp: row.call_timestamp };
-    return { ...common, packageName: row.package_name, appName: row.app_name, title: row.title, text: row.text, timestamp: row.notification_timestamp };
+    return { ...common, packageName: row.package_name, appName: row.app_name, source: row.source || null, sender: row.sender || null, title: row.title, text: row.text, timestamp: row.notification_timestamp, groupKey: row.group_key || null, isMessage: Boolean(row.is_message), previewAvailable: Boolean(row.preview_available), fingerprint: row.fingerprint || null };
   }
 
   function list(kind, options = {}) {

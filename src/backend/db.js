@@ -446,6 +446,17 @@ const MIGRATIONS = [
     ALTER TABLE android_devices ADD COLUMN whatsapp_accessibility_package TEXT;
     ALTER TABLE android_devices ADD COLUMN whatsapp_accessibility_seen_at TEXT;
   ` }
+  ,{ version: 17, name: 'android-whatsapp-notification-contract', sql: `
+    ALTER TABLE android_notifications ADD COLUMN fingerprint TEXT;
+    ALTER TABLE android_notifications ADD COLUMN source TEXT;
+    ALTER TABLE android_notifications ADD COLUMN sender TEXT;
+    ALTER TABLE android_notifications ADD COLUMN group_key TEXT;
+    ALTER TABLE android_notifications ADD COLUMN is_message INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE android_notifications ADD COLUMN preview_available INTEGER NOT NULL DEFAULT 0;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_android_notifications_fingerprint ON android_notifications(device_id, fingerprint);
+    CREATE INDEX IF NOT EXISTS idx_android_notifications_source ON android_notifications(source, notification_timestamp);
+  ` }
+
 ];
 
 class Database {

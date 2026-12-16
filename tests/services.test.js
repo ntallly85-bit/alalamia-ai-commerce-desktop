@@ -149,6 +149,28 @@ test('Android data ingest rejects oversized batches and upserts chunked uploads'
   db.close();
 });
 
+
+test('WhatsApp notification contract accepts both packages, rejects other apps and deduplicates', async () => {
+  const { db, logs, events } = await setup();
+  const androidData = createAndroidDataService({ db, logs, events });
+  const devices = createDeviceService({ db, logs, events, autoApprove: true });
+  const registered = devices.register({ deviceUuid: 'android-whatsapp-001', deviceName: 'هاتف WhatsApp' });
+  const session = { deviceId: registered.device.id };
+  const item = {
+    notificationId: 'wa-1', fingerprint: 'fp-wa-1', packageName: 'com.whatsapp', source: 'whatsapp',
+    sender: 'عميل', title: 'عميل', text: 'أهلًا', arrivalTime: 1700000000000,
+    groupKey: null, isMessage: true, previewAvailable: true
+  };
+  const business = { ...item, notificationId: 'wab-1', fingerprint: 'fp-wab-1', packageName: 'com.whatsapp.w4b', source: 'whatsapp_business', previewAvailable: false, text: null };
+  assert.equal(androidData.ingest(session, { whatsappNotifications: [item, business] }).whatsappNotifications, 2);
+  assert.equal(androidData.ingest(session, { whatsappNotifications: [item] }).duplicates, 1);
+  assert.throws(() => androidData.ingest(session, { whatsappNotifications: [{ ...item, notificationId: 'bad', fingerprint: 'bad', packageName: 'com.android.mms' }] }), /WhatsApp/);
+  const rows = androidData.list('whatsappNotifications').items;
+  assert.deepEqual(rows.map((row) => row.source).sort(), ['whatsapp', 'whatsapp_business']);
+  assert.equal(rows.find((row) => row.source === 'whatsapp_business').previewAvailable, false);
+  db.close();
+});
+
 test('Android device authentication is isolated, short-lived and rotates credentials', async () => {
   const { db, logs, events } = await setup();
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });

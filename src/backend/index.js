@@ -96,7 +96,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   commandCenter.attachAutomation(automation);
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
-  const androidData = createAndroidDataService({ db, logs, events });
+  const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
     db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, devices, agent, commandCenter, automation, capabilities,
