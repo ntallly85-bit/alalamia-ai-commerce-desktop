@@ -776,3 +776,25 @@ test('scheduled task clarification replaces an unknown action while retaining it
   assert.equal(f.automation.list()[0].timeOfDay, '14:35');
   assert.equal(f.automation.list()[0].commandText, 'اعرض طلبات اليوم');
 });
+
+test('goal with an explicit period reads the requested facts and drafts without asking again', async (t) => {
+  const f = await setup(t);
+  const response = await f.send('أريد زيادة مبيعات المتجر خلال الشهر');
+  const plan = planOf(response);
+  assert.equal(response.status, 'planned');
+  assert.equal(response.dialogue.pending, null);
+  assert.equal(plan.tasks[0].params.days, 30);
+  assert.deepEqual(f.calls.sales, [30]);
+  assert.deepEqual(f.calls.lowStock, []);
+  assert.equal(response.dialogue.slots.baseline.status, 'completed');
+  assert.equal(f.commandCenter.approvals().length, 0);
+});
+
+test('goal with an explicit period in preview drafts without reading or executing', async (t) => {
+  const f = await setup(t);
+  const response = await f.send('أريد زيادة مبيعات المتجر خلال الشهر', { execute: false });
+  assert.equal(planOf(response).tasks[0].params.days, 30);
+  assert.deepEqual(f.calls.sales, []);
+  assert.deepEqual(f.calls.lowStock, []);
+  assert.equal(f.db.get('SELECT COUNT(*) AS n FROM ai_commands').n, 0);
+});

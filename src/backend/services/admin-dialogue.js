@@ -576,14 +576,20 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
           response = missing(a) ? ask(state, a) : await runAction(state, a, execute);
         } catch (error) { response = answer(state, `${error.message}. ما التصحيح المطلوب؟`); }
       } else if (/(?:ازود|ازيد|اريد.*زياده|ارفع|احسن|اطور|نزود|نزيد|تحسين|زياده).*(?:مبيعات|بيع|متجر)|(?:المبيعات|مبيعاتنا).*(?:ضعيف|قليل)/.test(n)) {
-        state.goal = String(text); state.pending = { kind: 'goal_period' };
+        const period = extractPeriod(text);
+        state.goal = String(text); state.pending = period ? null : { kind: 'goal_period' };
         let facts = 'أقترح أن نبدأ بتحليل المبيعات ثم فحص المخزون من بيانات المتجر.';
         if (execute && registered('store.sales.summary')) {
-          const read = await commandCenter.submitCapability({ capability: 'store.sales.summary', params: { days: 7 }, employeeId: Number(state.owner) });
+          const days = period?.days || 7;
+          const read = await commandCenter.submitCapability({ capability: 'store.sales.summary', params: { days }, employeeId: Number(state.owner) });
           state.slots.baseline = { commandId: read.id, status: read.status, result: compactResult(read.result) };
-          facts = read.state === 'completed_verified' ? `راجعت آخر أسبوع: ${read.result?.data?.totals?.orders ?? 'غير محدد'} طلب، الإيراد ${read.result?.data?.totals?.revenue ?? 'غير متاح'} ${read.result?.data?.currency || ''}. المصدر: ${read.result?.data?.source || 'جسر المتجر'}.` : `تعذرت قراءة المبيعات: ${replyFor(read)}`;
+          facts = read.state === 'completed_verified' ? `راجعت آخر ${days} أيام: ${read.result?.data?.totals?.orders ?? 'غير محدد'} طلب، الإيراد ${read.result?.data?.totals?.revenue ?? 'غير متاح'} ${read.result?.data?.currency || ''}. المصدر: ${read.result?.data?.source || 'جسر المتجر'}.` : `تعذرت قراءة المبيعات: ${replyFor(read)}`;
         }
-        response = answer(state, `${facts}\nنبدأ بتحليل أي فترة: اليوم أم الأسبوع أم الشهر؟`);
+        if (period) {
+          state.slots.days = period.days;
+          response = await draft(state, [`اعرض مبيعات آخر ${period.days} أيام`, 'اعرض المنتجات منخفضة المخزون']);
+          response.reply = `${facts}\n${response.reply}`;
+        } else response = answer(state, `${facts}\nنبدأ بتحليل أي فترة: اليوم أم الأسبوع أم الشهر؟`);
       } else {
         const clauses = splitRequests(text);
         if (clauses.length > 1) { state.goal = String(text); response = await draft(state, clauses); }
