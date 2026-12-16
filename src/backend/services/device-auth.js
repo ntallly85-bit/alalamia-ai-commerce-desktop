@@ -26,6 +26,9 @@ function createDeviceAuthService({ db, config, logs, events }) {
       registeredAt: row.registered_at,
       lastSeenAt: row.last_seen_at,
       lastSyncAt: row.last_sync_at,
+      whatsappAccessibilityEnabled: Boolean(row.whatsapp_accessibility_enabled),
+      whatsappAccessibilityPackage: row.whatsapp_accessibility_package || null,
+      whatsappAccessibilitySeenAt: row.whatsapp_accessibility_seen_at || null,
       revokedAt: row.revoked_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at
@@ -118,10 +121,12 @@ function createDeviceAuthService({ db, config, logs, events }) {
 
     const appVersion = String(payload.appVersion || payload.app_version || '').trim().slice(0, 40) || null;
     const osVersion = String(payload.osVersion || payload.os_version || '').trim().slice(0, 80) || null;
+    const accessibilityPackage = String(payload.whatsappAccessibilityPackage || '').trim();
+    const accessibilityEnabled = accessibilityPackage === 'com.whatsapp.w4b' && payload.whatsappAccessibilityEnabled === true;
     const timestamp = now();
     db.run(
-      'UPDATE android_devices SET app_version = COALESCE(?, app_version), os_version = COALESCE(?, os_version), last_seen_at = ?, updated_at = ? WHERE id = ?',
-      [appVersion, osVersion, timestamp, timestamp, session.deviceId]
+      'UPDATE android_devices SET app_version = COALESCE(?, app_version), os_version = COALESCE(?, os_version), whatsapp_accessibility_enabled = ?, whatsapp_accessibility_package = ?, whatsapp_accessibility_seen_at = ?, last_seen_at = ?, updated_at = ? WHERE id = ?',
+      [appVersion, osVersion, accessibilityEnabled ? 1 : 0, accessibilityPackage || null, timestamp, timestamp, timestamp, session.deviceId]
     );
     lastHeartbeats.set(session.deviceId, nowMs);
     const current = db.get('SELECT * FROM android_devices WHERE id = ?', [session.deviceId]);

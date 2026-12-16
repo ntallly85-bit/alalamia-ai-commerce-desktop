@@ -183,15 +183,29 @@ test('Android heartbeat updates presence and throttles repeated updates', async 
   const paired = devices.pair(pending.device.deviceUuid, approval.pairingCode);
   const session = deviceAuth.authenticate(pending.device.deviceUuid, paired.credential);
 
-  const first = deviceAuth.heartbeat(session.token, { appVersion: '1.2.0', osVersion: '14' });
+  const first = deviceAuth.heartbeat(session.token, {
+    appVersion: '1.2.0', osVersion: '14',
+    whatsappAccessibilityEnabled: true,
+    whatsappAccessibilityPackage: 'com.whatsapp.w4b'
+  });
   assert.equal(first.accepted, true);
   assert.equal(first.throttled, false);
   assert.equal(first.device.appVersion, '1.2.0');
   assert.equal(first.device.osVersion, '14');
+  assert.equal(first.device.whatsappAccessibilityEnabled, true);
+  assert.equal(first.device.whatsappAccessibilityPackage, 'com.whatsapp.w4b');
+  assert.ok(first.device.whatsappAccessibilitySeenAt);
   const second = deviceAuth.heartbeat(session.token, { appVersion: '1.2.1', osVersion: '15' });
   assert.equal(second.accepted, true);
   assert.equal(second.throttled, true);
   assert.equal(second.device.appVersion, '1.2.0');
+  assert.equal(second.device.whatsappAccessibilityEnabled, true);
+  const rejectedPackage = deviceAuth.heartbeat(session.token, {
+    whatsappAccessibilityEnabled: true,
+    whatsappAccessibilityPackage: 'com.whatsapp'
+  });
+  assert.equal(rejectedPackage.device.whatsappAccessibilityEnabled, true, 'throttled status remains last accepted state');
+  assert.equal(db.get('SELECT whatsapp_accessibility_package FROM android_devices WHERE id = ?', [pending.device.id]).whatsapp_accessibility_package, 'com.whatsapp.w4b');
   assert.equal(db.get('SELECT COUNT(*) AS n FROM android_device_sessions').n, 1);
   db.close();
 });

@@ -46,6 +46,9 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
       registeredAt: row.registered_at,
       lastSeenAt: row.last_seen_at,
       lastSyncAt: row.last_sync_at,
+      whatsappAccessibilityEnabled: Boolean(row.whatsapp_accessibility_enabled),
+      whatsappAccessibilityPackage: row.whatsapp_accessibility_package || null,
+      whatsappAccessibilitySeenAt: row.whatsapp_accessibility_seen_at || null,
       revokedAt: row.revoked_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at

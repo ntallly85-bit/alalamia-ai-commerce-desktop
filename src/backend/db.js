@@ -440,6 +440,11 @@ const MIGRATIONS = [
       FOREIGN KEY (command_id) REFERENCES ai_commands(id) ON DELETE SET NULL
     );
     CREATE INDEX IF NOT EXISTS idx_ai_task_runs_automation ON ai_task_runs(automation_id, id);
+  ` },
+  { version: 16, name: 'android-whatsapp-accessibility-status', sql: `
+    ALTER TABLE android_devices ADD COLUMN whatsapp_accessibility_enabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE android_devices ADD COLUMN whatsapp_accessibility_package TEXT;
+    ALTER TABLE android_devices ADD COLUMN whatsapp_accessibility_seen_at TEXT;
   ` }
 ];
 
