@@ -15,7 +15,7 @@ function cleanText(value, field, max) {
   return text;
 }
 
-function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender } = {}) {
+function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender, scheduler } = {}) {
   async function preview({ title, body, imageUrl = null, deepLink = null, data = {}, segment = 'custom', days = 60, minTotal = 0, productId = null, conditions = {}, limit = 500 } = {}) {
     const subject = cleanText(title, 'عنوان الإشعار', 120);
     const content = cleanText(body, 'نص الإشعار', 2000);
@@ -77,6 +77,28 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender }
     return get(id);
   }
 
+  function schedule(id, { runAt = null, timezone = 'UTC' } = {}, employeeId = null) {
+    if (!scheduler) throw badRequest('Scheduler غير متاح');
+    const plan = get(id);
+    if (plan.approvalStatus !== 'approved') throw badRequest('جدولة FCM تتطلب موافقة الخطة أولًا');
+    const scheduledAt = runAt || plan.scheduledAt;
+    if (!scheduledAt) throw badRequest('موعد جدولة FCM مطلوب');
+    const existing = scheduler.list(200).find((task) => task.jobType === 'notifications.fcm.send' && Number(task.payload?.planId) === plan.id && task.status !== 'cancelled');
+    if (existing) return { plan, task: existing, mode: 'dry_run', deduplicated: true };
+    const task = scheduler.save({
+      name: `FCM Dry Run #${plan.id}`,
+      taskType: 'campaign',
+      jobType: 'notifications.fcm.send',
+      payload: { planId: plan.id },
+      scheduleKind: 'once',
+      runAt: scheduledAt,
+      timezone,
+      approvalRequired: false
+    }, employeeId);
+    logs?.info('fcm_campaigns', 'جدولة FCM Dry Run', { planId: plan.id, taskId: task.id, employeeId: employeeId || null });
+    return { plan, task, mode: 'dry_run' };
+  }
+
   function list(limit = 50) { return db.all('SELECT * FROM notification_campaign_plans ORDER BY id DESC LIMIT ?', [Math.min(100, Math.max(1, Number(limit) || 50))]).map(normalize); }
 
   function normalize(row) {
@@ -86,7 +108,7 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender }
       providerMode: row.provider_mode, result: JSON.parse(row.result_json || '{}'), createdAt: row.created_at, updatedAt: row.updated_at };
   }
 
-  return { preview, plan, approve, simulate, get, list };
+  return { preview, plan, approve, schedule, simulate, get, list };
 }
 
 module.exports = { createFcmCampaignsService };

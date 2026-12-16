@@ -192,6 +192,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/notifications\/fcm\/preview$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.fcmCampaigns.preview(body || {}));
   route('POST', /^\/api\/notifications\/fcm\/plan$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body, employee }) => services.fcmCampaigns.plan(body || {}, employee?.id));
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/approve$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, employee }) => services.fcmCampaigns.approve(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/schedule$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, body, employee }) => services.fcmCampaigns.schedule(Number(params[0]), body || {}, employee?.id));
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/simulate$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.fcmCampaigns.simulate(Number(params[0])));
   route('GET', /^\/api\/notifications\/fcm\/plans$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.fcmCampaigns.list(query.limit));
   route('GET', /^\/api\/execution\/jobs$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.list(query.limit) }));

@@ -54,3 +54,30 @@ test('FCM plan requires approval and simulation never calls Firebase', async () 
   assert.equal(simulated.status, 'simulated');
   assert.equal(simulated.result.sendAttempted, false);
 });
+
+test('approved FCM plan schedules one central dry-run task and deduplicates it', async () => {
+  const db = fakeDb();
+  const scheduled = [];
+  const scheduler = {
+    list: () => scheduled,
+    save: (input, employeeId) => {
+      const task = { id: scheduled.length + 1, ...input, createdBy: employeeId };
+      scheduled.push(task);
+      return task;
+    }
+  };
+  const service = createFcmCampaignsService({
+    db,
+    scheduler,
+    purchaseSegments: { refresh: async () => ({}), preview: () => ({ conditions: {}, items: [{ customerId: 1 }], source: 'fixture' }) },
+    store: { customerNotificationTargets: async () => ({ eligible_customer_count: 1, token_count: 1, token_status: 'registered_unverified', source: 'fixture' }) }
+  });
+  const plan = await service.plan({ title: 'عنوان', body: 'نص', scheduledAt: '2026-12-20T10:00:00.000Z', segment: 'all' }, 7);
+  service.approve(plan.id, 7);
+  const first = service.schedule(plan.id, {}, 7);
+  const second = service.schedule(plan.id, {}, 7);
+  assert.equal(first.task.jobType, 'notifications.fcm.send');
+  assert.equal(first.mode, 'dry_run');
+  assert.equal(second.deduplicated, true);
+  assert.equal(scheduled.length, 1);
+});
