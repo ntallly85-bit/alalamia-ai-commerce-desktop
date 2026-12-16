@@ -68,10 +68,17 @@ test('stage 11: automatic registration, approval, disable and revoke invalidate 
   db.close();
 });
 
-test('stage 11: Android local/external connection and secret-protection invariants are present', () => {
-  const androidRoot = path.resolve(__dirname, '../../alalamia-ai-commerce-android');
-  const connection = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/ConnectionManager.kt'), 'utf8');
-  const client = fs.readFileSync(path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/DeviceApiClient.kt'), 'utf8');
+const androidRoot = process.env.ALALAMIA_ANDROID_ROOT || path.resolve(__dirname, '../../alalamia-ai-commerce-android');
+const androidConnection = path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/ConnectionManager.kt');
+const androidClient = path.join(androidRoot, 'app/src/main/java/com/alalamia/aicommerce/DeviceApiClient.kt');
+
+test('stage 11: Android local/external connection and secret-protection invariants are present', {
+  skip: !fs.existsSync(androidConnection) || !fs.existsSync(androidClient)
+    ? `Android checkout not found at ${androidRoot}`
+    : false
+}, () => {
+  const connection = fs.readFileSync(androidConnection, 'utf8');
+  const client = fs.readFileSync(androidClient, 'utf8');
   const server = fs.readFileSync(path.join(__dirname, '../src/backend/server.js'), 'utf8');
   assert.match(connection, /BuildConfig\.BACKEND_BASE_URL/);
   assert.match(connection, /require\(local \|\| uri\.scheme == "https"\)/);
