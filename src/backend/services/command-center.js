@@ -477,7 +477,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     }
   }
 
-  const CAPABILITY_INTENTS = new Set(['device_status', 'device_open_app', 'device_send_sms', 'low_stock', 'orders_today', 'sales_report', 'customer_search']);
+  const CAPABILITY_INTENTS = new Set(['device_status', 'device_status_all', 'device_open_app', 'device_send_sms', 'low_stock', 'orders_today', 'sales_report', 'customer_search']);
 
   function daysFromText(text, fallback = 1) {
     const normalized = normalizeArabic(text);
@@ -517,6 +517,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
     const deviceMatch = normalized.match(/(?:الهاتف|الجهاز|device)\s*#?(\d+)/);
     const deviceId = deviceMatch ? Number(deviceMatch[1]) : undefined;
     if (intent.type === 'device_status') return { capability: 'device.status', params: {}, deviceId };
+    if (intent.type === 'device_status_all') return { capability: 'device.status.all', params: {} };
     if (intent.type === 'device_open_app') {
       let app = null;
       if (hasAny(normalized, ['واتساب بزنس', 'whatsapp business', 'whatsapp_business'])) app = 'whatsapp_business';

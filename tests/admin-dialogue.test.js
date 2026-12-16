@@ -28,6 +28,7 @@ async function setup(t, overrides = {}) {
   const messaging = createMessagingService({ db, logs, events, sync: null });
   const calls = { sales: [], lowStock: [], updates: [], searches: [] };
   // Only the external store bridge is mocked. All database, approval and capability code is real.
+  const channelGateway = overrides.channels || {};
   const store = {
     salesSummary: async ({ days }) => { calls.sales.push(days); return { daily: [{ day: '2026-12-15', orders: 2, revenue: 120 }], totals: { orders: 2, revenue: 120 }, days, currency: 'SAR', source: 'test-store' }; },
     lowStock: async (params) => { calls.lowStock.push(params); return { items: [{ id: 3, name: 'عسل', stock: 1 }], source: 'test-store', coverage: 'full' }; },
@@ -49,7 +50,7 @@ async function setup(t, overrides = {}) {
   db.run('INSERT INTO android_devices (device_uuid, device_name, status, approval_status, command_secret, registered_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
     ['dialogue-test-phone', 'هاتف الاختبار', 'active', 'approved', security.encryptSecret(secret, key), at, at, at]);
   const deviceId = db.lastId();
-  const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels: {} });
+  const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels: channelGateway });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
@@ -488,4 +489,113 @@ test('SMS body is literal, preserves Arabic digits and never starts a scheduled 
   assert.equal(response.result.params.text, 'حملة جديدة كل يوم الساعة ٣');
   assert.equal(f.automation.list().length, 0);
   assert.equal(f.capabilities.listCommands().items.length, 0);
+});
+
+test('acceptance: direct order-count question reads the real store orders capability', async (t) => {
+  const f = await setup(t);
+  const response = await f.send('كم طلبًا لدينا اليوم؟');
+  assert.equal(response.state, 'completed_verified');
+  assert.equal(response.result.capability, 'store.orders.today');
+  assert.equal(response.result.data.orders[0].id, 7);
+  assert.deepEqual(response.result.data.source, 'test-store');
+});
+
+test('acceptance: sales goal starts clarification, reads real facts, then drafts a task plan', async (t) => {
+  const f = await setup(t);
+  const first = await f.send('أريد زيادة المبيعات');
+  assertPending(first);
+  assert.match(first.reply, /120/);
+  assert.deepEqual(f.calls.sales, [7]);
+  const next = await f.send('الأسبوع');
+  const plan = planOf(next);
+  assert.equal(next.status, 'planned');
+  assert.deepEqual(plan.tasks.map((item) => item.capability), ['store.sales.summary', 'store.products.low_stock']);
+  assert.equal(plan.tasks[0].params.days, 7);
+});
+
+test('acceptance: incomplete customer message asks for channel, recipient and body without executing', async (t) => {
+  const f = await setup(t);
+  const response = await f.send('أرسل رسالة إلى العميل');
+  assertPending(response);
+  assert.match(response.reply, /القناة/);
+  assert.match(response.reply, /المستلم/);
+  assert.match(response.reply, /نص الرسالة/);
+  assert.equal(f.capabilities.listCommands().items.length, 0);
+});
+
+test('acceptance: connected-devices request reads all registered device statuses without device selection', async (t) => {
+  const f = await setup(t);
+  const response = await f.send('افحص الأجهزة المتصلة');
+  assert.equal(response.state, 'completed_verified');
+  assert.equal(response.result.capability, 'device.status.all');
+  assert.equal(response.result.data.total, 1);
+  assert.equal(response.result.data.devices[0].name, 'هاتف الاختبار');
+  assert.equal(response.result.data.devices[0].connected, true);
+});
+
+test('acceptance: a non-destructive task plan executes and records verified results', async (t) => {
+  const f = await setup(t);
+  const draft = planOf(await f.send('اعرض مبيعات الأسبوع ثم اعرض طلبات اليوم'));
+  assert.equal(draft.tasks[0].status, 'planned');
+  const completed = await f.send('نفذ الخطة');
+  assert.equal(completed.state, 'completed_verified');
+  assert.equal(completed.dialogue.plan.status, 'completed_verified');
+  assert.ok(completed.dialogue.plan.tasks.every((item) => item.status === 'completed_verified'));
+  assert.equal(f.calls.sales.length, 1);
+});
+
+test('generic customer message collects channel, recipient and text before approval', async (t) => {
+  const f = await setup(t);
+  const first = await f.send('أرسل رسالة إلى العميل', { sessionId: 'message-flow' });
+  assertPending(first);
+  const channel = await f.send('SMS', { sessionId: 'message-flow' });
+  assertPending(channel);
+  assert.match(channel.reply, /رقم الهاتف/);
+  const recipient = await f.send('0501234567', { sessionId: 'message-flow' });
+  assertPending(recipient);
+  assert.match(recipient.reply, /نص الرسالة/);
+  const pending = await f.send('النص: مرحبًا بك', { sessionId: 'message-flow' });
+  assert.equal(pending.status, 'awaiting_approval');
+  assert.equal(pending.result.params.to, '0501234567');
+  assert.equal(pending.result.params.text, 'مرحبًا بك');
+  assert.equal(f.capabilities.listCommands().items.length, 0);
+});
+
+test('generic customer message supports WhatsApp conversation IDs and previews without provider execution', async (t) => {
+  let sends = 0;
+  const f = await setup(t, {
+    channels: {
+      getChannel: (id) => ({ id, type: 'whatsapp', status: 'active' }),
+      sendText: async () => { sends += 1; return { sent: true, provider: 'test-whatsapp', messageId: 'not-used' }; }
+    }
+  });
+  const now = new Date().toISOString();
+  f.db.run('INSERT INTO channels (name, type, status, created_at) VALUES (?,?,?,?)', ['WhatsApp اختبار', 'whatsapp', 'active', now]);
+  const channelId = f.db.lastId();
+  f.db.run('INSERT INTO customers (name, phone, channel_id, created_at, updated_at) VALUES (?,?,?,?,?)', ['عميل واتساب', '966500000001', channelId, now, now]);
+  const customerId = f.db.lastId();
+  f.db.run('INSERT INTO conversations (customer_id, channel_id, status, last_message_at, created_at) VALUES (?,?,?,?,?)', [customerId, channelId, 'open', now, now]);
+  const conversationId = f.db.lastId();
+
+  const sessionId = 'whatsapp-message-flow';
+  assertPending(await f.send('أرسل رسالة إلى العميل', { sessionId }));
+  assertPending(await f.send('واتساب', { sessionId }));
+  const recipient = await f.send(`المحادثة ${conversationId}`, { sessionId });
+  assertPending(recipient);
+  assert.match(recipient.reply, /نص الرسالة/);
+  const pending = await f.send('النص: عرض خاص', { sessionId });
+  assert.equal(pending.status, 'awaiting_approval');
+  assert.equal(pending.result.capability, 'messaging.send_whatsapp');
+  assert.equal(pending.result.params.conversationId, conversationId);
+  assert.equal(pending.result.params.text, 'عرض خاص');
+  assert.equal(sends, 0);
+  assert.equal(f.capabilities.listCommands().items.length, 0);
+});
+
+test('device status reports presence freshness when a heartbeat exists', async (t) => {
+  const f = await setup(t);
+  f.db.run('UPDATE android_devices SET last_seen_at = ? WHERE id = ?', [new Date().toISOString(), f.deviceId]);
+  const response = await f.send('افحص الأجهزة المتصلة');
+  assert.equal(response.state, 'completed_verified');
+  assert.equal(response.result.data.devices[0].presence, 'fresh');
 });

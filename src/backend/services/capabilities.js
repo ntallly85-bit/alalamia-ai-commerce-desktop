@@ -70,6 +70,34 @@ const CAPABILITIES = [
     verify: (result) => Boolean(result && result.ok === true && result.data && result.data.battery)
   },
   {
+    id: 'device.status.all',
+    scope: 'desktop',
+    name: 'حالة الأجهزة المتصلة',
+    description: 'قراءة الأجهزة المسجلة وحالتها الحالية من قاعدة بيانات النظام.',
+    risk: 'low',
+    approval: false,
+    inputs: {},
+    plan: ['قراءة الأجهزة المسجلة', 'تجميع الحالة الحالية لكل جهاز', 'عرض الأجهزة وحالة الاعتماد والاتصال'],
+    verify: (result) => Boolean(result && Array.isArray(result.devices)),
+    async execute({ services }) {
+      const devices = services.db.all(`SELECT id, device_uuid, device_name, status, approval_status,
+        last_seen_at, updated_at FROM android_devices ORDER BY id ASC`).map((device) => ({
+        id: device.id,
+        uuid: device.device_uuid,
+        name: device.device_name,
+        status: device.status,
+        approvalStatus: device.approval_status,
+        lastSeenAt: device.last_seen_at || null,
+        updatedAt: device.updated_at || null,
+        connected: device.status === 'active' && device.approval_status === 'approved',
+        presence: device.last_seen_at
+          ? (Date.now() - Date.parse(device.last_seen_at) <= 5 * 60 * 1000 ? 'fresh' : 'stale')
+          : 'unknown'
+      }));
+      return { devices, total: devices.length, source: 'قاعدة بيانات الأجهزة' };
+    }
+  },
+  {
     id: 'device.open_app',
     scope: 'android',
     name: 'فتح تطبيق على الهاتف',
@@ -374,7 +402,7 @@ const CAPABILITIES = [
 
 function createCapabilitiesService({ db, key, logs, events, store, messaging, channels }) {
   const byId = new Map(CAPABILITIES.map((item) => [item.id, item]));
-  const services = { store, messaging, channels };
+  const services = { db, store, messaging, channels };
 
   function list() {
     return CAPABILITIES.map((item) => ({
@@ -438,6 +466,7 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     if (capability.id === 'device.send_sms') return `إرسال SMS إلى ${params.to} عبر ${device?.device_name || 'الهاتف'}:\n${params.text}`;
     if (capability.id === 'device.open_app') return `فتح ${params.app || params.package} على ${device?.device_name || 'الهاتف'}`;
     if (capability.id === 'device.status') return `قراءة حالة ${device?.device_name || 'الهاتف'}`;
+    if (capability.id === 'device.status.all') return 'قراءة حالة جميع الأجهزة المسجلة والمتصلة';
     if (capability.id === 'store.products.low_stock') return `منتجات بمخزون ${params.threshold} أو أقل`;
     if (capability.id === 'store.products.search') return `البحث عن «${params.query}» في المتجر`;
     if (capability.id === 'store.orders.today') return `طلبات آخر ${params.days} يوم`;

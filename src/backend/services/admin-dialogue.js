@@ -69,6 +69,16 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     if (quoted) return quoted[1].trim();
     return String(text).match(/(?:نص الرسالة|النص|محتوى|يقول|نص)\s*[:：]?\s*(.+)$/)?.[1]?.trim() || null;
   }
+  function messageChannel(text) {
+    const n = normalizeText(text);
+    if (/(?:sms|رساله نصيه|رسالة نصية|نصيه|نصية)/.test(n)) return 'sms';
+    if (/(?:واتساب|whatsapp)/.test(n)) return 'whatsapp';
+    return null;
+  }
+  function messageConversation(text) {
+    const match = normalizeText(text).match(/(?:محادثه|محادثة|conversation)\s*(?:رقم|#)?\s*(\d+)/);
+    return match ? Number(match[1]) : null;
+  }
   function productId(n) {
     const found = n.match(/(?:منتج|المنتج|product)\s*(?:رقم|#|id)?\s*(\d{1,9})(?!\d)/);
     return found ? Number(found[1]) : null;
@@ -111,6 +121,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     const deviceId = device ? Number(device[1]) : undefined;
     const id = productId(n);
     if (scheduled(text)) return { question: 'المهام المجدولة تستخدم محرك المهام الحالي. هل تريد مراجعة البيانات الآن دون جدولة؟' };
+    if (/(?:ارسل|ابعث|ابعت|send).*(?:رساله|رسالة|رسائل).*(?:العميل|عميل)/.test(n)) return { messageRequest: true, text: raw };
     if (/(?:ارسل|ابعث|ابعت|send).*(?:sms|رساله نصيه)/.test(n)) {
       return action('device.send_sms', { ...(phone(raw) ? { to: phone(raw) } : {}), ...(body(text) ? { text: body(text) } : {}) }, raw, { deviceId, contextual: digits(text) !== String(text) });
     }
@@ -124,6 +135,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         : /اعدادات|settings/.test(n) ? 'settings' : /كاميرا|camera/.test(n) ? 'camera' : /كروم|chrome|متصفح/.test(n) ? 'chrome' : null;
       return action('device.open_app', app ? { app } : {}, raw, { deviceId });
     }
+    if (/(?:اجهزه|اجهزة|devices).*(?:متصل|متصله|متصلة|حاله|حالة|status)|(?:افحص|اعرض|عرض).*(?:الاجهزه|الأجهزة)/.test(n)) return action('device.status.all', {}, raw);
     if (/(?:حاله|وضع|بطاريه|status|battery).*(?:الهاتف|الجهاز|هاتف|phone|android)|(?:الهاتف|الجهاز|phone).*(?:حاله|متصل|بطاريه|status|battery)/.test(n)) return action('device.status', {}, raw, { deviceId });
     const customer = n.match(/(?:العميل|عميل)\s*(?:رقم|#)?\s*(\d{1,9})(?!\d)/);
     if (/(?:عدل|حدث|غير).*(?:بيانات|ملاحظات|هاتف|اسم).*(?:العميل|عميل)/.test(n)) {
@@ -174,7 +186,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       const threshold = n.match(/(?:اقل من|حد|threshold)\s*(\d+)/);
       return action(/تقرير/.test(n) ? 'composite.low_stock_report' : 'store.products.low_stock', { threshold: threshold ? Number(threshold[1]) : 5 }, raw);
     }
-    if (/طلبات|اوردرات/.test(n)) return action('store.orders.today', { days: period?.days || 1 }, raw);
+    if (/طلبات|طلبا|طلبية|اوردرات/.test(n)) return action('store.orders.today', { days: period?.days || 1 }, raw);
     if (/مبيعات|ايراد|ارباح/.test(n) && !/افضل|اكثر|منتجات/.test(n)) {
       return action('store.sales.summary', period ? { days: period.days } : {}, raw, { requiresPeriod: true });
     }
@@ -452,6 +464,29 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         const period = extractPeriod(text);
         if (!period) response = answer(state, 'نبدأ بتحليل أي فترة: اليوم أم الأسبوع أم الشهر؟');
         else { state.slots.days = period.days; response = await draft(state, [`اعرض مبيعات آخر ${period.days} أيام`, 'اعرض المنتجات منخفضة المخزون']); }
+      } else if (state.pending?.kind === 'message_request') {
+        const pending = state.pending;
+        const channel = messageChannel(text) || pending.channel;
+        const conversationId = messageConversation(text) || pending.conversationId;
+        const recipient = phone(text) || pending.recipient;
+        const messageText = body(text) || pending.text;
+        pending.channel = channel;
+        pending.conversationId = conversationId;
+        pending.recipient = recipient;
+        pending.text = messageText;
+        if (!channel) response = answer(state, 'أي قناة تريد استخدامها: SMS أم واتساب؟');
+        else if (channel === 'whatsapp' && !conversationId) response = answer(state, 'ما رقم محادثة واتساب أو معرّف المحادثة؟');
+        else if (channel === 'sms' && !recipient) response = answer(state, 'ما رقم الهاتف الذي أرسل إليه رسالة SMS؟');
+        else if (!messageText) response = answer(state, 'ما نص الرسالة الذي تريد إرساله؟');
+        else {
+          const a = channel === 'whatsapp'
+            ? action('messaging.send_whatsapp', { conversationId, text: messageText }, pending.original)
+            : action('device.send_sms', { to: recipient, text: messageText }, pending.original);
+          try {
+            const validated = validate(a);
+            response = await runAction(state, validated, execute, false);
+          } catch (error) { response = answer(state, `${error.message}. لم يتم الإرسال.`); }
+        }
       } else if (state.pending?.kind === 'action') {
         let a;
         // A complete new action changes direction; a slot-only reply continues the pending action.
@@ -500,7 +535,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
           state.lastAction = null;
           response = missing(a) ? ask(state, a) : await runAction(state, a, execute);
         } catch (error) { response = answer(state, `${error.message}. ما التصحيح المطلوب؟`); }
-      } else if (/(?:ازود|ازيد|ارفع|احسن|اطور|نزود|نزيد|تحسين|زياده).*(?:مبيعات|بيع|متجر)|(?:المبيعات|مبيعاتنا).*(?:ضعيف|قليل)/.test(n)) {
+      } else if (/(?:ازود|ازيد|اريد.*زياده|ارفع|احسن|اطور|نزود|نزيد|تحسين|زياده).*(?:مبيعات|بيع|متجر)|(?:المبيعات|مبيعاتنا).*(?:ضعيف|قليل)/.test(n)) {
         state.goal = String(text); state.pending = { kind: 'goal_period' };
         let facts = 'أقترح أن نبدأ بتحليل المبيعات ثم فحص المخزون من بيانات المتجر.';
         if (execute && registered('store.sales.summary')) {
@@ -514,7 +549,10 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         if (clauses.length > 1) { state.goal = String(text); response = await draft(state, clauses); }
         else {
           let a = await interpret(text);
-          if (!a.capability) response = answer(state, `${state.expired ? 'انتهى السياق السابق. ' : ''}${a.question}`);
+          if (a.messageRequest) {
+            state.pending = { kind: 'message_request', channel: messageChannel(text), conversationId: messageConversation(text), recipient: phone(text), text: body(text), original: a.text };
+            response = answer(state, 'ما القناة المطلوبة، ومن المستلم تحديدًا، وما نص الرسالة؟ لن أرسل شيئًا قبل اكتمال البيانات والموافقة.');
+          } else if (!a.capability) response = answer(state, `${state.expired ? 'انتهى السياق السابق. ' : ''}${a.question}`);
           else {
             try {
               a = validate(await resolveProduct(state, a));

@@ -76,6 +76,7 @@ const PLAN = {
   system_status: ['فحص قاعدة البيانات', 'فحص الاتصال بالمتجر', 'فحص مزودات النموذج', 'عرض الحالة'],
   bridge_check: ['قراءة إعدادات الجسر', 'إرسال طلب موقّع للمتجر', 'عرض المرحلة والنتيجة'],
   device_status: ['تحديد الجهاز', 'إرسال طلب الحالة الموقّع', 'التحقق من البطارية والشبكة'],
+  device_status_all: ['قراءة الأجهزة المسجلة', 'تجميع الحالة الحالية لكل جهاز', 'عرض الأجهزة المعتمدة والمتصلة ومصدر الحالة'],
   device_open_app: ['تحديد التطبيق', 'إرسال الأمر إلى الهاتف', 'التحقق من إطلاق التطبيق'],
   device_send_sms: ['التحقق من الرقم والنص', 'طلب موافقة من لوحة التحكم', 'إرسال الأمر إلى الهاتف', 'تسجيل نتيجة الإرسال'],
   low_stock: ['قراءة المخزون من المتجر', 'تصفية المنتجات المنخفضة', 'عرض القائمة والتغطية'],
@@ -98,6 +99,7 @@ const INTENT_META = {
   system_status: { agent: 'system_monitor', label: 'حالة النظام' },
   bridge_check: { agent: 'system_monitor', label: 'فحص اتصال المتجر' },
   device_status: { agent: 'system_monitor', label: 'حالة الهاتف' },
+  device_status_all: { agent: 'system_monitor', label: 'حالة الأجهزة المتصلة' },
   device_open_app: { agent: 'system_monitor', label: 'فتح تطبيق على الهاتف' },
   device_send_sms: { agent: 'system_monitor', label: 'إرسال SMS من الهاتف', mutating: true, approval: true },
   low_stock: { agent: 'analytics', label: 'المنتجات منخفضة المخزون' },
@@ -260,12 +262,17 @@ const SCORERS = {
     return score;
   },
   device_status(text) {
-    if (!hasAny(text, ['هاتف', 'جهاز', 'بطاريه', 'بطارية', 'phone', 'battery', 'android'])) return 0;
+    if (!hasAny(text, ['هاتف', 'جهاز', 'اجهزه', 'اجهزة', 'بطاريه', 'بطارية', 'phone', 'battery', 'android'])) return 0;
     if (!hasAny(text, ['حاله', 'حالة', 'وضع', 'status', 'بطاريه', 'بطارية', 'battery', 'متصل', 'connected'])) return 0;
     let score = hasAny(text, ['بطاريه', 'بطارية', 'battery']) ? 5 : 3;
     if (hasAny(text, ['حاله', 'حالة', 'status', 'وضع'])) score += 2;
     if (hasAny(text, ['متصل', 'connected', 'الشبكه', 'الشبكة'])) score += 1;
     return score;
+  },
+  device_status_all(text) {
+    if (!hasAny(text, ['اجهزه', 'اجهزة', 'devices'])) return 0;
+    if (!hasAny(text, ['افحص', 'فحص', 'اعرض', 'عرض', 'متصل', 'متصله', 'متصلة', 'حاله', 'حالة', 'status'])) return 0;
+    return 7;
   },
   device_open_app(text) {
     if (!hasAny(text, ['افتح', 'شغل', 'open', 'launch'])) return 0;
@@ -284,8 +291,10 @@ const SCORERS = {
     return 6;
   },
   orders_today(text) {
-    if (!hasAny(text, ['طلبات', 'طلبية', 'orders'])) return 0;
-    return hasAny(text, ['اليوم', 'today', 'امس', 'أمس', 'الاسبوع', 'الأسبوع']) ? 6 : 4;
+    if (!hasAny(text, ['طلبات', 'طلب', 'طلبية', 'orders'])) return 0;
+    let score = hasAny(text, ['اليوم', 'today', 'امس', 'أمس', 'الاسبوع', 'الأسبوع']) ? 6 : 4;
+    if (hasAny(text, ['كم', 'عدد', 'لدينا', 'عندنا'])) score += 1;
+    return score;
   },
   sales_report(text) {
     if (!hasAny(text, ['ايرادات', 'إيرادات', 'revenue'])) return 0;
@@ -311,6 +320,7 @@ const MIN_SCORE = {
   system_status: 4,
   bridge_check: 4,
   device_status: 4,
+  device_status_all: 4,
   device_open_app: 4,
   device_send_sms: 4,
   low_stock: 4,
@@ -536,6 +546,7 @@ function modelPrompt() {
 - system_status: حالة النظام أو هل النظام يعمل
 - bridge_check: افحص اتصال المتجر أو الجسر
 - device_status: حالة الهاتف أو البطارية أو الجهاز المتصل
+- device_status_all: افحص أو اعرض حالة جميع الأجهزة المتصلة أو المسجلة
 - device_open_app: افتح تطبيقًا على الهاتف (واتساب، الإعدادات، الكاميرا، كروم)
 - device_send_sms: أرسل رسالة SMS إلى رقم محدد
 - low_stock: منتجات أوشكت على النفاد أو مخزون منخفض
