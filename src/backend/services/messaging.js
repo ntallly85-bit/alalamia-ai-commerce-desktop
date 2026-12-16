@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
+const { buildCampaignPreview } = require('./campaign-preview');
 
 function createMessagingService({ db, logs, events, channels, sync }) {
   function upsertCustomer({ name, phone, channelId, notes }) {
@@ -286,10 +287,10 @@ function createMessagingService({ db, logs, events, channels, sync }) {
       all: '1 = 1'
     };
     const params = selected === 'unreplied' || selected === 'all' ? [] : [since];
-    const rows = db.all(`SELECT c.id, c.name, c.phone, c.channel_id, c.created_at,
+    const rows = db.all(`SELECT c.id, c.name, c.phone, c.channel_id, ch.name AS channel_name, c.created_at,
       ${lastActivity} AS last_activity,
       (SELECT COUNT(*) FROM conversations WHERE customer_id = c.id) AS conversations_count
-      FROM customers c WHERE ${conditions[selected]}
+      FROM customers c LEFT JOIN channels ch ON ch.id = c.channel_id WHERE ${conditions[selected]}
       ORDER BY last_activity DESC, c.updated_at DESC LIMIT ?`, [...params, max]);
     return {
       segment: selected,
@@ -298,7 +299,7 @@ function createMessagingService({ db, logs, events, channels, sync }) {
       source: 'قاعدة بيانات التطبيق',
       criteria: selected === 'active' ? 'آخر نشاط داخل الفترة' : selected === 'inactive' ? 'لا نشاط أو آخر نشاط خارج الفترة' : selected === 'new' ? 'تاريخ إنشاء العميل داخل الفترة' : selected === 'unreplied' ? 'آخر رسالة من العميل دون رد' : 'كل العملاء',
       total: rows.length,
-      items: rows.map((row) => ({ id: row.id, name: row.name, phone: row.phone, channelId: row.channel_id, createdAt: row.created_at, lastActivity: row.last_activity, conversationsCount: row.conversations_count }))
+      items: rows.map((row) => ({ id: row.id, name: row.name, phone: row.phone, channelId: row.channel_id, channelName: row.channel_name || null, createdAt: row.created_at, lastActivity: row.last_activity, conversationsCount: row.conversations_count }))
     };
   }
 
@@ -309,6 +310,16 @@ function createMessagingService({ db, logs, events, channels, sync }) {
       [patch.name ?? customer.name, patch.phone ?? customer.phone, patch.notes ?? customer.notes, now(), id]);
     sync?.record('customer', id, db.get('SELECT id, name, phone, channel_id, notes, created_at, updated_at FROM customers WHERE id = ?', [id]));
     return getCustomer(id);
+  }
+
+  function previewCampaign({ segment = 'active', days = 30, limit = 100, message = '', channel = null, scheduledAt = null, campaignType = 'broadcast' } = {}) {
+    const audience = segmentCustomers({ segment, days, limit });
+    return buildCampaignPreview({ audience, message, channel, scheduledAt, campaignType });
+  }
+
+  function isCampaignPreviewCurrent(preview, input = {}) {
+    const current = previewCampaign(input);
+    return { current: current.previewId === preview?.previewId, previewId: current.previewId, preview: current };
   }
 
   function stats() {
@@ -331,7 +342,7 @@ function createMessagingService({ db, logs, events, channels, sync }) {
 
   return {
     upsertCustomer, findOrCreateConversation, addMessage, listConversations, getConversation,
-    assign, setStatus, setAiEnabled, handoff, inbound, listCustomers, segmentCustomers, getCustomer, updateCustomer, stats,
+    assign, setStatus, setAiEnabled, handoff, inbound, listCustomers, segmentCustomers, previewCampaign, isCampaignPreviewCurrent, getCustomer, updateCustomer, stats,
     createSimulatorConversation, simulatorConversation, listSimulatorConversations, resetSimulatorConversation, isSimulatorConversation
   };
 }
