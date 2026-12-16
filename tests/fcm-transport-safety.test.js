@@ -97,6 +97,25 @@ test('FCM sender/store preserves correlation, plan, approval and durable idempot
   assert.equal(result.delivered, false);
 });
 
+test('FCM production nested deliveries preserve safe receipt ids without claiming delivery', async () => {
+  const store = createStoreService({ bridge: { request: async () => ({ data: {
+    provider: 'fcm_v1_http', successes: 1, failures: 0,
+    deliveries: [{ customer_id: 7, message_id: 123, delivery_id: 456,
+      attempt_status: 'sent', delivery_status: 'sent', delivered_at_present: false, read_at_present: false }]
+  }, correlationId: 'cor_production_shape' }) } });
+  const result = await store.sendFcmCampaign({ customerIds: [7], title: 'Test', body: 'Test' });
+  assert.equal(result.message_id, 123);
+  assert.equal(result.delivery_id, 456);
+  assert.equal(result.attempt_status, 'sent');
+  assert.equal(result.provider_attempt_status, 'sent');
+  assert.equal(result.provider_delivery_status, 'sent');
+  assert.equal(result.delivery_status, 'unknown');
+  assert.equal(result.delivered, false);
+  assert.equal(result.delivered_at_present, false);
+  assert.equal(result.read_at_present, false);
+  assert.equal(result.delivery_count, 1);
+});
+
 test('FCM HTTP auth failure is definite, terminal, and dead-lettered without retries', async (t) => {
   const f = await mockBridge(t, (_req, res) => reply(res, 401, {
     ok: false, error: { code: 'UPSTREAM_AUTH_ERROR', message: 'isolated auth rejection' }

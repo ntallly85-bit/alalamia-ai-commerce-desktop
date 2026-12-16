@@ -122,6 +122,26 @@ test('a plan can be sent only once under concurrent requests and after database 
   assert.equal(calls, 1);
 });
 
+test('nested production delivery receipt fields are persisted without claiming delivery', async (t) => {
+  const sender = { liveEnabled: true, send: async () => ({ provider: 'fcm_v1_http', successes: 1, failures: 0,
+    deliveries: [{ customer_id: 7, message_id: 9001, delivery_id: 8001, attempt_status: 'sent',
+      delivery_status: 'sent', delivered_at_present: false, read_at_present: false }] }) };
+  const f = await fixture(t, { sender });
+  const p = await approved(f);
+  liveConfirmed(f, p.id);
+  const sent = await f.service.send(p.id);
+  assert.equal(sent.result.message_id, 9001);
+  assert.equal(sent.result.delivery_id, 8001);
+  assert.equal(sent.result.attempt_status, 'accepted');
+  assert.equal(sent.result.provider_attempt_status, 'sent');
+  assert.equal(sent.result.provider_delivery_status, 'sent');
+  assert.equal(sent.result.delivery_status, 'unknown');
+  assert.equal(sent.result.delivered, false);
+  assert.equal(sent.result.delivery_count, 1);
+  assert.equal(sent.result.delivered_at_present, false);
+  assert.equal(sent.result.read_at_present, false);
+});
+
 test('distinct campaigns have distinct ids; repeated creation key returns prior plan', async (t) => {
   const f = await fixture(t);
   const input = { title: 'عنوان', body: 'نص', customerIds: [7] };

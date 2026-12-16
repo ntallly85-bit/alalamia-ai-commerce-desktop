@@ -28,16 +28,24 @@ function binding(plan) {
 }
 // Never store raw provider payloads: they may contain credentials or device tokens.
 function safeResult(result = {}, correlationId = null) {
+  const deliveries = Array.isArray(result.deliveries) ? result.deliveries : [];
+  const firstDelivery = deliveries[0] && typeof deliveries[0] === 'object' ? deliveries[0] : {};
   return {
     provider: typeof result.provider === 'string' ? result.provider : null,
     mode: result.mode || 'live', sendAttempted: result.sendAttempted !== false,
     acceptedByProvider: result.acceptedByProvider === true || Number(result.successes) > 0,
     delivered: false, delivery_status: 'unknown',
+    provider_delivery_status: firstDelivery.delivery_status ?? result.provider_delivery_status ?? null,
+    delivered_at_present: Boolean(firstDelivery.delivered_at_present ?? result.delivered_at_present),
+    read_at_present: Boolean(firstDelivery.read_at_present ?? result.read_at_present),
+    delivery_count: deliveries.length || (result.delivery_count != null && Number.isFinite(Number(result.delivery_count)) ? Number(result.delivery_count) : null),
+    provider_attempt_status: firstDelivery.attempt_status ?? result.provider_attempt_status ?? null,
     successes: Math.max(0, Number(result.successes) || 0), failures: Math.max(0, Number(result.failures) || 0),
     plan_id: result.plan_id ?? null, campaign_id: result.campaign_id ?? null,
-    message_id: result.message_id ?? null, delivery_id: result.delivery_id ?? null,
+    message_id: result.message_id ?? firstDelivery.message_id ?? null,
+    delivery_id: result.delivery_id ?? firstDelivery.delivery_id ?? null,
     correlation_id: correlationId || result.correlation_id || result.correlationId || null,
-    attempt_status: result.attempt_status || null
+    attempt_status: result.attempt_status || firstDelivery.attempt_status || null
   };
 }
 

@@ -246,6 +246,20 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     const provider = result?.data;
     const successes = Number(provider?.successes);
     const failures = Number(provider?.failures);
+    const deliveries = Array.isArray(provider?.deliveries) ? provider.deliveries : [];
+    const firstDelivery = deliveries[0] && typeof deliveries[0] === 'object' ? deliveries[0] : {};
+    const receiptId = (value) => typeof value === 'string' ? value.slice(0, 256)
+      : typeof value === 'number' && Number.isFinite(value) ? value : null;
+    const receipt = {
+      message_id: receiptId(provider?.message_id ?? firstDelivery.message_id),
+      delivery_id: receiptId(provider?.delivery_id ?? firstDelivery.delivery_id),
+      attempt_status: firstDelivery.attempt_status ?? provider?.attempt_status ?? null,
+      provider_attempt_status: firstDelivery.attempt_status ?? provider?.attempt_status ?? null,
+      provider_delivery_status: firstDelivery.delivery_status ?? provider?.delivery_status ?? null,
+      delivered_at_present: Boolean(firstDelivery.delivered_at_present ?? provider?.delivered_at_present),
+      read_at_present: Boolean(firstDelivery.read_at_present ?? provider?.read_at_present),
+      delivery_count: deliveries.length || null
+    };
     const rejected = provider?.status === 'failed' || provider?.sendAttempted === false || provider?.send_attempted === false
       || (Number.isFinite(successes) && successes === 0 && Number.isFinite(failures) && failures > 0);
     const uncertain = provider?.uncertain === true || provider?.status === 'uncertain' || !provider
@@ -258,20 +272,18 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
       error.sendAttempted = provider?.sendAttempted ?? provider?.send_attempted ?? true;
       error.correlationId = result?.correlationId || correlation;
       if (provider && typeof provider === 'object') {
-        const receiptId = (value) => typeof value === 'string' ? value.slice(0, 256)
-          : typeof value === 'number' && Number.isFinite(value) ? value : null;
         error.fcmResult = {
           provider: typeof provider.provider === 'string' ? provider.provider.slice(0, 100) : null,
           successes: Math.max(0, successes || 0), failures: Math.max(0, failures || 0),
-          message_id: receiptId(provider.message_id), delivery_id: receiptId(provider.delivery_id),
+          message_id: receipt.message_id, delivery_id: receipt.delivery_id,
           acceptedByProvider: false, sendAttempted: error.sendAttempted !== false
         };
       }
       throw error;
     }
-    return { ...provider, ...trace, correlationId: result.correlationId || correlation,
+    return { ...provider, ...trace, ...receipt, correlationId: result.correlationId || correlation,
       mode: 'live', status: failures > 0 ? 'partially_succeeded' : 'succeeded',
-      sendAttempted: true, acceptedByProvider: true, delivered: false,
+      sendAttempted: true, acceptedByProvider: true, delivered: false, delivery_status: 'unknown',
       source: provider.source || 'Laravel Notification Center' };
   }
 
