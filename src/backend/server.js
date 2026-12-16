@@ -189,6 +189,11 @@ function createApiServer({ config, db, services, logs, events }) {
     await services.purchaseSegments.refresh({ limit: 5000 });
     return services.purchaseSegments.preview(body || {});
   });
+  route('POST', /^\/api\/notifications\/fcm\/preview$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.fcmCampaigns.preview(body || {}));
+  route('POST', /^\/api\/notifications\/fcm\/plan$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body, employee }) => services.fcmCampaigns.plan(body || {}, employee?.id));
+  route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/approve$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, employee }) => services.fcmCampaigns.approve(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/simulate$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.fcmCampaigns.simulate(Number(params[0])));
+  route('GET', /^\/api\/notifications\/fcm\/plans$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.fcmCampaigns.list(query.limit));
   route('PATCH', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params, body }) => services.messaging.updateCustomer(Number(params[0]), body));
 
   route('GET', /^\/api\/employees$/, PERMISSIONS.EMPLOYEES_VIEW, () => ({ items: services.admin.listEmployees() }));

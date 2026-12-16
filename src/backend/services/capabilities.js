@@ -209,6 +209,26 @@ const CAPABILITIES = [
     }
   },
   {
+    id: 'notifications.fcm.preview',
+    scope: 'desktop',
+    name: 'معاينة إشعار FCM للعملاء',
+    description: 'حساب العملاء والأجهزة المؤهلة وعرض محتوى الإشعار دون اتصال بـ Firebase أو إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      title: { type: 'string', required: true, max: 120 },
+      body: { type: 'string', required: true, max: 2000 },
+      segment: { type: 'enum', values: ['all', 'vip', 'repeat', 'inactive', 'one_time', 'product_buyers', 'cart_abandoners', 'custom'], default: 'custom' },
+      productId: { type: 'integer', min: 1, max: 1000000000 },
+      limit: { type: 'integer', min: 1, max: 500, default: 500 }
+    },
+    plan: ['تحديد جمهور Purchase Intelligence', 'قراءة عدد الرموز المؤهلة من Laravel دون كشفها', 'عرض المحتوى والموعد دون إرسال'],
+    verify: (result) => Boolean(result && result.localOnly === true && result.sendAttempted === false && result.audience && Number.isInteger(result.audience.tokenCount)),
+    async execute({ params, services }) {
+      return services.fcmCampaigns.preview(params);
+    }
+  },
+  {
     id: 'crm.customers.search',
     scope: 'desktop',
     name: 'البحث عن عميل',
@@ -435,9 +455,9 @@ const CAPABILITIES = [
   }
 ];
 
-function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments }) {
+function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns }) {
   const byId = new Map(CAPABILITIES.map((item) => [item.id, item]));
-  const services = { db, store, messaging, channels, purchaseSegments };
+  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns };
 
   function list() {
     return CAPABILITIES.map((item) => ({

@@ -487,6 +487,32 @@ const MIGRATIONS = [
       FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
     );
   ` }
+  ,{ version: 19, name: 'fcm-notification-campaign-plans', sql: `
+    CREATE TABLE IF NOT EXISTS notification_campaign_plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      preview_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      image_url TEXT,
+      deep_link TEXT,
+      data_json TEXT NOT NULL DEFAULT '{}',
+      audience_json TEXT NOT NULL DEFAULT '{}',
+      customer_count INTEGER NOT NULL DEFAULT 0,
+      token_count INTEGER NOT NULL DEFAULT 0,
+      scheduled_at TEXT,
+      status TEXT NOT NULL DEFAULT 'awaiting_approval',
+      approval_status TEXT NOT NULL DEFAULT 'pending',
+      approved_by INTEGER,
+      approved_at TEXT,
+      provider_mode TEXT NOT NULL DEFAULT 'mock',
+      result_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (approved_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_campaign_plans_preview ON notification_campaign_plans(preview_id);
+    CREATE INDEX IF NOT EXISTS idx_notification_campaign_plans_status ON notification_campaign_plans(status, scheduled_at);
+  ` }
 
 ];
 

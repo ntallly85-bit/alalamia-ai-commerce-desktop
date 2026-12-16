@@ -206,6 +206,12 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return { ...result.data, source: result.data?.source || 'Laravel' };
   }
 
+  async function customerNotificationTargets(customerIds = []) {
+    const ids = Array.isArray(customerIds) ? customerIds.map(Number).filter((id) => Number.isInteger(id) && id > 0).slice(0, 5000) : [];
+    const result = await bridge.request('crm.customers.notification_targets', { customer_ids: ids });
+    return { ...result.data, source: result.data?.source || 'Laravel' };
+  }
+
   async function compareSalesPeriods({ current, previous } = {}) {
     if (!current?.from || !current?.to || !previous?.from || !previous?.to) {
       throw new Error('يجب تحديد بداية ونهاية الفترتين للمقارنة');
@@ -345,7 +351,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, lowStock, listOrders, salesSummary, customerInsights, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, salesSummary, customerInsights, customerNotificationTargets, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }

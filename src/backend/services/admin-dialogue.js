@@ -156,6 +156,13 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       return action('crm.customers.update', params, raw);
     }
     if (/(?:تفاصيل|معلومات).*(?:العميل|عميل)/.test(n)) return action('crm.customers.get', customer ? { id: Number(customer[1]) } : {}, raw);
+    if (/(?:اشعار|إشعار|تنبيه|اعلام).*(?:عميل|عملاء|vip|متكرر|غير نشط|سلال|منتج)/.test(n)) {
+      const segment = /vip|في اي بي|كبار العملاء/.test(n) ? 'vip' : /متكرر/.test(n) ? 'repeat' : /غير نشط/.test(n) ? 'inactive' : /سلال/.test(n) ? 'cart_abandoners' : /منتج/.test(n) ? 'product_buyers' : 'all';
+      const productMatch = n.match(/(?:منتج|product)\s*(?:رقم|#)?\s*(\d+)/);
+      const titleMatch = String(text).match(/(?:بعنوان|عنوان)\s*[:：]?\s*["“]?(.+?)["”]?(?:\s+(?:ونص|النص|محتوى)|$)/i);
+      const bodyMatch = String(text).match(/(?:ونص|النص|محتوى)\s*[:：]?\s*["“]?(.+?)["”]?$/i);
+      return action('notifications.fcm.preview', { title: titleMatch?.[1]?.trim(), body: bodyMatch?.[1]?.trim(), segment, ...(productMatch ? { productId: Number(productMatch[1]) } : {}) }, raw);
+    }
     if (/(?:اعرض|عرض|وريني|شوف).*(?:غير نشط|غير النشط|غير نشطين)/.test(n)) return action('crm.customers.segment_preview', { segment: 'inactive' }, raw);
     if (/(?:اعرض|عرض|وريني|شوف).*(?:متكرر|المتكررين|متكررين)/.test(n)) return action('crm.customers.segment_preview', { segment: 'repeat' }, raw);
     if (/(?:اعرض|عرض|وريني|شوف).*(?:سلال? متروك|السلال المتروكة|سلات متروكة)/.test(n)) return action('crm.customers.segment_preview', { segment: 'cart_abandoners' }, raw);

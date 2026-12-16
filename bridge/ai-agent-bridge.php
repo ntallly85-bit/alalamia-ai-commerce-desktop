@@ -427,6 +427,9 @@ function alamia_dispatch(string $action, array $payload): array
         case 'crm.customers.insights':
             return alamia_customers_insights($payload);
 
+        case 'crm.customers.notification_targets':
+            return alamia_customer_notification_targets($payload);
+
         case 'products.low_stock':
             return alamia_products_low_stock($payload);
 
@@ -479,7 +482,7 @@ function alamia_capabilities(): array
             'health', 'capabilities', 'products.search', 'products.get', 'products.similar',
             'catalog.categories', 'catalog.vendors', 'catalog.brands', 'catalog.offers',
             'cart.create', 'cart.get', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link',
-            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'crm.customers.insights', 'products.low_stock',
+            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'crm.customers.insights', 'crm.customers.notification_targets', 'products.low_stock',
             'products.update', 'products.archive', 'orders.update_status',
         ],
         'local_shopping_engine_used' => false,
@@ -1223,6 +1226,24 @@ function alamia_customers_insights(array $payload): array
     return ['customers' => array_slice($out, 0, $limit), 'total' => count($out), 'from' => $from, 'to' => $to, 'currency' => config('app.currency', 'USD'), 'source' => 'Laravel read-only aggregates'];
 }
 
+function alamia_customer_notification_targets(array $payload): array
+{
+    $ids = $payload['customer_ids'] ?? [];
+    if (!is_array($ids) || count($ids) > 5000) throw new InvalidArgumentException('customer_ids يجب أن تكون قائمة لا تتجاوز 5000 عنصر');
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
+    $registry = app(\App\Services\UserFcmTokenRegistry::class);
+    $includeRegistry = (bool) config('notification-center.fcm_user_token_registry', false);
+    $targets = [];
+    foreach ($ids as $customerId) {
+        $tokens = $registry->tokensForUser($customerId, $includeRegistry);
+        $targets[] = ['customer_id' => $customerId, 'token_count' => count($tokens), 'eligible' => count($tokens) > 0];
+    }
+    $eligible = array_values(array_filter($targets, fn ($target) => $target['eligible']));
+    return ['targets' => $targets, 'customer_count' => count($ids), 'eligible_customer_count' => count($eligible),
+        'token_count' => array_sum(array_column($targets, 'token_count')), 'token_status' => 'registered_unverified',
+        'registry_enabled' => $includeRegistry, 'source' => 'Laravel UserFcmTokenRegistry read-only'];
+}
+
 function alamia_test_action(string $action, array $payload): array
 {
     return match ($action) {
@@ -1236,6 +1257,10 @@ function alamia_test_action(string $action, array $payload): array
             ['customer_id' => 1, 'name' => 'عميل VIP تجريبي', 'phone' => '0501234567', 'orders_count' => 3, 'total_spent' => 350, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 116.67, 'product_ids' => [101, 102], 'product_names' => ['منتج اختبار'], 'abandoned_cart_count' => 0, 'last_cart_at' => null],
             ['customer_id' => 2, 'name' => 'عميل سلة تجريبي', 'phone' => '0507654321', 'orders_count' => 1, 'total_spent' => 25, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 25, 'product_ids' => [101], 'product_names' => ['منتج اختبار'], 'abandoned_cart_count' => 1, 'last_cart_at' => gmdate('c')]
         ], 'total' => 2, 'from' => $payload['from'] ?? null, 'to' => $payload['to'] ?? null, 'currency' => 'USD', 'source' => 'fixture:test-mode'],
+        'crm.customers.notification_targets' => ['targets' => [
+            ['customer_id' => 1, 'token_count' => 2, 'eligible' => true],
+            ['customer_id' => 2, 'token_count' => 0, 'eligible' => false]
+        ], 'customer_count' => 2, 'eligible_customer_count' => 1, 'token_count' => 2, 'token_status' => 'registered_unverified', 'registry_enabled' => true, 'source' => 'fixture:test-mode'],
         'orders.status' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
         'orders.get' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
         'products.update' => ['updated' => true, 'product' => ['id' => (int) ($payload['id'] ?? 1), 'name' => 'منتج محدث'], 'changed' => array_keys(is_array($payload['fields'] ?? null) ? $payload['fields'] : [])],
