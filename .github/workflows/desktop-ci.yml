@@ -92,6 +92,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run Node tests on Windows
+        run: npm test
+
       - name: Package Electron app
         run: npm run package:win
 
@@ -103,6 +106,27 @@ jobs:
             export PATH="/c/Program Files (x86)/NSIS:$PATH"
           fi
           npm run build:installer
+
+      - name: Create build evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $portable = Get-ChildItem -Path 'release/AlalamiaAI-win32-x64' -Recurse -File
+          $portable | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-File release/portable-sha256.txt
+          $installer = Get-ChildItem -Path 'release/AlalamiaAI-Setup-*.exe' -File
+          $installer | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-File release/installer-sha256.txt
+          Get-ChildItem -Path release -Recurse -File | Select-Object FullName, Length | Out-File release/build-files.txt
+
+      - name: Upload build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlalamiaAI-build-evidence
+          path: |
+            release/portable-sha256.txt
+            release/installer-sha256.txt
+            release/build-files.txt
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload portable app
         uses: actions/upload-artifact@v4
