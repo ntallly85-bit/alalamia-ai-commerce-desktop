@@ -232,6 +232,8 @@ function createMessagingService({ db, logs, events, channels, sync }) {
 
   function resetSimulatorConversation(id) {
     const conversation = simulatorConversation(id);
+    // Only local customer-simulator state is discarded; no store/cart/channel API.
+    db.run('DELETE FROM settings WHERE key = ?', [`dialogue.v1:customer:${encodeURIComponent(String(conversation.id))}:default`]);
     db.run('DELETE FROM messages WHERE conversation_id = ?', [conversation.id]);
     db.run("UPDATE conversations SET status='open', ai_enabled=1, closed_at=NULL, last_message_at=? WHERE id=?", [now(), conversation.id]);
     addMessage(conversation.id, 'system', 'أُعيد ضبط جلسة المحاكاة.');

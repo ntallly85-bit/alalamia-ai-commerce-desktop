@@ -196,3 +196,32 @@ textarea { min-height: 80px; resize: vertical; }
 .capability-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 0; }
 .task-row { align-items: flex-start; }
 @media (max-width: 1100px) { .admin-chat-layout { grid-template-columns: 1fr; } .admin-side { max-height: none; } }
+
+.dialogue-copy { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.command-records { display: grid; gap: 10px; width: 100%; border-top: 1px solid var(--line); padding-top: 14px; }
+.command-records > h3 { font-size: 13px; color: var(--muted); margin-bottom: 0; }
+.command-data { margin-top: 8px; font-size: 12px; }
+.command-data summary { cursor: pointer; color: var(--muted); }
+.command-data pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; direction: ltr; text-align: left; }
+.draft-plan { display: grid; gap: 10px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+.draft-plan .toolbar { margin-bottom: 0; }
+.draft-plan h3 { margin-bottom: 6px; }
+.draft-plan-task { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.draft-plan-task .admin-command-head { margin-bottom: 0; }
+.draft-plan-task strong { overflow-wrap: anywhere; }
+.plan-task-editor { display: grid; gap: 8px; }
+.diagnostics-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.diagnostics-toggle input { width: auto; }
+.customer-diagnostics { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.customer-diagnostics h3 { font-size: 13px; }
+#customer-diagnostics-items { max-height: 32vh; overflow-y: auto; }
+.diagnostic-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.diagnostic-item .kv { grid-template-columns: 110px minmax(0, 1fr); font-size: 12px; margin-bottom: 0; }
+.admin-composer .actions { margin-top: 8px; }
+.chat-input input, .admin-chat-body > .msg { min-width: 0; }
+@media (max-width: 600px) {
+  .admin-chat-body > .msg, .customer-layout .msg { max-width: 94%; }
+  .admin-composer .actions .btn { flex: 1 1 auto; }
+  .diagnostic-item .kv { grid-template-columns: 1fr; gap: 4px; }
+  .diagnostic-item dd { margin-bottom: 6px; }
+}

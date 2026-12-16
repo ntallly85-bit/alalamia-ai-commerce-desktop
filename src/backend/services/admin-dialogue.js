@@ -1,0 +1,555 @@
+'use strict';
+
+const crypto = require('crypto');
+const { badRequest, notFound } = require('../../shared/errors');
+const { normalizeText, splitRequests, analyzeMessage, createDialogueStore } = require('../../ai-engine/dialogue');
+const { normalizeDigits, extractPeriod } = require('../../ai-engine/command-intents');
+
+// These command-center operations have actual executors; campaign_prepare deliberately does not.
+const COMMAND_ACTIONS = new Set(['sales_analysis', 'weekly_report', 'top_products', 'unanswered_messages',
+  'agents_review', 'system_status', 'bridge_check', 'price_policy', 'customer_language', 'pause_ai']);
+const FINISHED = new Set(['completed_verified', 'failed', 'rejected', 'cancelled', 'uncertain']);
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const stamp = () => new Date().toISOString();
+const digits = (text) => normalizeDigits(String(text || ''));
+
+function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore } = {}) {
+  if (!commandCenter || !capabilities) throw new Error('Admin dialogue requires commandCenter and capabilities');
+  const contexts = dialogueStore || createDialogueStore({ db });
+  // admin/store/messaging stay behind the registered read/execute paths. No customer dialogue is read.
+  void admin; void store; void messaging;
+
+  function identity(employeeId, sessionId = 'default') {
+    if (!Number.isInteger(Number(employeeId)) || Number(employeeId) <= 0) throw badRequest('هوية المدير مطلوبة');
+    if (!String(sessionId).trim() || String(sessionId).length > 120) throw badRequest('معرّف الجلسة غير صالح');
+    return { owner: String(Number(employeeId)), sessionId: String(sessionId) };
+  }
+  function save(state) { return contexts.save('admin', state.owner, state.sessionId, state); }
+  function descriptors() { return capabilities.list().filter((item) => item.available !== false); }
+  function registered(id) { return descriptors().find((item) => item.id === id); }
+  function ownedCommand(state, id) {
+    const command = commandCenter.get(id);
+    if (!command || String(command.employeeId) !== state.owner) throw notFound('الأمر غير موجود في سياق المدير');
+    return command;
+  }
+  function compactResult(value) {
+    if (!value) return null;
+    const copy = clone(value);
+    if (JSON.stringify(copy).length <= 4000) return copy;
+    return { summary: String(copy.summary || copy.message || '').slice(0, 2000), truncated: true };
+  }
+  function dialogue(state) { return clone(state); }
+  function answer(state, reply, status = 'needs_clarification', extra = {}) {
+    return { id: null, status, state: status, result: { message: reply }, plan: state.plan || [],
+      agent: commandCenter.agents?.().find((item) => item.key === 'system_monitor') || null,
+      ...extra, reply, dialogue: dialogue(state) };
+  }
+  function turn(state, role, text, meta = {}) {
+    state.history.push({ role, text: String(text).slice(0, 2000), at: stamp(), ...meta });
+    state.history = state.history.slice(-40);
+    while (state.history.length > 1 && JSON.stringify(state.history).length > 24000) state.history.shift();
+  }
+  function finish(state, response) {
+    turn(state, 'assistant', response.reply, { status: response.status, commandId: response.id || null });
+    save(state);
+    return { ...response, dialogue: dialogue(state) };
+  }
+  function replyFor(command) {
+    if (command.status === 'awaiting_approval') return `${command.result?.message || 'هذه العملية تحتاج موافقة.'}\nالموافقة تتم من بطاقة الأمر في لوحة الإدارة؛ لم أنفّذ العملية.`;
+    if (['queued', 'delivered', 'running', 'approved'].includes(command.status)) return command.result?.message || 'الأمر بانتظار التنفيذ والتحقق؛ لم تتأكد النتيجة بعد.';
+    if (command.status === 'failed') return command.result?.message || command.result?.error || 'تعذر تنفيذ الأمر والتحقق من النتيجة.';
+    return command.result?.summary || command.result?.message || (command.state === 'completed_verified' ? 'تم التنفيذ والتحقق من النتيجة.' : 'تم إعداد الطلب ولم يُنفّذ بعد.');
+  }
+  function action(capability, params, text, more = {}) {
+    return { capability, params, text, ...more };
+  }
+  function phone(text) { return digits(text).match(/\+?\d{6,15}(?!\d)/)?.[0] || null; }
+  function body(text) {
+    const quoted = String(text).match(/["“”']([^"“”']+)["“”']/);
+    if (quoted) return quoted[1].trim();
+    return String(text).match(/(?:نص الرسالة|النص|محتوى|يقول|نص)\s*[:：]?\s*(.+)$/)?.[1]?.trim() || null;
+  }
+  function productId(n) {
+    const found = n.match(/(?:منتج|المنتج|product)\s*(?:رقم|#|id)?\s*(\d{1,9})(?!\d)/);
+    return found ? Number(found[1]) : null;
+  }
+  function scheduled(text) {
+    const header = normalizeText(String(text).split(/(?:النص|نص الرسالة|محتوى|يقول)\s*[:：]?/)[0].replace(/["“”'][^"“”']*["“”']/g, ''));
+    return /(?:انشئ|انشي|اضف|اعمل|سجل|راقب|ذكرني).*(?:مهمه|تذكير)|(?:كل يوم|كل اسبوع|كل شهر|كل ساعه|يوميا|اسبوعيا)/.test(header);
+  }
+  function missing(a) {
+    if (a.capability === 'store.products.update') {
+      if (!a.params.id) return 'id';
+      if (!['unitPrice', 'currentStock', 'name', 'status'].some((key) => a.params[key] !== undefined)) return a.field || 'value';
+    }
+    if (a.capability === 'device.open_app' && !a.params.app && !a.params.package) return 'app';
+    if (a.requiresPeriod && !a.params.days) return 'days';
+    const spec = registered(a.capability);
+    return Object.entries(spec?.inputs || {}).find(([key, rule]) => rule.required && (a.params[key] === undefined || a.params[key] === null || a.params[key] === ''))?.[0] || null;
+  }
+  function question(a, field) {
+    if (field === 'days') return 'أي فترة تريد تحليلها: اليوم أم الأسبوع أم عدد أيام محدد؟';
+    if (field === 'to' || field === 'phone') return a.capability === 'store.orders.get' ? 'ما رقم الهاتف المسجل في الطلب للتحقق من الهوية؟' : 'ما رقم الهاتف الذي أرسل إليه رسالة SMS؟';
+    if (field === 'text') return 'ما نص الرسالة الذي تريد إرساله؟';
+    if (field === 'id') return /customers/.test(a.capability) ? 'ما رقم العميل المطلوب؟' : 'ما رقم المنتج أو اسمه؟';
+    if (field === 'orderId') return 'ما رقم الطلب المطلوب؟';
+    if (field === 'unitPrice') return 'ما السعر الجديد للمنتج؟';
+    if (field === 'currentStock') return 'ما كمية المخزون الجديدة؟';
+    if (field === 'value') return 'ما الحقل والقيمة الجديدة للمنتج؟';
+    if (field === 'query') return /customers/.test(a.capability) ? 'ما اسم العميل أو رقم هاتفه للبحث؟' : 'ما اسم المنتج أو نوعه للبحث؟';
+    if (field === 'app') return 'أي تطبيق أفتح: واتساب أم الإعدادات أم الكاميرا أم كروم؟';
+    if (field === 'conversationId') return 'ما رقم محادثة واتساب المطلوب إرسال الرسالة إليها؟';
+    if (field === 'status') return 'ما حالة الطلب الجديدة: معلق أم قيد المعالجة أم مكتمل أم ملغي؟';
+    return 'ما التفاصيل الناقصة للطلب؟';
+  }
+
+  async function interpret(text) {
+    const raw = digits(text).trim();
+    const n = normalizeText(raw);
+    const period = extractPeriod(raw);
+    const device = n.match(/(?:الجهاز|الهاتف|device)\s*(?:رقم|#)?\s*(\d{1,9})(?!\d)/);
+    const deviceId = device ? Number(device[1]) : undefined;
+    const id = productId(n);
+    if (scheduled(text)) return { question: 'المهام المجدولة تستخدم محرك المهام الحالي. هل تريد مراجعة البيانات الآن دون جدولة؟' };
+    if (/(?:ارسل|ابعث|ابعت|send).*(?:sms|رساله نصيه)/.test(n)) {
+      return action('device.send_sms', { ...(phone(raw) ? { to: phone(raw) } : {}), ...(body(text) ? { text: body(text) } : {}) }, raw, { deviceId, contextual: digits(text) !== String(text) });
+    }
+    if (/(?:ارسل|ابعث|ابعت|send).*(?:واتساب|whatsapp)/.test(n)) {
+      const conversation = n.match(/(?:محادثه|conversation)\s*(?:رقم|#)?\s*(\d+)/);
+      return action('messaging.send_whatsapp', { ...(conversation ? { conversationId: Number(conversation[1]) } : {}), ...(body(text) ? { text: body(text) } : {}) }, raw);
+    }
+    if (/(حمله|حملات|campaign|اعلان)/.test(n)) return { unavailable: true, question: 'تنفيذ الحملات غير مربوط بمنفّذ حاليًا. هل تريد تحليل المبيعات بدلًا منه؟' };
+    if (/(?:افتح|شغل|open|launch).*(?:تطبيق|واتساب|whatsapp|اعدادات|settings|كاميرا|camera|كروم|chrome|متصفح)/.test(n)) {
+      const app = /واتساب بزنس|whatsapp business/.test(n) ? 'whatsapp_business' : /واتساب|whatsapp/.test(n) ? 'whatsapp'
+        : /اعدادات|settings/.test(n) ? 'settings' : /كاميرا|camera/.test(n) ? 'camera' : /كروم|chrome|متصفح/.test(n) ? 'chrome' : null;
+      return action('device.open_app', app ? { app } : {}, raw, { deviceId });
+    }
+    if (/(?:حاله|وضع|بطاريه|status|battery).*(?:الهاتف|الجهاز|هاتف|phone|android)|(?:الهاتف|الجهاز|phone).*(?:حاله|متصل|بطاريه|status|battery)/.test(n)) return action('device.status', {}, raw, { deviceId });
+    const customer = n.match(/(?:العميل|عميل)\s*(?:رقم|#)?\s*(\d{1,9})(?!\d)/);
+    if (/(?:عدل|حدث|غير).*(?:بيانات|ملاحظات|هاتف|اسم).*(?:العميل|عميل)/.test(n)) {
+      const params = customer ? { id: Number(customer[1]) } : {};
+      const name = String(text).match(/(?:الاسم|اسم)\s*[:：]\s*["“”']?([^"“”']+)["“”']?/);
+      const notes = String(text).match(/(?:ملاحظات|ملاحظه|ملاحظة)\s*[:：]\s*["“”']?([^"“”']+)["“”']?/);
+      if (name) params.name = name[1].trim();
+      if (notes) params.notes = notes[1].trim();
+      if (phone(raw)) params.phone = phone(raw);
+      return action('crm.customers.update', params, raw);
+    }
+    if (/(?:تفاصيل|معلومات).*(?:العميل|عميل)/.test(n)) return action('crm.customers.get', customer ? { id: Number(customer[1]) } : {}, raw);
+    if (/(?:ابحث|دور|بحث|اعرض|جد|find|search).*(?:عميل|عملاء|customer)/.test(n) && !/رد|مجاب/.test(n)) {
+      const query = raw.replace(/ابحث|دور|بحث|اعرض|جد|عن|عميل|عملاء|customer|find|search/gi, ' ').replace(/\s+/g, ' ').trim();
+      return action('crm.customers.search', query ? { query } : {}, raw);
+    }
+    if (/(?:عدل|حدث|غير|خلي|بدل).*(?:منتج|سعر|مخزون)/.test(n)) {
+      const field = /سعر/.test(n) ? 'unitPrice' : /مخزون|كميه/.test(n) ? 'currentStock' : null;
+      const value = n.match(/(?:الي|الى|بـ?|=|خليه|خليها)\s*(\d+(?:\.\d+)?)(?!\d)/)
+        || n.match(/(?:سعر|مخزون|الكميه)\s*(?:الجديد)?\s*[:=]\s*(\d+(?:\.\d+)?)/);
+      const params = id ? { id } : {};
+      if (value && field) params[field] = Number(value[1]);
+      const named = String(text).match(/(?:اسم|الاسم)\s*[:=]\s*["“”']?([^"“”']+)["“”']?/);
+      if (named) params.name = named[1].trim();
+      if (/غير نشط|اخف|اوقف/.test(n)) params.status = 'inactive';
+      if (/فعل|نشط/.test(n) && !/غير نشط/.test(n)) params.status = 'active';
+      const productName = !id ? raw.match(/(?:المنتج|منتج|سعر)\s+(.+?)(?:\s+(?:إلى|الى|الي|بـ?|الجديد)\s*\d|$)/)?.[1]?.trim() : null;
+      return action('store.products.update', params, raw, { field, productName: productName && !/^(?:\d|المنتج$|منتج$)/.test(productName) ? productName : null });
+    }
+    if (/(?:ارشف|احذف|اخف|اوقف).*(?:المنتج|منتج)/.test(n)) return action('store.products.archive', id ? { id } : {}, raw);
+    if (/(?:غير|حدث|عدل).*(?:حاله|وضع).*(?:طلب)/.test(n)) {
+      const order = n.match(/(?:الطلب|طلب)\s*(?:رقم|#)?\s*(\d+)/);
+      const status = /مكتمل|completed/.test(n) ? 'completed' : /معالجه|processing/.test(n) ? 'processing'
+        : /ملغي|الغاء|canceled/.test(n) ? 'canceled' : /مرتجع|returned/.test(n) ? 'returned'
+          : /فشل|failed/.test(n) ? 'failed' : /معلق|pending/.test(n) ? 'pending' : null;
+      return action('store.orders.update_status', { ...(order ? { orderId: Number(order[1]) } : {}), ...(status ? { status } : {}) }, raw);
+    }
+    if (/(?:حاله|تتبع|تفاصيل).*(?:الطلب|طلب)|(?:الطلب|طلب)\s+(?:رقم|#)/.test(n)) {
+      const order = n.match(/(?:الطلب|طلب)\s*(?:رقم|#)?\s*(\d+)/);
+      return action('store.orders.get', { ...(order ? { orderId: Number(order[1]) } : {}), ...(phone(raw) ? { phone: phone(raw) } : {}) }, raw);
+    }
+    if (/(?:ابحث|دور|فتش).*(?:منتج|منتجات)/.test(n)) {
+      const query = raw.replace(/(?:ابحث|دور|فتش|عن|لي|منتجات|المنتج|منتج|في المتجر)/g, ' ').replace(/\s+/g, ' ').trim();
+      return action('store.products.search', query ? { query, limit: 10 } : {}, raw);
+    }
+    if (/(?:تفاصيل|معلومات|اعرض|وريني|شوف).*(?:المنتج|منتج)|(?:المنتج|منتج)\s+(?:رقم|#)/.test(n) && !/افضل|اكثر|منخفض|نفاد|اوشك|مخزون.*قليل/.test(n)) return action('store.products.get', id ? { id } : {}, raw);
+    if (/مخزون.*(?:منخفض|قليل)|(?:اوشك|نفاد|نفد|منخفض).*مخزون|اوشكت.*النفاد/.test(n)) {
+      const threshold = n.match(/(?:اقل من|حد|threshold)\s*(\d+)/);
+      return action(/تقرير/.test(n) ? 'composite.low_stock_report' : 'store.products.low_stock', { threshold: threshold ? Number(threshold[1]) : 5 }, raw);
+    }
+    if (/طلبات|اوردرات/.test(n)) return action('store.orders.today', { days: period?.days || 1 }, raw);
+    if (/مبيعات|ايراد|ارباح/.test(n) && !/افضل|اكثر|منتجات/.test(n)) {
+      return action('store.sales.summary', period ? { days: period.days } : {}, raw, { requiresPeriod: true });
+    }
+    let understood = commandCenter.classify(raw);
+    if (['unsupported', 'needs_clarification'].includes(understood.type) && commandCenter.understand) {
+      const model = await commandCenter.understand(raw);
+      if (model.intent && !['unsupported', 'needs_clarification'].includes(model.intent)) understood = { ...understood, ...model, type: model.intent };
+    }
+    if (COMMAND_ACTIONS.has(understood.type)) return action(`command:${understood.type}`, {}, raw, { title: understood.label });
+    return { question: 'ما الذي تريد مراجعته تحديدًا: المبيعات أم المخزون أم خدمة العملاء؟' };
+  }
+
+  function validate(a) {
+    if (a.capability?.startsWith('command:')) {
+      if (!COMMAND_ACTIONS.has(a.capability.slice(8))) throw badRequest('الإجراء غير منفّذ');
+      return a;
+    }
+    if (!registered(a.capability)) throw badRequest('هذه القدرة غير مسجلة أو غير متاحة حاليًا');
+    if (missing(a)) return a;
+    const planned = capabilities.plan(a.capability, a.params, a.deviceId);
+    return { ...a, params: planned.params, deviceId: planned.deviceId || undefined, title: planned.summary };
+  }
+  async function resolveProduct(state, a) {
+    if (a.params.id || !a.productName || !registered('store.products.search')) return a;
+    const read = await commandCenter.submitCapability({ capability: 'store.products.search', params: { query: a.productName, limit: 10 }, employeeId: Number(state.owner) });
+    if (read.state !== 'completed_verified') return { ...a, lookupError: replyFor(read) };
+    const products = (read.result?.data?.products || []).slice(0, 10);
+    if (products.length === 1 && Number(products[0].id)) return { ...a, params: { ...a.params, id: Number(products[0].id) }, productName: null, contextual: true };
+    return { ...a, options: products.map((item) => ({ id: item.id, name: item.name })), productName: null };
+  }
+  function ask(state, a, rest = null, draft = false) {
+    const field = missing(a);
+    state.pending = { kind: 'action', action: a, field, rest, draft };
+    state.goal = state.goal || a.text;
+    const options = a.options?.length ? `وجدت: ${a.options.map((item) => `#${item.id} ${item.name}`).join('، ')}. ` : '';
+    const q = a.lookupError ? `${a.lookupError}\nما رقم المنتج المطلوب؟` : `${options}${question(a, field)}`;
+    return answer(state, q);
+  }
+  async function collect(state, text) {
+    const pending = state.pending;
+    const a = clone(pending.action);
+    const n = normalizeText(text);
+    const numeric = n.match(/\d+(?:\.\d+)?/);
+    const parsed = await interpret(text);
+    // Corrections replace only explicitly supplied fields, not old values from an appended sentence.
+    if (parsed.capability === a.capability) Object.assign(a.params, parsed.params);
+    const field = pending.field;
+    if (analyzeMessage(text).isCorrection) {
+      const correctedId = productId(n);
+      if (correctedId && a.capability.startsWith('store.products.')) {
+        a.params.id = correctedId; a.contextual = true;
+        if (field !== 'id') return resolveProduct(state, a);
+      }
+      if (a.capability === 'device.send_sms' && phone(text)) {
+        a.params.to = phone(text); a.contextual = true;
+        if (field === 'text' && !body(text)) return a;
+      }
+    }
+    if (field === 'days') {
+      const period = extractPeriod(text);
+      if (period) a.params.days = period.days;
+      else if (/^\d{1,2}$/.test(n) && Number(n) >= 1 && Number(n) <= 90) a.params.days = Number(n);
+    } else if (field === 'to' || field === 'phone') {
+      if (phone(text)) a.params[field] = phone(text);
+    } else if (field === 'id' || field === 'orderId' || field === 'conversationId') {
+      if (numeric && Number.isInteger(Number(numeric[0])) && Number(numeric[0]) > 0) a.params[field] = Number(numeric[0]);
+      else if (field === 'id' && /products/.test(a.capability)) a.productName = String(text).replace(/^(?:لا[،, ]+)?(?:اقصد|أقصد|قصدي)\s*/, '').trim();
+    } else if (field === 'text') a.params.text = body(text) || String(text).replace(/^(?:لا[،, ]+)?(?:اقصد|أقصد|قصدي)\s*/, '').trim();
+    else if (['unitPrice', 'currentStock'].includes(field) && numeric) a.params[field] = Number(numeric[0]);
+    else if (field === 'query') a.params.query = String(text).trim();
+    else if (field === 'value') {
+      const valueField = /سعر/.test(n) ? 'unitPrice' : /مخزون|كميه/.test(n) ? 'currentStock' : null;
+      if (valueField && numeric) a.params[valueField] = Number(numeric[0]);
+    } else if (field === 'app') {
+      a.params.app = /واتساب|whatsapp/.test(n) ? 'whatsapp' : /اعدادات|settings/.test(n) ? 'settings' : /كاميرا|camera/.test(n) ? 'camera' : /كروم|chrome/.test(n) ? 'chrome' : undefined;
+    }
+    a.contextual = true;
+    return resolveProduct(state, a);
+  }
+  function task(a) {
+    return { id: crypto.randomUUID(), title: a.title || registered(a.capability)?.name || a.text, text: a.text,
+      capability: a.capability, params: a.params, status: 'planned', dependsOn: [],
+      expectedResult: a.capability.startsWith('command:') ? 'نتيجة فعلية من خدمة مركز الأوامر مع مصدرها.' : registered(a.capability)?.description,
+      commandId: null, ...(a.deviceId ? { deviceId: a.deviceId } : {}) };
+  }
+  function reindex(plan) {
+    plan.tasks.forEach((item, index) => { item.order = index + 1; item.dependsOn = index ? [plan.tasks[index - 1].id] : []; });
+  }
+  function planReply(plan) {
+    const lines = plan.tasks.map((item) => `${item.order}. ${item.title} — ${item.status}${item.dependsOn.length ? ` (بعد المهمة ${item.order - 1})` : ''}\n   الطلب: ${item.text}\n   المتوقع: ${item.expectedResult}`).join('\n');
+    return `الخطة (مراجعة ${plan.revision}):\n${lines}\nيمكنك حذف مهمة أو إضافتها أو استبدالها. قل «نفذ الخطة» لبدء التنفيذ؛ العمليات الحساسة تنتظر موافقة لوحة الإدارة.`;
+  }
+  function cancelUnexecuted(state, item) {
+    if (!item.commandId) return;
+    const current = ownedCommand(state, item.commandId);
+    if (['planned', 'needs_clarification', 'awaiting_approval'].includes(current.status)) commandCenter.cancel(current.id, Number(state.owner));
+    else if (['queued', 'delivered', 'running', 'approved'].includes(current.status)) throw badRequest('بدأ تنفيذ أمر؛ انتظر نتيجته قبل تغيير الخطة');
+  }
+  function refresh(state) {
+    if (state.lastAction?.commandId) {
+      const current = ownedCommand(state, state.lastAction.commandId);
+      state.lastAction.status = current.status;
+      state.lastAction.state = current.state;
+      state.lastAction.result = compactResult(current.result);
+    }
+    if (!state.plan) return;
+    for (const item of state.plan.tasks) {
+      if (!item.commandId) continue;
+      const current = ownedCommand(state, item.commandId);
+      item.status = current.state === 'completed_verified' ? 'completed_verified' : current.status;
+      item.result = compactResult(current.result);
+    }
+    state.plan.status = state.plan.tasks.length && state.plan.tasks.every((item) => item.status === 'completed_verified') ? 'completed_verified'
+      : state.plan.tasks.some((item) => ['failed', 'rejected', 'cancelled', 'uncertain'].includes(item.status)) ? 'failed'
+        : state.plan.tasks.some((item) => item.status === 'awaiting_approval') ? 'awaiting_approval'
+          : state.plan.tasks.some((item) => ['queued', 'delivered', 'running', 'approved', 'submitting'].includes(item.status)) ? 'running' : 'draft';
+  }
+  function checkPlan(state, planId) {
+    if (!state.plan || (planId && state.plan.id !== String(planId))) throw notFound('الخطة غير موجودة في هذه الجلسة');
+    refresh(state);
+    return state.plan;
+  }
+  async function draft(state, texts, previous = []) {
+    const actions = [...previous];
+    for (let index = 0; index < texts.length; index += 1) {
+      let a = await interpret(texts[index]);
+      if (!a.capability) return answer(state, a.question);
+      try { a = validate(await resolveProduct(state, a)); }
+      catch (error) { return answer(state, `${error.message}. هل تريد إجراءً آخر من القدرات المتاحة؟`); }
+      if (missing(a)) return ask(state, a, { texts: texts.slice(index + 1), actions }, true);
+      actions.push(a);
+    }
+    if (state.plan) {
+      for (const item of state.plan.tasks) cancelUnexecuted(state, item);
+    }
+    state.plan = { id: crypto.randomUUID(), revision: 1, status: 'draft', goal: state.goal || texts.join(' ثم '), tasks: actions.map(task), createdAt: stamp(), executionRequested: false };
+    reindex(state.plan);
+    state.pending = null;
+    return answer(state, planReply(state.plan), 'planned');
+  }
+  async function runAction(state, a, execute, direct = false) {
+    const fingerprint = JSON.stringify([a.capability, a.params, a.deviceId || null, execute]);
+    if (state.lastAction?.fingerprint === fingerprint && state.lastAction.commandId) {
+      const existing = ownedCommand(state, state.lastAction.commandId);
+      if (existing.status !== 'cancelled' && existing.status !== 'rejected') return { ...existing, reply: replyFor(existing), dialogue: dialogue(state) };
+    }
+    let result;
+    try {
+      // Legacy submit checks scheduling before SMS, including its body. Keep message content out of that path.
+      if (['device.send_sms', 'messaging.send_whatsapp'].includes(a.capability) && /كل يوم|كل اسبوع|كل شهر|كل ساعه|يوميا|اسبوعيا|(?:انشئ|اضف|اعمل).*مهمه/.test(normalizeText(a.text))) direct = false;
+      // Keep existing submit return shape and its guard for complete, direct commands.
+      result = direct || a.capability.startsWith('command:')
+        ? await commandCenter.submit({ text: a.text, employeeId: Number(state.owner), execute })
+        : await commandCenter.submitCapability({ capability: a.capability, params: a.params, deviceId: a.deviceId, employeeId: Number(state.owner), execute });
+    } catch (error) { return answer(state, `تعذر تنفيذ الطلب: ${error.message}`, 'failed'); }
+    state.pending = null;
+    state.lastAction = { fingerprint, commandId: result.id, action: a, status: result.status, state: result.state, result: compactResult(result.result) };
+    state.slots = { ...state.slots, ...a.params };
+    return { ...result, reply: replyFor(result), dialogue: dialogue(state) };
+  }
+  async function executeInternal(state, planId) {
+    const plan = checkPlan(state, planId);
+    if (!plan.tasks.length) return answer(state, 'الخطة فارغة. ما المهمة التي تريد إضافتها؟');
+    plan.executionRequested = true;
+    for (const item of plan.tasks) {
+      if (item.status === 'completed_verified') continue;
+      if (item.commandId || FINISHED.has(item.status) || item.status === 'submitting') break;
+      if (item.dependsOn.some((id) => plan.tasks.find((t) => t.id === id)?.status !== 'completed_verified')) { item.status = 'blocked'; break; }
+      // Persist before submitting. A restart in this window remains uncertain rather than replaying a sensitive action.
+      item.status = 'submitting'; save(state);
+      try {
+        validate(action(item.capability, item.params, item.text, { deviceId: item.deviceId }));
+        const result = item.capability.startsWith('command:')
+          ? await commandCenter.submit({ text: item.text, employeeId: Number(state.owner), execute: true })
+          : await commandCenter.submitCapability({ capability: item.capability, params: item.params, deviceId: item.deviceId, employeeId: Number(state.owner), execute: true });
+        item.commandId = result.id;
+        item.status = result.state === 'completed_verified' ? 'completed_verified' : result.status;
+        item.result = compactResult(result.result);
+      } catch (error) { item.status = 'failed'; item.result = { message: error.message }; }
+      save(state);
+      if (item.status !== 'completed_verified') break;
+    }
+    let blocked = false;
+    for (const item of plan.tasks) {
+      if (blocked && !item.commandId && !FINISHED.has(item.status)) item.status = 'blocked';
+      if (item.status !== 'completed_verified') blocked = true;
+    }
+    refresh(state);
+    const pending = plan.tasks.find((item) => item.status !== 'completed_verified');
+    const reply = !pending ? 'اكتملت جميع مهام الخطة وتحققت نتائجها.'
+      : pending.status === 'awaiting_approval' ? `المهمة ${pending.order} تحتاج موافقة من بطاقة الأمر #${pending.commandId} في لوحة الإدارة. توقفت المهام التابعة؛ لم أنفّذ العملية الحساسة.`
+        : ['failed', 'rejected', 'cancelled'].includes(pending.status) ? `توقفت الخطة عند المهمة ${pending.order}: ${pending.result?.message || pending.status}. لم تُنفّذ المهام التابعة.`
+          : `المهمة ${pending.order} بانتظار نتيجة موثقة (${pending.status}). توقفت المهام التابعة؛ قل «نفذ الخطة» بعد وصول النتيجة للمتابعة.`;
+    const status = !pending ? 'completed' : plan.status === 'failed' ? 'failed' : pending.status === 'awaiting_approval' ? 'awaiting_approval' : 'planned';
+    return answer(state, reply, status, { state: !pending ? 'completed_verified' : status, result: { message: reply, tasks: clone(plan.tasks) } });
+  }
+  function selectedTask(plan, taskId) {
+    return plan.tasks.find((item) => item.id === String(taskId)) || plan.tasks[Number(taskId) - 1];
+  }
+  async function editInternal(state, { planId, action: operation, taskId, text }, prepared = null) {
+    const plan = checkPlan(state, planId);
+    const aliases = { delete: 'remove', update: 'replace', 'حذف': 'remove', 'إضافة': 'add', 'اضافة': 'add', 'استبدال': 'replace' };
+    operation = aliases[operation] || operation;
+    if (!['add', 'remove', 'replace'].includes(operation)) throw badRequest('التعديل يدعم إضافة أو حذف أو استبدال مهمة');
+    const target = operation === 'add' ? null : selectedTask(plan, taskId);
+    if (operation !== 'add' && !target) throw notFound('المهمة غير موجودة في الخطة');
+    if (target?.status === 'completed_verified') throw badRequest('المهمة نُفذت بالفعل؛ أضف مهمة جديدة بدل تغيير نتيجتها');
+    let replacement;
+    if (operation !== 'remove') {
+      if (operation === 'add' && plan.tasks.length >= 8) throw badRequest('الحد الأقصى للخطة ثماني مهام');
+      if (!prepared && (!String(text || '').trim() || splitRequests(text).length !== 1)) throw badRequest('أرسل إجراءً واحدًا مكتملًا للمهمة');
+      replacement = prepared || await interpret(text);
+      if (!replacement.capability) return answer(state, replacement.question);
+      try { replacement = validate(await resolveProduct(state, replacement)); }
+      catch (error) { return answer(state, `${error.message}. ما الإجراء البديل؟`); }
+      if (missing(replacement)) {
+        const response = ask(state, replacement);
+        state.pending.edit = { planId: plan.id, action: operation, taskId: target?.id };
+        return response;
+      }
+    }
+    // Preflight every pending command before cancelling any approval or changing the draft.
+    for (const item of plan.tasks) {
+      if (item.commandId && ['queued', 'delivered', 'running', 'approved'].includes(ownedCommand(state, item.commandId).status)) throw badRequest('بدأ تنفيذ أمر؛ انتظر نتيجته قبل تغيير الخطة');
+      if (item.status === 'submitting') throw badRequest('حالة إرسال مهمة غير مؤكدة؛ تحقق من مركز الأوامر قبل التعديل');
+    }
+    for (const item of plan.tasks) {
+      if (item.status === 'completed_verified') continue;
+      cancelUnexecuted(state, item);
+      item.commandId = null; item.status = 'planned'; delete item.result;
+    }
+    if (operation === 'add') plan.tasks.push(task(replacement));
+    else if (operation === 'remove') plan.tasks.splice(plan.tasks.indexOf(target), 1);
+    else plan.tasks.splice(plan.tasks.indexOf(target), 1, task(replacement));
+    plan.revision += 1; plan.status = 'draft'; plan.executionRequested = false;
+    reindex(plan); state.pending = null;
+    return answer(state, `عدّلت الخطة وألغيت طلبات الموافقة غير المنفذة السابقة.\n${planReply(plan)}`, 'planned');
+  }
+
+  async function send({ text, employeeId, sessionId = 'default', execute = true } = {}) {
+    const who = identity(employeeId, sessionId);
+    if (!String(text || '').trim() || String(text).length > 4000) throw badRequest('اكتب رسالة لا تتجاوز 4000 حرف');
+    return contexts.run('admin', who.owner, who.sessionId, async (state) => {
+      const analysis = analyzeMessage(text);
+      const n = analysis.normalized;
+      turn(state, 'user', text);
+      refresh(state);
+      let response;
+      if (analysis.isReset) {
+        if (state.plan) for (const item of state.plan.tasks) cancelUnexecuted(state, item);
+        if (state.lastAction?.commandId) cancelUnexecuted(state, state.lastAction);
+        state = contexts.reset('admin', who.owner, who.sessionId);
+        turn(state, 'user', text);
+        response = answer(state, 'بدأنا محادثة جديدة. ما الذي تريد العمل عليه؟', 'planned');
+      } else if (analysis.intent === 'greeting') response = answer(state, 'أهلًا، أقدر أراجع بيانات المتجر وأرتب معك خطة قابلة للتنفيذ. ما هدفك الآن؟', 'planned');
+      else if (!state.plan && !state.pending && splitRequests(text).length === 1 && scheduled(text)) {
+        if (!execute) response = answer(state, 'طلب المهمة المجدولة محفوظ كمناقشة فقط؛ لم أنشئ مهمة ولم أغيّر جدول التنفيذ.', 'planned');
+        else {
+          const result = await commandCenter.submit({ text: digits(text), employeeId: Number(state.owner), execute: true });
+          response = { ...result, reply: replyFor(result), dialogue: dialogue(state) };
+        }
+      }
+      else if (analysis.isConfirmation && state.plan) response = execute ? await executeInternal(state, state.plan.id) : answer(state, planReply(state.plan), 'planned');
+      else if (state.plan && /^(?:اعرض|وريني|شوف|ما هي|ايش)?\s*(?:الخطه|خطه التنفيذ|الخطة الحاليه)[.!؟?]*$/.test(n)) response = answer(state, planReply(state.plan), 'planned');
+      else if (analysis.isConfirmation && state.lastAction?.commandId) {
+        const previous = ownedCommand(state, state.lastAction.commandId);
+        response = { ...previous, reply: replyFor(previous), dialogue: dialogue(state) };
+      } else if (/^(?:نفذ الخطه|نفذ|اعتمد الخطه)/.test(n)) response = answer(state, 'لا توجد خطة محفوظة في هذه الجلسة. ما المهام التي تريد تنفيذها؟');
+      else if (state.plan && /^(?:احذف|الغ|اضف|ضيف|عدل|غير|استبدل).*(?:مهمه|خطوه|للخطه|الخطه)/.test(n)) {
+        const ordinal = n.match(/(?:مهمه|خطوه)\s*(\d+)/)?.[1] || (/الاول/.test(n) ? 1 : /الثاني/.test(n) ? 2 : /الثالث/.test(n) ? 3 : null);
+        const operation = /^(?:احذف|الغ)/.test(n) ? 'remove' : /^(?:اضف|ضيف)/.test(n) ? 'add' : 'replace';
+        const taskText = String(text).replace(/^(?:اضف|أضف|ضيف|عدل|عدّل|غير|غيّر|استبدل)\s*(?:مهمة|مهمه|خطوة|خطوه)?\s*(?:للخطة|للخطه|الأولى|الاولى|الثانية|الثانيه|الثالثة|الثالثه|\d+)?\s*(?:بـ|ب|:|إلى|الى)?\s*/, '');
+        response = await editInternal(state, { planId: state.plan.id, action: operation, taskId: ordinal, text: taskText });
+      } else if (state.pending?.kind === 'goal_period') {
+        const period = extractPeriod(text);
+        if (!period) response = answer(state, 'نبدأ بتحليل أي فترة: اليوم أم الأسبوع أم الشهر؟');
+        else { state.slots.days = period.days; response = await draft(state, [`اعرض مبيعات آخر ${period.days} أيام`, 'اعرض المنتجات منخفضة المخزون']); }
+      } else if (state.pending?.kind === 'action') {
+        let a;
+        // A complete new action changes direction; a slot-only reply continues the pending action.
+        const newAction = await interpret(text);
+        if (newAction.capability && newAction.capability !== state.pending.action.capability && !analysis.isCorrection) {
+          state.pending = null; a = newAction;
+          try { a = validate(await resolveProduct(state, a)); response = missing(a) ? ask(state, a) : await runAction(state, a, execute); }
+          catch (error) { response = answer(state, `${error.message}. ما الإجراء البديل؟`); }
+        } else {
+          const pending = clone(state.pending);
+          a = await collect(state, text);
+          try {
+            a = validate(a);
+            if (missing(a)) response = ask(state, a, pending.rest, pending.draft);
+            else if (pending.edit) response = await editInternal(state, pending.edit, a);
+            else if (pending.draft) response = await draft(state, pending.rest?.texts || [], [...(pending.rest?.actions || []), a]);
+            else response = await runAction(state, a, execute);
+            if (missing(a) && pending.edit && state.pending) state.pending.edit = pending.edit;
+          } catch (error) { response = answer(state, `${error.message}. ${question(a, pending.field)}`); }
+        }
+      } else if (analysis.isCorrection && state.plan) {
+        const corrected = await interpret(text);
+        const matches = state.plan.tasks.filter((item) => item.status !== 'completed_verified' && item.capability === corrected.capability);
+        response = matches.length === 1
+          ? await editInternal(state, { planId: state.plan.id, action: 'replace', taskId: matches[0].id, text: String(text).replace(/^.*?(?:اقصد|أقصد|قصدي)\s*/, '') })
+          : answer(state, 'أي مهمة في الخطة تريد تصحيحها، وما الإجراء البديل؟');
+      } else if (analysis.isCorrection && state.lastAction?.action) {
+        const previous = state.lastAction.action;
+        let a = await interpret(text);
+        if (!a.capability || a.capability !== previous.capability) {
+          a = clone(previous);
+          const period = extractPeriod(text);
+          const value = n.match(/\d+(?:\.\d+)?/);
+          const id = productId(n);
+          if (period && /sales|orders.today/.test(a.capability)) a.params.days = period.days;
+          else if (id) a.params.id = id;
+          else if (value && a.capability === 'store.products.update' && (a.field || a.params.unitPrice !== undefined || a.params.currentStock !== undefined)) a.params[a.field || (a.params.unitPrice !== undefined ? 'unitPrice' : 'currentStock')] = Number(value[0]);
+          else if (a.capability === 'device.send_sms' && phone(text)) a.params.to = phone(text);
+          else if (a.capability === 'device.send_sms') a.params.text = body(text) || String(text).replace(/^.*?(?:اقصد|أقصد|قصدي)\s*/, '');
+          else return finish(state, answer(state, 'ما التفاصيل التي تريد تصحيحها؟'));
+        } else a.params = { ...previous.params, ...a.params };
+        a.text = String(text); a.contextual = true;
+        try {
+          a = validate(a);
+          cancelUnexecuted(state, state.lastAction);
+          state.lastAction = null;
+          response = missing(a) ? ask(state, a) : await runAction(state, a, execute);
+        } catch (error) { response = answer(state, `${error.message}. ما التصحيح المطلوب؟`); }
+      } else if (/(?:ازود|ازيد|ارفع|احسن|اطور|نزود|نزيد|تحسين|زياده).*(?:مبيعات|بيع|متجر)|(?:المبيعات|مبيعاتنا).*(?:ضعيف|قليل)/.test(n)) {
+        state.goal = String(text); state.pending = { kind: 'goal_period' };
+        let facts = 'أقترح أن نبدأ بتحليل المبيعات ثم فحص المخزون من بيانات المتجر.';
+        if (execute && registered('store.sales.summary')) {
+          const read = await commandCenter.submitCapability({ capability: 'store.sales.summary', params: { days: 7 }, employeeId: Number(state.owner) });
+          state.slots.baseline = { commandId: read.id, status: read.status, result: compactResult(read.result) };
+          facts = read.state === 'completed_verified' ? `راجعت آخر أسبوع: ${read.result?.data?.totals?.orders ?? 'غير محدد'} طلب، الإيراد ${read.result?.data?.totals?.revenue ?? 'غير متاح'} ${read.result?.data?.currency || ''}. المصدر: ${read.result?.data?.source || 'جسر المتجر'}.` : `تعذرت قراءة المبيعات: ${replyFor(read)}`;
+        }
+        response = answer(state, `${facts}\nنبدأ بتحليل أي فترة: اليوم أم الأسبوع أم الشهر؟`);
+      } else {
+        const clauses = splitRequests(text);
+        if (clauses.length > 1) { state.goal = String(text); response = await draft(state, clauses); }
+        else {
+          let a = await interpret(text);
+          if (!a.capability) response = answer(state, `${state.expired ? 'انتهى السياق السابق. ' : ''}${a.question}`);
+          else {
+            try {
+              a = validate(await resolveProduct(state, a));
+              state.goal = a.text;
+              response = missing(a) ? ask(state, a) : await runAction(state, a, execute, !a.contextual && !/وريني|ابعث|ابعت|فتش|شوف|خلي/.test(n));
+            } catch (error) { response = answer(state, `${error.message}. هل تريد إجراءً آخر من القدرات المتاحة؟`); }
+          }
+        }
+      }
+      return finish(state, response);
+    });
+  }
+  function getHistory(employeeId, sessionId = 'default') {
+    const who = identity(employeeId, sessionId);
+    const state = contexts.load('admin', who.owner, who.sessionId);
+    refresh(state); save(state);
+    return dialogue(state);
+  }
+  async function reset(employeeId, sessionId = 'default') {
+    const who = identity(employeeId, sessionId);
+    return contexts.run('admin', who.owner, who.sessionId, (state) => {
+      if (state.plan) for (const item of state.plan.tasks) cancelUnexecuted(state, item);
+      if (state.lastAction?.commandId) cancelUnexecuted(state, state.lastAction);
+      return contexts.reset('admin', who.owner, who.sessionId);
+    });
+  }
+  async function editPlan({ employeeId, sessionId = 'default', ...changes } = {}) {
+    const who = identity(employeeId, sessionId);
+    return contexts.run('admin', who.owner, who.sessionId, async (state) => finish(state, await editInternal(state, changes)));
+  }
+  async function executePlan({ employeeId, sessionId = 'default', planId } = {}) {
+    const who = identity(employeeId, sessionId);
+    return contexts.run('admin', who.owner, who.sessionId, async (state) => finish(state, await executeInternal(state, planId)));
+  }
+  return { send, getHistory, reset, editPlan, executePlan };
+}
+
+module.exports = { createAdminDialogue };

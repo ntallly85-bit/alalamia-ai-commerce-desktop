@@ -22,7 +22,8 @@ function createChannelManager({ db, channels, messaging, agent, logs, events }) 
         checkoutUrl: result.checkoutUrl || null,
         usage: result.usage || null
       });
-      const channel = channels.getChannel(channelId);
+      const simulator = messaging.isSimulatorConversation?.(fresh) === true;
+      const channel = !simulator && channelId ? channels.getChannel(channelId) : null;
       let delivery = { sent: false };
       if (channel && channel.type !== 'manual') {
         try {
@@ -31,7 +32,7 @@ function createChannelManager({ db, channels, messaging, agent, logs, events }) 
           logs.error('channels', 'تعذر إرسال رد المساعد إلى القناة', { error: error.message, conversationId: conversation.id });
         }
       } else {
-        delivery = { sent: true, provider: 'dashboard' };
+        delivery = { sent: false, recorded: true, simulated: simulator, provider: simulator ? 'simulator' : 'dashboard' };
       }
       events.emit('message.created', { conversationId: conversation.id, id: saved.id, role: 'assistant' });
       return { conversation, message, reply: saved, replied: true, delivery, provider: result.provider };
@@ -39,7 +40,8 @@ function createChannelManager({ db, channels, messaging, agent, logs, events }) 
       logs.error('ai', 'فشل توليد رد المساعد', { error: error.message, conversationId: conversation.id });
       const fallbackText = 'تعذر تجهيز رد الآن بسبب مشكلة مؤقتة في المحرك الآلي. تحب أحوّلك لموظف بشري يكمل معك؟';
       const saved = messaging.addMessage(conversation.id, 'assistant', fallbackText, { provider: 'unavailable', error: error.message });
-      const channel = channels.getChannel(channelId);
+      const simulator = messaging.isSimulatorConversation?.(fresh) === true;
+      const channel = !simulator && channelId ? channels.getChannel(channelId) : null;
       if (channel && channel.type !== 'manual') {
         try { await channels.sendText(channel, phone, fallbackText); }
         catch (sendError) { logs.warn('channels', 'تعذر إرسال الرد الاحتياطي', { error: sendError.message }); }

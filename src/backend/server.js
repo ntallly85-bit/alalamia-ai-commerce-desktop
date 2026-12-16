@@ -8,7 +8,7 @@ const path = require('path');
 const { URL } = require('url');
 const { WebSocketServer } = require('ws');
 const { PERMISSIONS } = require('../shared/permissions');
-const { AppError, ERROR_CODES, badRequest, unauthorized, notFound } = require('../shared/errors');
+const { AppError, ERROR_CODES, badRequest, unauthorized, notFound, forbidden } = require('../shared/errors');
 const { APP_VERSION } = require('../shared/constants');
 const { validateAttachment } = require('../shared/attachments');
 
@@ -40,6 +40,12 @@ function createApiServer({ config, db, services, logs, events }) {
 
   const routes = [];
   const route = (method, pattern, permission, handler) => routes.push({ method, pattern, permission, handler });
+
+  function dialogueSession(value) {
+    const id = String(value ?? 'default').trim();
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw badRequest('معرف جلسة الحوار غير صالح');
+    return id;
+  }
 
   route('GET', /^\/health$/, null, () => {
     let bridgeConfigured = false;
@@ -161,7 +167,15 @@ function createApiServer({ config, db, services, logs, events }) {
     });
     return services.messaging.simulatorConversation(conversation.id);
   });
-  route('POST', /^\/api\/customer-chat\/sessions\/(\d+)\/reset$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params }) => services.messaging.resetSimulatorConversation(Number(params[0])));
+  route('GET', /^\/api\/customer-chat\/sessions\/(\d+)\/diagnostics$/, PERMISSIONS.AI_MANAGE, ({ params }) => {
+    const conversation = services.messaging.simulatorConversation(Number(params[0]));
+    return services.agent.simulatorDiagnostics(conversation.id);
+  });
+  route('POST', /^\/api\/customer-chat\/sessions\/(\d+)\/reset$/, PERMISSIONS.CONVERSATIONS_REPLY, async ({ params }) => {
+    const conversation = services.messaging.simulatorConversation(Number(params[0]));
+    await services.agent.resetSimulator(conversation.id);
+    return services.messaging.resetSimulatorConversation(conversation.id);
+  });
 
   route('GET', /^\/api\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.messaging.listCustomers({ q: query.q, limit: query.limit || 100, offset: query.offset || 0 }));
   route('GET', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.messaging.getCustomer(Number(params[0])));
@@ -216,13 +230,17 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/ai\/commands\/(\d+)\/approve$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.commandCenter.approve(Number(params[0]), employee.id));
   route('POST', /^\/api\/ai\/commands\/(\d+)\/reject$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.commandCenter.reject(Number(params[0]), employee.id, body.reason));
   route('POST', /^\/api\/ai\/commands\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.commandCenter.cancel(Number(params[0]), employee.id));
-  route('GET', /^\/api\/ai\/chat$/, PERMISSIONS.AI_VIEW, ({ query }) => ({
-    messages: services.commandCenter.list(Number(query.limit) || 40),
+  route('GET', /^\/api\/ai\/chat$/, PERMISSIONS.AI_VIEW, ({ query, employee }) => ({
+    messages: services.commandCenter.list(Number(query.limit) || 40).filter((item) => item.employeeId === employee.id),
     tasks: services.automation.list(),
     capabilities: services.capabilities.list(),
-    devices: services.devices.list({ status: 'active' })
+    devices: services.devices.list({ status: 'active' }),
+    dialogue: services.adminDialogue.getHistory(employee.id, dialogueSession(query.sessionId))
   }));
-  route('POST', /^\/api\/ai\/chat$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.commandCenter.submit({ text: body.text, execute: body.execute !== false, employeeId: employee.id }));
+  route('POST', /^\/api\/ai\/chat$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.send({ text: body.text, execute: body.execute !== false, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
+  route('POST', /^\/api\/ai\/chat\/reset$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.reset(employee.id, dialogueSession(body.sessionId)));
+  route('PATCH', /^\/api\/ai\/chat\/plan$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.editPlan({ planId: body.planId, action: body.action, taskId: body.taskId, text: body.text, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
+  route('POST', /^\/api\/ai\/chat\/plan\/execute$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.executePlan({ planId: body.planId, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
   route('GET', /^\/api\/ai\/tasks$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.automation.list({ status: query.status || null }) }));
   route('POST', /^\/api\/ai\/tasks$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.automation.save(body, employee.id));
   route('GET', /^\/api\/ai\/tasks\/(\d+)$/, PERMISSIONS.AI_VIEW, ({ params }) => services.automation.get(Number(params[0])));
@@ -403,6 +421,11 @@ function createApiServer({ config, db, services, logs, events }) {
           employee = authenticate(req);
           if (!employee) throw unauthorized();
           if (entry.permission) services.auth.requirePermission(employee, entry.permission);
+          const adminDialoguePath = /^\/api\/ai\/(?:chat|commands|approvals|understand)(?:\/|$)/.test(url.pathname);
+          const privateDiagnostics = /^\/api\/customer-chat\/sessions\/\d+\/diagnostics$/.test(url.pathname);
+          if ((adminDialoguePath || privateDiagnostics) && employee.role !== 'admin') {
+            throw forbidden('الحوار الإداري وتشخيص المحاكي مخصصان للمدير فقط');
+          }
         }
         const result = await entry.handler({ params: match.slice(1), query: queryParams(url.searchParams), body, employee, deviceSession, token, req, res, rawBody });
         if (res.headersSent) return;

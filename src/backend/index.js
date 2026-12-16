@@ -22,13 +22,15 @@ const { createAndroidDataService } = require('./services/android-data');
 const { BridgeClient } = require('../store-integration/bridge-client');
 const { createAgent } = require('../ai-engine/agent');
 const { createCommandCenter } = require('./services/command-center');
+const { createAdminDialogue } = require('./services/admin-dialogue');
+const { createDialogueStore } = require('../ai-engine/dialogue');
 const { createCapabilitiesService } = require('./services/capabilities');
 const { createAutomationCenter } = require('./services/automation-center');
 const { createChannelManager } = require('../channels/manager');
 const { createApiServer } = require('./server');
 const { createBackground } = require('./background');
 
-async function start({ dataDir, port } = {}) {
+async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const root = path.join(__dirname, '..', '..');
   const resolvedDataDir = dataDir || path.join(root, 'data');
   const config = loadConfig({ dataDir: resolvedDataDir, defaultsPath: path.join(root, 'config', 'default.json') });
@@ -87,7 +89,9 @@ async function start({ dataDir, port } = {}) {
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
-  const agent = createAgent({ admin, messaging, store, logs, config, commandCenter });
+  const dialogueStore = createDialogueStore({ db });
+  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore });
+  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
@@ -96,6 +100,7 @@ async function start({ dataDir, port } = {}) {
 
   const services = {
     db, config, logs, events, tasks, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, devices, agent, commandCenter, automation, capabilities,
+    dialogueStore, adminDialogue,
     provisioning,
     channelManager,
     bridgeStatus() {
@@ -166,10 +171,10 @@ async function start({ dataDir, port } = {}) {
   const background = createBackground({ config, services, logs });
   services.background = background;
 
-  const listenPort = Number(port || process.env.ALALAMIA_PORT || config.server.port);
+  const listenPort = Number(port ?? process.env.ALALAMIA_PORT ?? config.server.port);
   const listenHost = process.env.ALALAMIA_HOST || config.server.host;
   const address = await api.listen(listenPort, listenHost);
-  background.start();
+  if (backgroundEnabled) background.start();
   logs.info('server', 'تشغيل النظام', { port: address.port, version: config.app.version });
 
   let stopped = false;

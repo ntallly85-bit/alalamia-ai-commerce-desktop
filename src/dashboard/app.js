@@ -10,6 +10,16 @@ const S = {
   chatMode: 'customer',
   simulatorId: Number(localStorage.getItem('alalamia_sim_conversation')) || null,
   lastCommandStatus: '',
+  adminDraft: '',
+  adminDialogue: null,
+  adminCommands: [],
+  adminBusy: false,
+  planEditor: null,
+  simulatorDrafts: {},
+  simulatorBusy: false,
+  simulatorDiagnostics: false,
+  customerRenderGeneration: 0,
+  adminRenderGeneration: 0,
   ws: null,
   wsGeneration: 0,
   wsReconnectTimer: null,
@@ -50,6 +60,8 @@ const TITLES = {
 function hasPerm(permission) {
   return S.perms.includes('*') || S.perms.includes(permission);
 }
+
+function isAdmin() { return S.user?.role === 'admin'; }
 
 async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
@@ -117,6 +129,9 @@ $('#logout-btn').onclick = () => logout();
 function logout() {
   if (S.token) api('/api/auth/logout', { method: 'POST' }).catch(() => {});
   S.token = null; S.user = null; S.perms = [];
+  S.adminDraft = ''; S.adminDialogue = null; S.adminCommands = []; S.planEditor = null;
+  S.lastCommandStatus = ''; S.simulatorDiagnostics = false; S.simulatorDrafts = {};
+  S.customerRenderGeneration += 1; S.adminRenderGeneration += 1;
   localStorage.removeItem('alalamia_token');
   S.wsGeneration += 1;
   if (S.wsReconnectTimer) { clearTimeout(S.wsReconnectTimer); S.wsReconnectTimer = null; }
@@ -138,7 +153,7 @@ async function boot() {
     $('#app').classList.remove('hidden');
     $$('#nav .nav-item').forEach((btn) => {
       const perm = btn.dataset.perm;
-      btn.classList.toggle('hidden', !!perm && !hasPerm(perm));
+      btn.classList.toggle('hidden', (!!perm && !hasPerm(perm)) || (btn.dataset.view === 'command-center' && !isAdmin()));
     });
     connectWs();
     await navigate('dashboard');
@@ -235,6 +250,7 @@ $('#nav').addEventListener('click', (event) => {
 });
 
 async function navigate(view) {
+  if (view === 'command-center' && !isAdmin()) return toast('المحادثة الإدارية مخصصة للمدير فقط', 'error');
   S.view = view;
   if (S.statusTimer) { clearInterval(S.statusTimer); S.statusTimer = null; }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
@@ -312,7 +328,16 @@ function statusLabel(status) {
 
 /* ----------------------------- conversations ----------------------------- */
 
+function setSimulatorBusy(busy) {
+  S.simulatorBusy = busy;
+  $$('#customer-chat-form button, #new-sim, #reset-sim').forEach((button) => {
+    button.disabled = busy;
+    if (button.type === 'submit' || button.getAttribute?.('type') === 'submit') button.textContent = busy ? 'جارٍ الإرسال…' : 'إرسال';
+  });
+}
+
 async function renderConversations(mode = S.chatMode || 'customer') {
+  const generation = ++S.customerRenderGeneration;
   S.chatMode = mode;
   const tabs = `<div class="chat-tabs">
     <button class="btn ${mode === 'customer' ? 'primary' : ''}" data-chat-mode="customer">محادثة العميل</button>
@@ -320,6 +345,7 @@ async function renderConversations(mode = S.chatMode || 'customer') {
   </div>`;
   if (mode === 'inbox') {
     const data = await api('/api/conversations?limit=80');
+    if (generation !== S.customerRenderGeneration || S.view !== 'conversations') return;
     S.conversations = data.items;
     $('#content').innerHTML = `${tabs}<div class="chat-layout">
       <div class="card conv-list" id="conv-list">
@@ -344,19 +370,21 @@ async function renderConversations(mode = S.chatMode || 'customer') {
   if (S.simulatorId) {
     conversation = await api(`/api/customer-chat/sessions/${S.simulatorId}`).catch(() => null);
   }
+  if (generation !== S.customerRenderGeneration || S.view !== 'conversations') return;
   if (!conversation) {
     conversation = await api('/api/customer-chat/sessions', { method: 'POST', body: { name: 'عميل محاكي' } });
+    if (generation !== S.customerRenderGeneration || S.view !== 'conversations') return;
     S.simulatorId = conversation.id;
     localStorage.setItem('alalamia_sim_conversation', String(conversation.id));
   }
-  const allSessions = [conversation, ...sessions.items.filter((item) => item.id !== conversation.id)];
+  const allSessions = [conversation, ...(sessions.items || []).filter((item) => item.id !== conversation.id)];
   const messageHtml = (m) => {
     const role = m.role === 'user' ? 'user' : m.role === 'assistant' ? 'assistant' : 'system';
     const products = Array.isArray(m.meta?.products) ? m.meta.products : [];
     const productHtml = products.length
       ? `<div class="chat-products">${products.slice(0, 5).map((p) => `<div class="chat-product"><strong>${esc(p.name || `#${p.id}`)}</strong><span>${esc(p.discounted_price_formatted || p.unit_price_formatted || p.price || 'السعر غير متاح')}</span></div>`).join('')}</div>`
       : '';
-    return `<div class="msg ${role}">${esc(m.content)}${productHtml}<div class="meta">${role === 'assistant' ? 'مساعد المتجر' : role === 'user' ? 'العميل' : 'نظام'} · ${fmt(m.createdAt)}</div></div>`;
+    return `<div class="msg ${role}">${esc(m.content ?? m.text)}${productHtml}<div class="meta">${role === 'assistant' ? 'مساعد المتجر' : role === 'user' ? 'العميل' : 'نظام'} · ${fmt(m.createdAt)}</div></div>`;
   };
   $('#content').innerHTML = `${tabs}<div class="chat-layout customer-layout">
     <div class="card conv-list">
@@ -369,36 +397,65 @@ async function renderConversations(mode = S.chatMode || 'customer') {
     </div>
     <div class="card chat-panel">
       <div class="chat-head"><div><strong>محادثة العميل (محاكي)</strong><div class="small muted">اكتب كما يكتب العميل. المساعد يرد من بيانات المتجر الفعلية ويسأل عند نقص المعلومة.</div></div>
-        <div class="actions"><button class="btn sm" id="reset-sim">مسح المحادثة</button></div></div>
-      <div class="chat-body" id="customer-chat-body">${conversation.messages.map(messageHtml).join('') || '<div class="empty">اكتب أول رسالة للعميل…</div>'}</div>
-      <form class="chat-input" id="customer-chat-form"><input id="customer-chat-text" placeholder="مثال: هل عندكم هواتف سامسونج؟" autocomplete="off"><button class="btn primary" type="submit">إرسال</button></form>
+        <div class="actions">${isAdmin() ? `<label class="diagnostics-toggle"><input type="checkbox" id="customer-diagnostics-toggle" ${S.simulatorDiagnostics ? 'checked' : ''} aria-controls="customer-diagnostics"> التشخيص الإداري</label>` : ''}<button class="btn sm" id="reset-sim" ${S.simulatorBusy ? 'disabled' : ''}>مسح المحادثة</button></div></div>
+      <div class="chat-body" id="customer-chat-body" role="log" aria-label="سجل محادثة العميل">${(conversation.messages || []).map(messageHtml).join('') || '<div class="empty">اكتب أول رسالة للعميل…</div>'}</div>
+      <form class="chat-input" id="customer-chat-form"><input id="customer-chat-text" aria-label="رسالة العميل" value="${esc(S.simulatorDrafts[conversation.id] || '')}" placeholder="مثال: هل عندكم هواتف سامسونج؟" autocomplete="off"><button class="btn primary" type="submit" ${S.simulatorBusy ? 'disabled' : ''}>${S.simulatorBusy ? 'جارٍ الإرسال…' : 'إرسال'}</button></form>
+      ${isAdmin() ? `<section id="customer-diagnostics" class="customer-diagnostics ${S.simulatorDiagnostics ? '' : 'hidden'}" aria-label="التشخيص الإداري للمحاكي"><h3>تشخيص إداري — لا يظهر للعميل</h3><div id="customer-diagnostics-items"></div></section>` : ''}
     </div>
   </div>`;
   $$('[data-chat-mode]').forEach((button) => { button.onclick = () => renderConversations(button.dataset.chatMode); });
   $$('[data-sim-id]').forEach((item) => {
     item.onclick = () => { S.simulatorId = Number(item.dataset.simId); localStorage.setItem('alalamia_sim_conversation', String(S.simulatorId)); renderConversations('customer'); };
   });
-  $('#new-sim').onclick = async () => {
-    const created = await api('/api/customer-chat/sessions', { method: 'POST', body: { name: 'عميل محاكي' } });
-    S.simulatorId = created.id;
-    localStorage.setItem('alalamia_sim_conversation', String(created.id));
-    renderConversations('customer');
-  };
-  $('#reset-sim').onclick = async () => {
+  $('#new-sim').disabled = S.simulatorBusy;
+  $('#new-sim').onclick = guard(async () => {
+    if (S.simulatorBusy) return;
+    const token = S.token;
+    setSimulatorBusy(true);
+    try {
+      const created = await api('/api/customer-chat/sessions', { method: 'POST', body: { name: 'عميل محاكي' } });
+      if (S.token !== token) return;
+      S.simulatorId = created.id;
+      localStorage.setItem('alalamia_sim_conversation', String(created.id));
+    } finally { setSimulatorBusy(false); }
+    if (S.view === 'conversations') await renderConversations('customer');
+  });
+  $('#reset-sim').onclick = guard(async () => {
+    if (S.simulatorBusy) return;
     if (!confirm('مسح رسائل هذه الجلسة والبدء من جديد؟')) return;
-    await api(`/api/customer-chat/sessions/${conversation.id}/reset`, { method: 'POST' });
-    renderConversations('customer');
+    setSimulatorBusy(true);
+    try { await api(`/api/customer-chat/sessions/${conversation.id}/reset`, { method: 'POST' }); }
+    finally { setSimulatorBusy(false); }
+    if (S.view === 'conversations') await renderConversations('customer');
+  });
+  const diagnosticsToggle = $('#customer-diagnostics-toggle');
+  if (diagnosticsToggle) diagnosticsToggle.onchange = () => {
+    S.simulatorDiagnostics = diagnosticsToggle.checked;
+    $('#customer-diagnostics').classList.toggle('hidden', !S.simulatorDiagnostics);
+    if (S.simulatorDiagnostics) loadCustomerDiagnostics(conversation.id);
+    else $('#customer-diagnostics-items').textContent = '';
   };
+  if (isAdmin() && S.simulatorDiagnostics) loadCustomerDiagnostics(conversation.id);
   const body = $('#customer-chat-body');
   body.scrollTop = body.scrollHeight;
+  $('#customer-chat-text').oninput = (event) => { S.simulatorDrafts[conversation.id] = event.target.value; };
   $('#customer-chat-form').onsubmit = async (event) => {
     event.preventDefault();
+    if (S.simulatorBusy) return;
     const input = $('#customer-chat-text');
+    const draft = input.value;
     const text = input.value.trim();
     if (!text) return;
-    input.value = '';
-    input.disabled = true;
-    body.insertAdjacentHTML('beforeend', `<div class="msg user">${esc(text)}<div class="meta">العميل · الآن</div></div>`);
+    S.simulatorDrafts[conversation.id] = draft;
+    const token = S.token;
+    setSimulatorBusy(true);
+    const sendButton = event.target.querySelector('button[type="submit"]');
+    sendButton.disabled = true;
+    sendButton.textContent = 'جارٍ الإرسال…';
+    const pending = document.createElement('div');
+    pending.className = 'msg user';
+    pending.innerHTML = `${esc(text)}<div class="meta">العميل · جارٍ الإرسال</div>`;
+    body.appendChild(pending);
     const typing = document.createElement('div');
     typing.className = 'msg assistant typing';
     typing.innerHTML = '<span></span><span></span><span></span><div class="meta">المساعد يكتب…</div>';
@@ -406,11 +463,25 @@ async function renderConversations(mode = S.chatMode || 'customer') {
     body.scrollTop = body.scrollHeight;
     try {
       await api(`/api/customer-chat/sessions/${conversation.id}/messages`, { method: 'POST', body: { text } });
-      await renderConversations('customer');
+      if (S.token !== token) return;
+      if (S.simulatorDrafts[conversation.id] === draft) {
+        S.simulatorDrafts[conversation.id] = '';
+        if (S.simulatorId === conversation.id && $('#customer-chat-text')) $('#customer-chat-text').value = '';
+      }
+      pending.innerHTML = `${esc(text)}<div class="meta">العميل · أُرسلت</div>`;
     } catch (error) {
+      pending.remove();
       typing.remove();
-      input.disabled = false;
       toast(error.message, 'error');
+      return;
+    } finally {
+      setSimulatorBusy(false);
+      sendButton.disabled = false;
+      sendButton.textContent = 'إرسال';
+    }
+    if (S.view === 'conversations' && S.chatMode === 'customer') {
+      try { await renderConversations('customer'); }
+      catch (error) { typing.remove(); toast(`أُرسلت الرسالة؛ تعذر تحديث السجل: ${error.message}`, 'error'); }
     }
   };
 }
@@ -736,22 +807,150 @@ function renderCampaigns() {
 
 /* -------------------------- command center -------------------------- */
 
+const DIALOGUE_STATES = {
+  planned: 'مخطط', draft: 'مسودة', pending: 'بانتظار المعلومات', awaiting_approval: 'بانتظار الموافقة',
+  approved: 'معتمد', queued: 'في قائمة الانتظار', running: 'قيد التنفيذ', blocked: 'متوقف على مهمة سابقة',
+  completed: 'مكتمل', completed_verified: 'منفذ ومتحقق', succeeded: 'نجح', failed: 'فشل',
+  uncertain: 'غير مؤكد', rejected: 'مرفوض', cancelled: 'ملغى', expired: 'انتهى السياق'
+};
+
+function dialogueStateClass(state) {
+  return ['completed_verified', 'succeeded'].includes(state) ? 'active'
+    : ['failed', 'rejected', 'cancelled', 'expired'].includes(state) ? 'error'
+      : ['pending', 'awaiting_approval', 'approved', 'queued', 'running', 'blocked'].includes(state) ? 'pending' : 'inactive';
+}
+
+function dialogueText(value) {
+  return value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+function adminDialogueHistory(chat) {
+  if (Array.isArray(chat.dialogue?.history)) return chat.dialogue.history.filter(Boolean);
+  // Older servers expose command cards only: use their actual result text, never invent a reply.
+  return (Array.isArray(chat.messages) ? chat.messages : []).filter(Boolean).flatMap((command) => {
+    const reply = command.reply?.text || (typeof command.reply === 'string' ? command.reply : '') || command.result?.summary || command.result?.message;
+    return [{ role: 'user', text: command.text, createdAt: command.createdAt },
+      ...(reply ? [{ role: 'assistant', text: reply, createdAt: command.updatedAt || command.createdAt }] : [])];
+  });
+}
+
+function adminDialogueMessage(message) {
+  const role = message.role === 'user' ? 'user' : message.role === 'assistant' ? 'assistant' : 'system';
+  return `<div class="msg ${role}">${esc(message.text ?? message.content)}<div class="meta">${role === 'user' ? 'المدير' : role === 'assistant' ? 'المساعد الإداري' : 'نظام'} · ${fmt(message.createdAt)}</div></div>`;
+}
+
+function draftPlanHtml(dialogue) {
+  const plan = dialogue?.plan;
+  if (!plan || !Array.isArray(plan.tasks)) return '';
+  const locked = !!dialogue.expired || plan.id == null;
+  const cannotRun = locked || !plan.tasks.length || ['running', 'completed', 'completed_verified', 'succeeded', 'cancelled'].includes(plan.status);
+  const editor = S.planEditor && String(S.planEditor.planId) === String(plan.id) ? S.planEditor : null;
+  const taskRows = plan.tasks.filter(Boolean).map((task) => {
+    const dependencies = (Array.isArray(task.dependsOn) ? task.dependsOn : []).map((id) => {
+      const dependency = plan.tasks.find((item) => item && String(item.id) === String(id));
+      return dependency ? `${id}: ${dependency.title || dependency.text || ''}` : id;
+    });
+    const taskLocked = locked || task.id == null;
+    return `<div class="draft-plan-task"><div class="admin-command-head"><strong>${esc(task.title || task.text || 'مهمة')}</strong><span class="badge ${dialogueStateClass(task.status)}">${esc(DIALOGUE_STATES[task.status] || task.status || 'مخطط')}</span></div>
+      ${task.title && task.text ? `<div class="small dialogue-copy">${esc(task.text)}</div>` : ''}
+      <div class="small muted">القدرة: ${esc(task.capability || 'لم تحدد بعد')}</div>
+      <div class="small">الاعتماديات: ${esc(dependencies.length ? dependencies.join(' · ') : 'لا توجد')}</div>
+      <div class="small dialogue-copy">النتيجة المتوقعة: ${esc(dialogueText(task.expectedResult))}</div>
+      ${task.result != null ? `<div class="small dialogue-copy">النتيجة الفعلية: ${esc(dialogueText(task.result))}</div>` : ''}
+      ${task.error ? `<div class="small error-text">${esc(dialogueText(task.error))}</div>` : ''}
+      ${task.commandId != null ? `<div class="small muted">الأمر المرتبط: #${esc(task.commandId)}</div>` : ''}
+      <div class="actions"><button type="button" class="btn sm" data-plan-edit="${esc(task.id)}" data-locked="${taskLocked}" ${S.adminBusy || taskLocked ? 'disabled' : ''}>تعديل</button><button type="button" class="btn sm danger" data-plan-remove="${esc(task.id)}" data-locked="${taskLocked}" ${S.adminBusy || taskLocked ? 'disabled' : ''}>حذف</button></div></div>`;
+  }).join('');
+  return `<section class="draft-plan" id="draft-plan"><div class="toolbar"><div><h3>خطة الحوار</h3><div class="small muted">#${esc(plan.id)} · المراجعة ${esc(plan.revision ?? '—')} · ${esc(DIALOGUE_STATES[plan.status] || plan.status || 'مسودة')}</div></div></div>
+    ${dialogue.goal || plan.goal ? `<div class="small dialogue-copy">الهدف: ${esc(dialogueText(dialogue.goal || plan.goal))}</div>` : ''}
+    ${dialogue.expired ? '<div class="note">انتهى سياق الحوار. ابدأ محادثة جديدة قبل تنفيذ الخطة.</div>' : ''}
+    <div class="list">${taskRows || '<div class="empty">لا توجد مهام في الخطة بعد</div>'}</div>
+    <div class="actions"><button type="button" class="btn sm" id="plan-add-task" data-locked="${locked}" ${S.adminBusy || locked ? 'disabled' : ''}>إضافة مهمة</button><button type="button" class="btn sm primary" id="execute-chat-plan" data-locked="${cannotRun}" ${S.adminBusy || cannotRun ? 'disabled' : ''}>تشغيل الخطة</button></div>
+    <form id="plan-task-form" class="plan-task-editor ${editor ? '' : 'hidden'}"><label class="field"><span id="plan-task-label">${editor?.taskId != null ? 'تعديل المهمة' : 'مهمة جديدة'}</span><textarea id="plan-task-text" rows="2" required aria-label="نص مهمة الخطة">${esc(editor?.text || '')}</textarea></label><div class="actions"><button type="submit" class="btn sm primary" ${S.adminBusy ? 'disabled' : ''}>حفظ المهمة</button><button type="button" class="btn sm" id="plan-task-cancel" ${S.adminBusy ? 'disabled' : ''}>إلغاء التعديل</button></div></form>
+    <p class="small muted">التشغيل يتبع الصلاحيات والاعتماديات. العمليات الحساسة تبقى في بطاقات الموافقة.</p></section>`;
+}
+
+function customerDiagnosticsHtml(data) {
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return items.filter(Boolean).map((item) => `<div class="diagnostic-item"><strong>${item.messageId != null ? `رسالة #${esc(item.messageId)}` : 'تحليل رسالة'}</strong><dl class="kv">
+    ${[['النية', item.intent], ['البيانات المستخرجة', item.slots], ['القدرة', item.capability], ['المعاملات', item.params], ['الحالة', item.status], ['المصدر', item.source], ['نتيجة التنفيذ', item.result]].map(([label, value]) => `<dt>${esc(label)}</dt><dd class="dialogue-copy">${esc(dialogueText(value))}</dd>`).join('')}</dl></div>`).join('') || '<div class="empty">لا توجد بيانات تشخيص لهذه الجلسة بعد</div>';
+}
+
+async function loadCustomerDiagnostics(id) {
+  if (!isAdmin() || !S.simulatorDiagnostics) return;
+  const target = $('#customer-diagnostics-items');
+  if (!target) return;
+  target.textContent = 'جارٍ تحميل التشخيص…';
+  try {
+    const data = await api(`/api/customer-chat/sessions/${encodeURIComponent(id)}/diagnostics`);
+    if (isAdmin() && S.simulatorDiagnostics && target === $('#customer-diagnostics-items') && String(id) === String(S.simulatorId)) target.innerHTML = customerDiagnosticsHtml(data);
+  } catch (error) {
+    if (isAdmin() && S.simulatorDiagnostics && target === $('#customer-diagnostics-items')) target.textContent = `تعذر تحميل التشخيص: ${error.message}`;
+  }
+}
+
+function setAdminChatBusy(busy) {
+  S.adminBusy = busy;
+  $$('#admin-chat-form button, #draft-plan button, #refresh-commands, #reset-admin-chat, [data-approve-command], [data-reject-command], [data-cancel-command], [data-cancel-device-command], [data-task-run], [data-task-pause], [data-task-resume], [data-task-cancel]').forEach((button) => { button.disabled = busy || button.dataset.locked === 'true'; });
+  const send = $('#run-command');
+  if (send) send.textContent = busy ? 'جارٍ الإرسال…' : 'إرسال';
+}
+
+function rememberAdminResponse(command) {
+  if (!command) return;
+  if (command.dialogue) S.adminDialogue = command.dialogue;
+  if (command.id != null && (command.status || command.state || command.result)) {
+    S.adminCommands = [...S.adminCommands.filter((item) => String(item.id) !== String(command.id)), command];
+  }
+  const reply = command.reply?.text || (typeof command.reply === 'string' ? command.reply : '');
+  S.lastCommandStatus = [command.status || command.state, reply || command.result?.summary || command.result?.message].filter(Boolean).join(' — ') || 'تم تحديث الحوار';
+}
+
+async function adminChatRequest(path, options, onSuccess) {
+  if (!isAdmin() || S.adminBusy) return;
+  const token = S.token;
+  setAdminChatBusy(true);
+  let accepted = false;
+  try {
+    const command = await api(path, options);
+    if (S.token !== token || !isAdmin()) return;
+    rememberAdminResponse(command);
+    if (onSuccess) onSuccess(command);
+    accepted = true;
+  } catch (error) {
+    S.lastCommandStatus = error.message;
+    const box = $('#command-result');
+    if (box) { box.style.display = 'block'; box.textContent = error.message; }
+    toast(error.message, 'error');
+  } finally { setAdminChatBusy(false); }
+  if (accepted && S.view === 'command-center') {
+    try { await renderCommandCenter(); }
+    catch (error) { toast(`استجاب الخادم؛ تعذر تحديث العرض: ${error.message}`, 'error'); }
+  }
+}
+
 async function renderCommandCenter() {
+  if (!isAdmin()) return;
+  const generation = ++S.adminRenderGeneration;
   const [chat, agents, monitoring, deviceCommands] = await Promise.all([
     api('/api/ai/chat?limit=40'),
     api('/api/ai/agents'),
     api('/api/ai/monitoring').catch(() => ({ providers: [], aiLogs: [] })),
     api('/api/android/commands?limit=20').catch(() => ({ items: [] }))
   ]);
-  const stateLabels = {
-    planned: 'مخطط', awaiting_approval: 'بانتظار الموافقة', approved: 'معتمد', running: 'قيد التنفيذ',
-    completed_verified: 'منفذ ومتحقق', failed: 'فشل', uncertain: 'غير مؤكد', rejected: 'مرفوض', cancelled: 'ملغى'
-  };
-  const stateClass = (state) => state === 'completed_verified' ? 'active' : state === 'failed' || state === 'rejected' || state === 'cancelled' ? 'error' : state === 'awaiting_approval' || state === 'approved' || state === 'running' ? 'pending' : 'inactive';
+  if (generation !== S.adminRenderGeneration || S.view !== 'command-center' || !isAdmin()) return;
+  if (chat.dialogue) S.adminDialogue = chat.dialogue;
+  else if (S.adminDialogue) chat.dialogue = S.adminDialogue;
+  const stateLabels = DIALOGUE_STATES;
+  const stateClass = dialogueStateClass;
   const riskLabel = { low: 'منخفض', medium: 'متوسط', high: 'مرتفع' };
-  const messages = [...chat.messages].sort((a, b) => a.id - b.id);
+  const commands = new Map(S.adminCommands.map((item) => [String(item.id), item]));
+  (Array.isArray(chat.messages) ? chat.messages : []).filter(Boolean).forEach((item) => commands.set(String(item.id), item));
+  const messages = [...commands.values()].sort((a, b) => Number(a.id) - Number(b.id));
+  S.adminCommands = messages;
+  const history = adminDialogueHistory({ ...chat, messages });
   const approvalCard = (command) => {
-    if (command.state !== 'awaiting_approval') return '';
+    if ((command.state || command.status) !== 'awaiting_approval') return '';
     const result = command.result || {};
     const params = result.params || {};
     const rows = [
@@ -766,7 +965,7 @@ async function renderCommandCenter() {
     ];
     return `<div class="approval-card"><div class="approval-title">بطاقة موافقة</div>
       ${rows.map(([label, value]) => `<div class="approval-row"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join('')}
-      <div class="approval-actions"><button class="btn sm primary" data-approve-command="${command.id}">موافقة</button><button class="btn sm danger" data-reject-command="${command.id}">رفض</button></div></div>`;
+      <div class="approval-actions"><button class="btn sm primary" data-approve-command="${esc(command.id)}">موافقة</button><button class="btn sm danger" data-reject-command="${esc(command.id)}">رفض</button></div></div>`;
   };
   const resultCard = (command) => {
     const result = command.result || {};
@@ -785,19 +984,21 @@ async function renderCommandCenter() {
       const products = result.data.products || result.data.items;
       lines.push(`<div class="command-products">${products.slice(0, 5).map((product) => `<div class="chat-product"><strong>${esc(product.name || ('#' + product.id))}</strong><span>${esc(product.discounted_price_formatted || product.unit_price_formatted || (product.stock ?? ''))}</span></div>`).join('')}</div>`);
     }
+    if (command.error || result.error) lines.push(`<div class="note danger">${esc(dialogueText(command.error || result.error))}</div>`);
+    if (result.data != null) lines.push(`<details class="command-data"><summary>بيانات التنفيذ الفعلية</summary><pre>${esc(JSON.stringify(result.data, null, 2))}</pre></details>`);
     return lines.join('');
   };
   const messageHtml = (command) => {
     return `<div class="admin-command">
-      <div class="admin-command-head"><span class="admin-agent">${esc(command.agent?.name || 'مساعد إداري')}</span><span class="badge ${stateClass(command.state)}">${esc(stateLabels[command.state] || command.state)}</span><span class="small muted">#${command.id} · ${fmt(command.createdAt)}</span></div>
+      <div class="admin-command-head"><span class="admin-agent">${esc(command.agent?.name || 'مساعد إداري')}</span><span class="badge ${stateClass(command.state || command.status)}">${esc(stateLabels[command.state || command.status] || command.state || command.status)}</span><span class="small muted">#${esc(command.id)} · ${fmt(command.createdAt)}</span></div>
       <div class="admin-command-text">${esc(command.text)}</div>
-      ${command.plan?.length ? `<div class="command-plan">${command.plan.map((step, index) => `<span>${index + 1}. ${esc(step)}</span>`).join('')}</div>` : ''}
+      ${Array.isArray(command.plan) && command.plan.length ? `<div class="command-plan">${command.plan.map((step, index) => `<span>${index + 1}. ${esc(dialogueText(step))}</span>`).join('')}</div>` : ''}
       ${resultCard(command)}
       ${approvalCard(command)}
-      ${['planned', 'awaiting_approval'].includes(command.state) ? `<div class="actions" style="margin-top:8px"><button class="btn sm danger" data-cancel-command="${command.id}">إلغاء</button></div>` : ''}
+      ${['planned', 'awaiting_approval'].includes(command.state || command.status) ? `<div class="actions" style="margin-top:8px"><button class="btn sm danger" data-cancel-command="${esc(command.id)}">إلغاء</button></div>` : ''}
     </div>`;
   };
-  const taskRows = chat.tasks.map((task) => `<div class="list-row task-row">
+  const taskRows = (chat.tasks || []).map((task) => `<div class="list-row task-row">
     <div><strong>#${task.id} ${esc(task.name)}</strong><div class="small muted">${esc(task.commandText)} · ${esc(task.taskType)} · ${esc(task.scheduleKind)}${task.nextRunAt ? ` · ${fmt(task.nextRunAt)}` : ''}</div>${task.lastStatus ? `<div class="small muted">آخر تنفيذ: ${esc(task.lastStatus)} · ${fmt(task.lastRunAt)}</div>` : ''}</div>
     <div class="actions"><span class="badge ${task.status === 'active' ? 'active' : task.status === 'cancelled' ? 'error' : 'pending'}">${esc(task.status)}</span>
       <button class="btn sm" data-task-run="${task.id}">تشغيل</button>
@@ -805,10 +1006,11 @@ async function renderCommandCenter() {
       <button class="btn sm" data-task-history="${task.id}">السجل</button>
       <button class="btn sm danger" data-task-cancel="${task.id}">إلغاء</button>
     </div></div>`).join('');
-  const capabilityChips = chat.capabilities.filter((item) => item.available !== false).map((item) => `<span class="badge inactive" title="${esc(item.description)}">${esc(item.name)}</span>`).join(' ');
+  const capabilityChips = (chat.capabilities || []).filter((item) => item.available !== false).map((item) => `<span class="badge inactive" title="${esc(item.description)}">${esc(item.name)}</span>`).join(' ');
   const deviceRows = deviceCommands.items.map((item) => `<div class="list-row"><div><strong>${esc(item.capability)}</strong><div class="small muted">${esc(item.deviceName)} · ${fmt(item.createdAt)}${item.error ? ` · ${esc(item.error)}` : ''}</div></div><div class="actions"><span class="badge ${item.status === 'succeeded' ? 'active' : ['failed','expired','cancelled','rejected'].includes(item.status) ? 'error' : 'pending'}">${esc(item.status)}</span>${['queued','delivered'].includes(item.status) ? `<button class="btn sm danger" data-cancel-device-command="${item.id}">إلغاء</button>` : ''}</div></div>`).join('');
   $('#content').innerHTML = `<div class="admin-chat-layout">
     <aside class="card admin-side">
+      ${draftPlanHtml(chat.dialogue)}
       <div class="toolbar"><div><h3>المهام</h3><p class="muted small">إنشاء وتشغيل ومتابعة المهام</p></div><button class="btn sm primary" id="new-automation">مهمة</button></div>
       <div class="list">${taskRows || '<div class="empty">لا توجد مهام بعد. اكتب في المحادثة: أنشئ مهمة لمراجعة الطلبات كل يوم.</div>'}</div>
       <div class="toolbar" style="margin-top:12px"><h3>القدرات المسجلة</h3></div><div class="capability-chips">${capabilityChips}</div>
@@ -817,11 +1019,13 @@ async function renderCommandCenter() {
       <div class="toolbar" style="margin-top:12px"><h3>أوامر الأجهزة</h3></div><div class="list">${deviceRows || '<div class="empty">لا توجد أوامر أجهزة</div>'}</div>
     </aside>
     <section class="card admin-chat">
-      <div class="chat-head"><div><strong>المحادثة الإدارية</strong><div class="small muted">اكتب طلبك بالعربية. الإجراءات الحساسة تظهر كبطاقة موافقة قبل التنفيذ.</div></div><button class="btn sm" id="refresh-commands">تحديث</button></div>
-      <div class="admin-chat-body" id="admin-chat-body">${messages.map(messageHtml).join('') || '<div class="empty">لا توجد أوامر بعد. ابدأ بسؤال أو طلب.</div>'}</div>
+      <div class="chat-head"><div><strong>المحادثة الإدارية</strong><div class="small muted">ناقش طلبك والخطة بالعربية. الإجراءات الحساسة تظهر كبطاقة موافقة قبل التنفيذ.</div></div><div class="actions"><button class="btn sm" id="refresh-commands">تحديث</button><button class="btn sm" id="reset-admin-chat">محادثة جديدة</button></div></div>
+      ${chat.dialogue?.expired && !chat.dialogue?.plan ? '<div class="note">انتهى سياق الحوار. ابدأ محادثة جديدة لاستعادة سياق واضح.</div>' : ''}
+      <div class="admin-chat-body" id="admin-chat-body" role="log" aria-label="سجل الحوار الإداري">${history.map(adminDialogueMessage).join('') || '<div class="empty">ابدأ بسؤال أو طلب؛ سيجمع المساعد المعلومات الناقصة معك.</div>'}
+        ${messages.length ? `<div class="command-records"><h3>الأوامر والنتائج الفعلية والموافقات</h3>${messages.map(messageHtml).join('')}</div>` : ''}</div>
       <form class="admin-composer" id="admin-chat-form">
-        <textarea id="command-text" rows="3" placeholder="مثال: اعرض مبيعات آخر سبعة أيام… أو أنشئ مهمة لمراجعة الطلبات كل يوم"></textarea>
-        <div class="actions"><button class="btn primary" type="submit" id="run-command">تنفيذ</button><button class="btn" type="button" id="plan-command">عرض الخطة فقط</button><button class="btn" type="button" id="understand-command">اختبار الفهم</button></div>
+        <textarea id="command-text" rows="3" aria-label="رسالة المساعد الإداري" placeholder="مثال: اعرض مبيعات آخر سبعة أيام… أو أنشئ مهمة لمراجعة الطلبات كل يوم">${esc(S.adminDraft)}</textarea>
+        <div class="actions"><button class="btn primary" type="submit" id="run-command">إرسال</button><button class="btn" type="button" id="plan-command">عرض الخطة فقط</button><button class="btn" type="button" id="understand-command">اختبار الفهم</button></div>
         <div id="command-result" class="note" style="margin-top:10px;${S.lastCommandStatus ? '' : 'display:none'}">${esc(S.lastCommandStatus)}</div>
       </form>
     </section>
@@ -829,48 +1033,96 @@ async function renderCommandCenter() {
   const chatBody = $('#admin-chat-body');
   chatBody.scrollTop = chatBody.scrollHeight;
   async function submitCommand(execute) {
-    const text = $('#command-text').value.trim();
+    if (S.adminBusy || !isAdmin()) return;
+    const input = $('#command-text');
+    const draft = input.value;
+    const text = draft.trim();
     if (!text) return toast('اكتب الأمر أولًا', 'error');
-    const box = $('#command-result'); box.style.display = 'block'; box.textContent = 'جارٍ تحليل الأمر…';
-    $('#run-command').disabled = true;
-    $('#plan-command').disabled = true;
-    try {
-      const command = await api('/api/ai/chat', { method: 'POST', body: { text, execute } });
-      S.lastCommandStatus = `${command.status} — ${command.result?.summary || command.result?.message || command.agent?.name || ''}`;
+    S.adminDraft = draft;
+    const box = $('#command-result'); box.style.display = 'block'; box.textContent = 'جارٍ إرسال الرسالة…';
+    await adminChatRequest('/api/ai/chat', { method: 'POST', body: { text, execute } }, () => {
+      if (S.adminDraft === draft) { S.adminDraft = ''; input.value = ''; }
       box.textContent = S.lastCommandStatus;
-      await renderCommandCenter();
-    } catch (error) {
-      box.textContent = error.message;
-      $('#run-command').disabled = false;
-      $('#plan-command').disabled = false;
-    }
+    });
   }
   $('#admin-chat-form').onsubmit = (event) => { event.preventDefault(); submitCommand(true); };
+  $('#command-text').oninput = (event) => { S.adminDraft = event.target.value; };
   $('#command-text').onkeydown = (event) => {
-    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submitCommand(true); }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submitCommand(true); }
   };
-  $('#run-command').onclick = () => submitCommand(true);
   $('#plan-command').onclick = () => submitCommand(false);
-  $('#refresh-commands').onclick = () => renderCommandCenter();
+  $('#refresh-commands').onclick = guard(async () => { if (!S.adminBusy) await renderCommandCenter(); });
+  $('#reset-admin-chat').onclick = async () => {
+    if (S.adminBusy || !confirm('بدء حوار إداري جديد ومسح سياق الحوار والخطة الحالية؟ لا يُلغي ذلك الأوامر المنفذة.')) return;
+    await adminChatRequest('/api/ai/chat/reset', { method: 'POST' }, (response) => {
+      S.adminDialogue = response?.dialogue || null;
+      S.planEditor = null;
+    });
+  };
+  const plan = chat.dialogue?.plan;
+  if (plan && $('#draft-plan')) {
+    const openEditor = (task = null) => {
+      if (S.adminBusy) return;
+      S.planEditor = { planId: plan.id, taskId: task?.id ?? null, text: task?.text || task?.title || '' };
+      $('#plan-task-label').textContent = task ? 'تعديل المهمة' : 'مهمة جديدة';
+      $('#plan-task-text').value = S.planEditor.text;
+      $('#plan-task-form').classList.remove('hidden');
+      $('#plan-task-text').focus();
+    };
+    $('#plan-add-task').onclick = () => openEditor();
+    $$('[data-plan-edit]').forEach((button) => { button.onclick = () => openEditor(plan.tasks.find((task) => task && String(task.id) === button.dataset.planEdit)); });
+    $$('[data-plan-remove]').forEach((button) => {
+      button.onclick = async () => {
+        if (S.adminBusy || !confirm('حذف هذه المهمة من الخطة؟')) return;
+        const task = plan.tasks.find((item) => item && String(item.id) === button.dataset.planRemove);
+        if (!task) return;
+        await adminChatRequest('/api/ai/chat/plan', { method: 'PATCH', body: { planId: plan.id, action: 'remove', taskId: task.id } }, () => {
+          if (S.planEditor?.taskId === task.id) S.planEditor = null;
+        });
+      };
+    });
+    $('#plan-task-text').oninput = (event) => { if (S.planEditor) S.planEditor.text = event.target.value; };
+    $('#plan-task-cancel').onclick = () => { if (!S.adminBusy) { S.planEditor = null; $('#plan-task-form').classList.add('hidden'); } };
+    $('#plan-task-form').onsubmit = async (event) => {
+      event.preventDefault();
+      if (S.adminBusy || !S.planEditor) return;
+      const text = $('#plan-task-text').value.trim();
+      if (!text) return;
+      const editor = S.planEditor;
+      const submittedText = $('#plan-task-text').value;
+      editor.text = submittedText;
+      await adminChatRequest('/api/ai/chat/plan', { method: 'PATCH', body: {
+        planId: plan.id, action: editor.taskId == null ? 'add' : 'replace', taskId: editor.taskId ?? undefined, text
+      } }, () => { if (S.planEditor === editor && editor.text === submittedText) S.planEditor = null; });
+    };
+    $('#execute-chat-plan').onclick = async () => {
+      if (S.adminBusy || !confirm('تشغيل مهام الخطة الحالية حسب اعتمادياتها؟ العمليات الحساسة ستحتاج موافقة منفصلة.')) return;
+      await adminChatRequest('/api/ai/chat/plan/execute', { method: 'POST', body: { planId: plan.id } });
+    };
+  }
+  setAdminChatBusy(S.adminBusy);
   $('#new-agent').onclick = () => agentModal();
   $('#new-automation').onclick = () => automationModal();
   $('#understand-command').onclick = async () => {
+    if (S.adminBusy) return;
     const text = $('#command-text').value.trim();
     if (!text) return toast('اكتب الأمر أولًا', 'error');
     const box = $('#command-result'); box.style.display = 'block'; box.textContent = 'جارٍ اختبار الفهم…';
+    setAdminChatBusy(true);
     try {
       const result = await api('/api/ai/understand', { method: 'POST', body: { text } });
-      box.innerHTML = `<strong>${esc(result.label)}</strong><br>الوكيل: ${esc(result.agent.name)}<br>المصدر: ${esc(result.understanding)}${result.model ? ` · النموذج: ${esc(result.model)}` : ''}<br>الثقة: ${result.confidence === null ? 'غير متاحة' : `${Math.round(result.confidence * 100)}%`}${result.clarification ? `<br>سؤال التوضيح: ${esc(result.clarification)}` : ''}`;
+      box.innerHTML = `<strong>${esc(result.label)}</strong><br>الوكيل: ${esc(result.agent?.name)}<br>المصدر: ${esc(result.understanding)}${result.model ? ` · النموذج: ${esc(result.model)}` : ''}<br>الثقة: ${result.confidence == null ? 'غير متاحة' : `${Math.round(result.confidence * 100)}%`}${result.clarification ? `<br>سؤال التوضيح: ${esc(result.clarification)}` : ''}`;
     } catch (error) { box.textContent = error.message; }
+    finally { setAdminChatBusy(false); }
   };
-  $$('[data-cancel-device-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/android/commands/${button.dataset.cancelDeviceCommand}/cancel`, { method: 'POST' }); toast('تم إلغاء أمر الجهاز', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
-  $$('[data-approve-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/commands/${button.dataset.approveCommand}/approve`, { method: 'POST' }); toast('تمت الموافقة وإرسال الأمر إلى المنفذ', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
-  $$('[data-reject-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/commands/${button.dataset.rejectCommand}/reject`, { method: 'POST', body: { reason: 'رفض من المحادثة الإدارية' } }); toast('تم رفض العملية', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
-  $$('[data-cancel-command]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/commands/${button.dataset.cancelCommand}/cancel`, { method: 'POST' }); toast('تم إلغاء الأمر', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
-  $$('[data-task-run]').forEach((button) => { button.onclick = async () => { try { const result = await api(`/api/ai/tasks/${button.dataset.taskRun}/run`, { method: 'POST' }); toast(`المهمة: ${result.runStatus || result.status}`, 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
-  $$('[data-task-pause]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/tasks/${button.dataset.taskPause}/pause`, { method: 'POST' }); toast('تم إيقاف المهمة', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
-  $$('[data-task-resume]').forEach((button) => { button.onclick = async () => { try { await api(`/api/ai/tasks/${button.dataset.taskResume}/resume`, { method: 'POST' }); toast('تم استئناف المهمة', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
-  $$('[data-task-cancel]').forEach((button) => { button.onclick = async () => { if (!confirm('إلغاء هذه المهمة؟')) return; try { await api(`/api/ai/tasks/${button.dataset.taskCancel}/cancel`, { method: 'POST' }); toast('تم إلغاء المهمة', 'ok'); renderCommandCenter(); } catch (error) { toast(error.message, 'error'); } }; });
+  $$('[data-cancel-device-command]').forEach((button) => { button.onclick = () => adminChatRequest(`/api/android/commands/${encodeURIComponent(button.dataset.cancelDeviceCommand)}/cancel`, { method: 'POST' }); });
+  $$('[data-approve-command]').forEach((button) => { button.onclick = () => adminChatRequest(`/api/ai/commands/${encodeURIComponent(button.dataset.approveCommand)}/approve`, { method: 'POST' }); });
+  $$('[data-reject-command]').forEach((button) => { button.onclick = () => adminChatRequest(`/api/ai/commands/${encodeURIComponent(button.dataset.rejectCommand)}/reject`, { method: 'POST', body: { reason: 'رفض من المحادثة الإدارية' } }); });
+  $$('[data-cancel-command]').forEach((button) => { button.onclick = () => adminChatRequest(`/api/ai/commands/${encodeURIComponent(button.dataset.cancelCommand)}/cancel`, { method: 'POST' }); });
+  $$('[data-task-run]').forEach((button) => { button.onclick = () => adminChatRequest(`/api/ai/tasks/${encodeURIComponent(button.dataset.taskRun)}/run`, { method: 'POST' }); });
+  $$('[data-task-pause]').forEach((button) => { button.onclick = () => adminChatRequest(`/api/ai/tasks/${encodeURIComponent(button.dataset.taskPause)}/pause`, { method: 'POST' }); });
+  $$('[data-task-resume]').forEach((button) => { button.onclick = () => adminChatRequest(`/api/ai/tasks/${encodeURIComponent(button.dataset.taskResume)}/resume`, { method: 'POST' }); });
+  $$('[data-task-cancel]').forEach((button) => { button.onclick = async () => { if (!S.adminBusy && confirm('إلغاء هذه المهمة؟')) await adminChatRequest(`/api/ai/tasks/${encodeURIComponent(button.dataset.taskCancel)}/cancel`, { method: 'POST' }); }; });
   $$('[data-task-history]').forEach((button) => {
     button.onclick = async () => {
       try {

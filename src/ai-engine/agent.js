@@ -4,6 +4,8 @@ const { createProvider } = require('./providers');
 const { TOOL_DEFINITIONS, createToolExecutor } = require('./tools');
 const { createOfflineEngine } = require('./offline');
 const { createGrounder, looksLikeToolCall, findInventedNumbers } = require('./grounding');
+const { createDialogueStore } = require('./dialogue');
+const { createCustomerDialogue } = require('./customer-dialogue');
 
 const SYSTEM_PROMPT = `أنت مساعد مبيعات وخدمة عملاء لمتجر «العالمية» (alalamia.shop).
 تتكلم العربية الفصحى وتفهم اللهجات الخليجية والمصرية والشامية والأخطاء الإملائية.
@@ -61,7 +63,8 @@ function verifyReplyText({ text, userText = '', facts = '', verifyPrices = true 
   return { ok: true };
 }
 
-function createAgent({ admin, messaging, store, logs, config, commandCenter }) {
+function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore }) {
+  const customerDialogue = createCustomerDialogue({ store, messaging, logs, dialogueStore: dialogueStore || createDialogueStore({ db }) });
   const memory = new Map();
   const memoryTtlMs = 30 * 60 * 1000;
 
@@ -123,6 +126,9 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter }) {
   async function generateReply(conversationId, userText, options = {}) {
     const preview = options.preview === true;
     const conversation = messaging.getConversation(conversationId);
+    if (messaging.isSimulatorConversation?.(conversation)) {
+      return customerDialogue.reply(conversationId, userText, { preview });
+    }
     const executor = createToolExecutor({ store, messaging, conversationId, readOnly: preview });
     const grounder = createGrounder({ tools: executor, memory: conversationMemory, readOnly: preview });
 
@@ -335,7 +341,11 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter }) {
     }
   }
 
-  return { generateReply, testProvider, status };
+  return {
+    generateReply, testProvider, status,
+    simulatorDiagnostics: customerDialogue.diagnostics,
+    resetSimulator: customerDialogue.reset
+  };
 }
 
 module.exports = { createAgent, SYSTEM_PROMPT, FINAL_RULES, verifyReplyText };
