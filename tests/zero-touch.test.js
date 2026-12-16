@@ -105,6 +105,23 @@ test('zero-touch: re-registering an install id with another key is rejected', as
   db.close();
 });
 
+test('zero-touch: reinstalling the same stable Android id rotates the key without duplicating the device', async () => {
+  const { db, provisioning, deviceAuth } = await setup();
+  const original = newKey();
+  const first = provision(provisioning, original, 'android-9774d56d682e549c');
+  assert.ok(deviceAuth.authenticateSession(first.accessToken));
+
+  const reinstalled = newKey();
+  const second = provision(provisioning, reinstalled, 'android-9774d56d682e549c');
+
+  assert.equal(second.device.id, first.device.id);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM android_devices').n, 1);
+  assert.throws(() => deviceAuth.authenticateSession(first.accessToken), /جلسة الجهاز غير صالحة/);
+  assert.equal(db.get('SELECT device_key_fingerprint FROM android_devices WHERE id = ?', [first.device.id]).device_key_fingerprint,
+    crypto.createHash('sha256').update(Buffer.from(reinstalled.publicKeyBase64, 'base64')).digest('hex'));
+  db.close();
+});
+
 test('zero-touch: public network registrations stay pending without a trusted gateway', async () => {
   const { db, provisioning } = await setup();
   const key = newKey();

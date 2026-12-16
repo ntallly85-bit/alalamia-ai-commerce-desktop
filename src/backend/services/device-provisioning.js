@@ -20,6 +20,10 @@ function normalizeIp(value) {
   return ip.toLowerCase();
 }
 
+function isStableAndroidDeviceId(value) {
+  return String(value || '').startsWith('android-');
+}
+
 function isPrivateIp(value) {
   const ip = normalizeIp(value);
   if (!ip) return false;
@@ -194,13 +198,24 @@ function createDeviceProvisioningService({ db, config, logs, events }) {
 
     if (row) {
       if (row.status === 'revoked') throw conflict('هذا الجهاز محظور. أعد تثبيت التطبيق أو سجّل جهازًا جديدًا.');
-      if (row.device_key_fingerprint && !security.safeEqual(row.device_key_fingerprint, key.fingerprint)) {
+      const keyChanged = row.device_key_fingerprint && !security.safeEqual(row.device_key_fingerprint, key.fingerprint);
+      if (keyChanged && !isStableAndroidDeviceId(input.installId)) {
         logs?.warn('android_provisioning', 'محاولة إعادة تسجيل بمفتاح مختلف', { id: row.id, ip });
         throw conflict('معرّف التثبيت مسجل بمفتاح جهاز آخر');
       }
+      if (keyChanged) {
+        // Reinstalling the same signed Android app creates a new Keystore key. Keep the
+        // device row and its approval/sync scope, but invalidate credentials from the old install.
+        db.run('DELETE FROM android_device_sessions WHERE device_id = ?', [row.id]);
+        db.run('DELETE FROM android_device_challenges WHERE device_id = ?', [row.id]);
+        db.run("UPDATE android_commands SET status='cancelled', finished_at=?, error=? WHERE device_id=? AND status IN ('queued','delivered')",
+          [timestamp, 'أُلغي بعد إعادة تثبيت تطبيق Android وتدوير مفتاح الجهاز', row.id]);
+      }
       db.run(
-        'UPDATE android_devices SET device_name=?, app_version=?, os_version=?, device_public_key=?, device_key_algorithm=?, device_key_fingerprint=?, last_ip=?, last_seen_at=?, updated_at=? WHERE id=?',
-        [input.deviceName, input.appVersion, input.osVersion, String(input.publicKey).trim(), 'ES256', key.fingerprint, ip, timestamp, timestamp, row.id]
+        'UPDATE android_devices SET device_name=?, app_version=?, os_version=?, device_public_key=?, device_key_algorithm=?, device_key_fingerprint=?, credential_hash=CASE WHEN ? THEN NULL ELSE credential_hash END, refresh_token_hash=CASE WHEN ? THEN NULL ELSE refresh_token_hash END, refresh_expires_at=CASE WHEN ? THEN NULL ELSE refresh_expires_at END, command_secret=CASE WHEN ? THEN NULL ELSE command_secret END, last_ip=?, last_seen_at=?, updated_at=? WHERE id=?',
+        [input.deviceName, input.appVersion, input.osVersion, String(input.publicKey).trim(), 'ES256', key.fingerprint,
+          keyChanged ? 1 : 0, keyChanged ? 1 : 0, keyChanged ? 1 : 0, keyChanged ? 1 : 0,
+          ip, timestamp, timestamp, row.id]
       );
       row = getRow(row.id);
     } else {
