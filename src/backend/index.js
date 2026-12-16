@@ -178,16 +178,19 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   logs.info('server', 'تشغيل النظام', { port: address.port, version: config.app.version });
 
   let stopped = false;
+  const onSigint = () => { stop(); process.exit(0); };
+  const onSigterm = () => { stop(); process.exit(0); };
+  process.on('SIGINT', onSigint);
+  process.on('SIGTERM', onSigterm);
   function stop() {
     if (stopped) return;
     stopped = true;
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
     background.stop();
     api.close();
     db.close();
   }
-
-  process.on('SIGINT', () => { stop(); process.exit(0); });
-  process.on('SIGTERM', () => { stop(); process.exit(0); });
 
   return { address, config, db, services, api, background, stop };
 }
