@@ -1,0 +1,47 @@
+'use strict';
+
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
+const { createMcpServer } = require('./server');
+
+const CLIENT_INFO = Object.freeze({ name: 'alalamia-backend', version: '0.1.0' });
+
+/**
+ * Wires an MCP client to an in-process MCP server over a linked transport pair.
+ * No port is opened and no second copy of the services is created: both sides use
+ * the capability registry passed in by the backend.
+ */
+async function createInMemoryMcpClient({ capabilities, logs, config, timeoutMs, exposed, clientInfo } = {}) {
+  const bundle = createMcpServer({ capabilities, logs, config, timeoutMs, exposed });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client(clientInfo || CLIENT_INFO, { capabilities: {} });
+
+  let closed = false;
+  async function close() {
+    if (closed) return;
+    closed = true;
+    try { await client.close(); } catch { /* transport may already be closed */ }
+    try { await bundle.close(); } catch { /* server may already be closed */ }
+  }
+
+  try {
+    await bundle.server.connect(serverTransport);
+    await client.connect(clientTransport);
+  } catch (error) {
+    await close();
+    throw error;
+  }
+
+  return {
+    client,
+    server: bundle.server,
+    tools: bundle.definitions,
+    toolNames: bundle.toolNames,
+    async listTools() { return client.listTools(); },
+    async callTool(name, args) { return client.callTool({ name, arguments: args ?? {} }); },
+    close,
+    isClosed: () => closed
+  };
+}
+
+module.exports = { createInMemoryMcpClient, CLIENT_INFO };

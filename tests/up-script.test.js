@@ -128,7 +128,7 @@ test('docker: compose stack builds the app image with healthcheck and persistent
   assert.match(dockerfile, /CMD \["node", "scripts\/up.js"\]/);
 
   const ignore = fs.readFileSync(path.join(ROOT, '.dockerignore'), 'utf8');
-  for (const entry of ['node_modules', 'data', '.git']) assert.ok(ignore.split('\n').includes(entry), `missing .dockerignore entry: ${entry}`);
+  for (const entry of ['node_modules', 'data', '.git']) assert.ok(ignore.split(/\r?\n/).includes(entry), `missing .dockerignore entry: ${entry}`);
 });
 
 test('package: unified scripts are wired to real entry points', () => {

@@ -40,6 +40,7 @@ const { createBackground } = require('./background');
 const { createExecutionEngine } = require('./services/execution-engine');
 const { createScheduler } = require('./services/scheduler');
 const { createExecutionRouter } = require('./services/execution-router');
+const { createInMemoryMcpClient } = require('../mcp/client');
 const { createAudienceService } = require('./services/audience');
 const { createChannelAdapterRegistry } = require('./services/channel-adapters');
 const { createMarketingPreflightService } = require('./services/marketing-preflight');
@@ -149,6 +150,16 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh: sshConnections });
+  // MCP is an additive protocol layer over the same capability registry. A failure
+  // here must not stop the dashboard, so it is recorded and the backend continues.
+  let mcp;
+  try {
+    mcp = await createInMemoryMcpClient({ capabilities, logs, config: { mcp: config.mcp } });
+  } catch (error) {
+    logs.error('mcp', 'تعذر تهيئة MCP داخل العملية', { error: error.message });
+    const unavailable = () => Promise.reject(new Error(error.message));
+    mcp = { unavailable: true, error: error.message, toolNames: [], tools: [], listTools: unavailable, callTool: unavailable, async close() {}, isClosed: () => true };
+  }
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings });
   const aiStatusShim = { __cachedStatus: null, status: () => aiStatusShim.__cachedStatus };
   const environments = createEnvironmentsService({ db, admin, aiSettings, ssh: sshConnections, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list(), agent: aiStatusShim });
@@ -175,6 +186,7 @@ const automation = createAutomationCenter({ db, logs, commandCenter });
   const services = {
     db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
+    mcp,
     provisioning,
     channelManager,
     async aiProviderModels(providerId) {
@@ -270,6 +282,10 @@ const automation = createAutomationCenter({ db, logs, commandCenter });
     stopped = true;
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
+    try {
+      const closing = services.mcp?.close?.();
+      if (closing && typeof closing.catch === 'function') closing.catch(() => {});
+    } catch { /* MCP shutdown must not block the rest of the stop path */ }
     background.stop();
     api.close();
     db.close();

@@ -667,6 +667,23 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     }));
   }
 
+  // Full input rules for protocol adapters (MCP). list() intentionally exposes a
+  // reduced view for the dashboard; this returns the registry rules verbatim.
+  function describe(id) {
+    const capability = byId.get(String(id || ''));
+    if (!capability) return null;
+    return {
+      id: capability.id,
+      scope: capability.scope,
+      name: capability.name,
+      description: capability.description,
+      risk: capability.risk,
+      approval: capability.approval === true,
+      available: capability.available !== false,
+      inputs: Object.fromEntries(Object.entries(capability.inputs || {}).map(([name, rule]) => [name, { ...rule }]))
+    };
+  }
+
   function requireCapability(id) {
     const capability = byId.get(String(id || ''));
     if (!capability) throw notFound('القدرة غير مسجلة');
@@ -991,6 +1008,7 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
 
   return {
     list,
+    describe,
     plan,
     dispatch,
     pullForDevice,
