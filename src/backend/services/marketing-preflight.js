@@ -210,7 +210,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
       if (!employee.phone) throw badRequest('رقم هاتف المسؤول غير مسجل؛ أضفه أولًا لإرسال رسالة اختبار');
       recipient = { phone: employee.phone, customerKey: `employee:${employee.id}` };
     }
-    const result = await adapter.sendTest({ recipient, message: current.message, confirmTest: true, accountId: current.accountId });
+    const result = await adapter.sendTest({ recipient, message: current.message, confirmTest: true, accountId: current.accountId, employeeId: Number(employeeId) });
     db.run('INSERT INTO marketing_audit (task_id, action, employee_id, details_json, created_at) VALUES (?,?,?,?,?)', [null, 'preflight.test_send', Number(employeeId), JSON.stringify({ preflightId: Number(id), channel: current.channel, recipient: current.channel === 'firebase' ? `customer:${testCustomerId}` : 'employee', result }), now()]);
     logs?.info('marketing_preflight', 'إرسال رسالة اختبار منفصلة', { preflightId: Number(id), channel: current.channel, employeeId: Number(employeeId), sent: result.sent === true });
     return { preflightId: Number(id), channel: current.channel, recipient: current.channel === 'firebase' ? { customerId: Number(testCustomerId) } : { employeeId: Number(employee.id) }, result };

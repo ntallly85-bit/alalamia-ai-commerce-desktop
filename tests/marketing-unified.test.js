@@ -70,7 +70,18 @@ async function fixture(t, { fetchImpl } = {}) {
     sendFcmCampaign: async () => ({ acceptedByProvider: true, message_id: 'fcm-message', delivery_status: 'unknown', correlationId: 'corr' })
   };
   const fcmSender = { liveEnabled: false, mode: 'mock' };
-  const adapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, fetchImpl: fetchImpl || (async () => ({ ok: true, json: async () => ({ messages: [{ id: 'wamid.test' }] }) })) });
+  const commands = new Map();
+  let commandSeq = 0;
+  const capabilitiesMock = {
+    dispatch: ({ deviceId }) => {
+      const commandId = `cmd-${++commandSeq}`;
+      commands.set(commandId, { status: 'queued', result: null, error: null, deviceId });
+      return { commandId, deviceId, deviceName: 'هاتف الاختبار' };
+    },
+    getCommand: (commandId) => commands.get(commandId) || null,
+    cancelCommand: (commandId) => { commands.set(commandId, { status: 'cancelled', result: null, error: 'cancelled' }); }
+  };
+  const adapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilitiesMock, fetchImpl: fetchImpl || (async () => ({ ok: true, json: async () => ({ messages: [{ id: 'wamid.test' }] }) })) });
   const audience = createAudienceService({ db, store, logs });
   const preflight = createMarketingPreflightService({ db, audience, adapters, store, logs });
   let marketingTasks;
@@ -80,7 +91,7 @@ async function fixture(t, { fetchImpl } = {}) {
   db.run('UPDATE employees SET phone=? WHERE username=?', ['+967700000099', 'admin']);
   const employeeId = Number(db.get("SELECT id FROM employees WHERE username='admin'").id);
   t.after(() => { execution.stop(); scheduler.stop(); db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  return { db, dir, logs, channels, whatsapp, store, fcmSender, adapters, audience, preflight, execution, scheduler, marketingTasks, employeeId, requests };
+  return { db, dir, logs, channels, whatsapp, store, fcmSender, adapters, audience, preflight, execution, scheduler, marketingTasks, employeeId, requests, capabilitiesMock, commands };
 }
 
 test('audience service deduplicates by phone, preserves identity and never sends', async (t) => {
@@ -120,14 +131,14 @@ test('preflight test-send uses the administrator phone, not the audience', async
   assert.equal(f.db.get('SELECT COUNT(*) AS n FROM marketing_recipients').n, 0);
 });
 
-test('SMS channel is not configured without a real provider and never sends', async (t) => {
+test('SMS channel requires an approved Android phone and never invents an HTTP provider', async (t) => {
   const f = await fixture(t);
   const status = f.adapters.get('sms').status();
   assert.equal(status.configured, false);
   assert.equal(status.status, 'not_configured');
   const validation = f.adapters.get('sms').validate({ body: 'اختبار' });
   assert.equal(validation.ok, false);
-  assert.deepEqual(validation.errors, ['sms_provider_not_configured']);
+  assert.deepEqual(validation.errors, ['android_sms_device_not_available']);
 });
 
 test('marketing task dry run is approval-gated, scheduled through the central engine and never calls the provider', async (t) => {
@@ -194,4 +205,37 @@ test('cancel prevents execution and audit trail records actions', async (t) => {
   const audit = f.marketingTasks.auditList(task.id);
   assert.ok(audit.some((entry) => entry.action === 'task.created'));
   assert.ok(audit.some((entry) => entry.action === 'task.cancelled'));
+});
+
+
+test('Android SMS device dispatches signed commands, queues results and reconciles them once', async (t) => {
+  const f = await fixture(t);
+  f.db.run(`INSERT INTO android_devices (device_uuid, device_name, platform, status, approval_status, registered_at, last_seen_at, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`, ['android-sms-1', 'هاتف المتجر', 'android', 'active', 'approved', new Date().toISOString(), new Date().toISOString(), new Date().toISOString(), new Date().toISOString()]);
+  const device = f.db.get("SELECT * FROM android_devices WHERE device_uuid='android-sms-1'");
+  const sms = f.adapters.get('sms');
+  sms.waitMilliseconds = () => 0;
+  assert.equal(sms.status().configured, true);
+  assert.equal(sms.status().accounts[0].id, device.id);
+  const audienceData = await f.audience.build({ mode: 'all' });
+  const task = await f.marketingTasks.create({
+    serviceType: 'quick', mode: 'live', channel: 'sms', accountId: device.id,
+    audience: audienceData, message: { body: 'رسالة SMS حقيقية عبر الهاتف' }
+  }, f.employeeId);
+  f.marketingTasks.approve(task.id, f.employeeId);
+  f.marketingTasks.confirmLive(task.id, { confirmLive: true, approvalFingerprint: f.marketingTasks.get(task.id).fingerprint }, f.employeeId);
+  const queued = f.marketingTasks.enqueue(task.id, f.employeeId);
+  await f.execution.runOne(queued.job);
+  const running = f.marketingTasks.get(task.id);
+  assert.equal(running.status, 'running');
+  assert.equal(running.result.provider, 'android_sms');
+  assert.equal(running.recipients.filter((recipient) => recipient.status === 'queued').length, 2);
+  assert.ok(f.db.get("SELECT id FROM execution_jobs WHERE type='marketing.sms.reconcile' AND payload LIKE ?", [`%${task.id}%`]));
+  for (const [commandId] of f.commands) f.commands.set(commandId, { status: 'succeeded', result: { ok: true, data: { messageId: `sms-${commandId}`, delivery: 'dispatched', sent: true } }, error: null });
+  const reconciled = await f.marketingTasks.reconcileSms(task.id);
+  assert.equal(reconciled.status, 'succeeded');
+  const fresh = f.marketingTasks.get(task.id);
+  assert.equal(fresh.status, 'completed');
+  assert.equal(fresh.recipients.every((recipient) => recipient.status === 'sent'), true);
+  assert.equal(fresh.recipients.every((recipient) => recipient.providerMessageId), true);
 });

@@ -776,14 +776,13 @@ function channelModal(channel) {
       <label class="field">App Secret<input name="appSecret" type="password" value="${esc(cfg.appSecret || '')}"></label>
       <label class="field"><span><input type="checkbox" name="allowFreeText" ${cfg.allowFreeText ? 'checked' : ''} style="width:auto"> السماح بالنص الحر في واتساب (لا يُنصح به للتسويق)</span></label>
     </div>
-    <h4 style="margin-top:16px">SMS (إن اختير)</h4>
+    <h4 style="margin-top:16px">SMS عبر هواتف Android (إن اختير)</h4>
+    <div class="note">مزود SMS هو تطبيق الأندرويد المثبت على الهواتف المعتمدة. لا يحتاج endpoint أو API key. سيستخدم النظام الهواتف النشطة والمعتمدة تلقائيًا، أو الهاتف المحدد أدناه.</div>
     <div class="form-grid">
-      <label class="field">المزود<input name="smsProvider" placeholder="اسم المزود" value="${esc(cfg.provider || '')}"></label>
-      <label class="field">عنوان API<input name="smsEndpoint" dir="ltr" value="${esc(cfg.endpoint || '')}"></label>
-      <label class="field">مفتاح API<input name="smsApiKey" type="password" value="${esc(cfg.apiKey || '')}"></label>
-      <label class="field">معرّف المرسل<input name="smsSenderId" value="${esc(cfg.senderId || '')}"></label>
+      <label class="field">رقم جهاز Android (اختياري)<input name="smsDeviceId" type="number" min="1" value="${esc(cfg.deviceId || '')}" placeholder="اتركه فارغًا للتوزيع التلقائي"></label>
+      <label class="field">مهلة انتظار نتيجة الهاتف (ثانية)<input name="smsWaitSeconds" type="number" min="3" max="60" value="${esc(cfg.waitSeconds || 5)}"></label>
     </div>`, async (data) => {
-    const config = data.type === 'sms' ? { provider: data.smsProvider || '', endpoint: data.smsEndpoint || '', apiKey: data.smsApiKey || '', senderId: data.smsSenderId || '' } : { phoneNumberId: data.phoneNumberId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '', allowFreeText: data.allowFreeText === 'on' };
+    const config = data.type === 'sms' ? { deviceId: Number(data.smsDeviceId) || null, waitSeconds: Math.min(60, Math.max(3, Number(data.smsWaitSeconds) || 5)) } : { phoneNumberId: data.phoneNumberId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '', allowFreeText: data.allowFreeText === 'on' };
     const payload = { name: data.name, type: data.type, status: data.status, config };
     if (channel) await api(`/api/channels/${channel.id}`, { method: 'PATCH', body: payload });
     else await api('/api/channels', { method: 'POST', body: payload });

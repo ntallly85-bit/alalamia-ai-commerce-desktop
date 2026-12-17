@@ -98,7 +98,8 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
   const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
   const audience = createAudienceService({ db, store, logs });
-  const channelAdapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs });
+  let capabilities;
+  const channelAdapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilities });
   let fcmCampaigns;
   let marketingTasks;
   const execution = createExecutionEngine({
@@ -107,6 +108,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
       'notifications.fcm.simulate': async (payload) => fcmCampaigns.simulate(Number(payload.planId), { mode: payload.mode || 'dry_run' }),
       'notifications.fcm.send': async (payload) => fcmCampaigns.send(Number(payload.planId)),
       'marketing.send': async (payload) => marketingTasks.execute(Number(payload.taskId)),
+      'marketing.sms.reconcile': async (payload) => marketingTasks.reconcileSms(Number(payload.taskId)),
     }
   });
   const scheduler = createScheduler({ db, execution, logs });
@@ -114,7 +116,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const marketingPreflight = createMarketingPreflightService({ db, audience, adapters: channelAdapters, store, logs });
   marketingTasks = createMarketingTasksService({ db, execution, scheduler, audience, preflight: marketingPreflight, adapters: channelAdapters, logs });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
-  const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns });
+  capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
   execution.register('admin.command', async (payload) => commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true }));
   const dialogueStore = createDialogueStore({ db });

@@ -121,10 +121,9 @@ function createChannelsService({ db, key, logs, events }) {
       return { ok: false, message: 'قناة WhatsApp Web تتطلب تشغيل مكوّن الربط المنفصل وموافقتك الصريحة قبل التفعيل' };
     }
     if (channel.type === 'sms') {
-      const cfg = channel.config || {};
-      return cfg.provider && cfg.endpoint && cfg.apiKey && cfg.senderId
-        ? { ok: true, message: `مزود SMS مهيأ: ${cfg.provider}` }
-        : { ok: false, message: 'مزود SMS غير مهيأ؛ حدد المزود وبياناته قبل اختبار الإرسال' };
+      const devices = db.all("SELECT id, device_name, last_seen_at FROM android_devices WHERE status='active' AND approval_status='approved' ORDER BY id ASC");
+      if (!devices.length) return { ok: false, message: 'لا يوجد هاتف أندرويد نشط ومعتمد لإرسال SMS. اعتمد جهازًا وامنحه صلاحية إرسال SMS.' };
+      return { ok: true, message: `SMS جاهز عبر ${devices.length} هاتف أندرويد: ${devices.map((device) => `#${device.id} ${device.device_name}`).join('، ')}` };
     }
     return { ok: false, message: 'هذه القناة غير قابلة للاختبار في المرحلة الحالية' };
   }
