@@ -154,7 +154,10 @@ class WhatsAppAdapter {
         }
       };
     }
-    if (status.accounts.find((account) => Number(account.id) === Number(accountId))?.allowFreeText !== true) {
+    const account = accountId
+      ? status.accounts.find((item) => Number(item.id) === Number(accountId))
+      : status.accounts.find((item) => item.configured && item.status === 'active');
+    if (account?.allowFreeText !== true) {
       return { ok: false, errors: ['whatsapp_template_required'] };
     }
     return { ok: true, message: { body: cleanText(body, 'نص رسالة واتساب', 4096) } };
@@ -171,7 +174,7 @@ class WhatsAppAdapter {
     const results = [];
     for (const recipient of recipients) {
       try {
-        const result = await this.sendOne({ phone: recipient.phone, message, accountId });
+        const result = await this.sendOne({ phone: recipient.phone, message, accountId, body: recipient.body });
         results.push({ customerKey: recipient.customerKey, status: 'sent', providerMessageId: result.providerMessageId || null, providerStatus: result.providerStatus || 'accepted' });
       } catch (error) {
         results.push({ customerKey: recipient.customerKey, status: error.uncertain ? 'uncertain' : 'failed', error: safeError(error) });
@@ -180,7 +183,9 @@ class WhatsAppAdapter {
     return { sent: results.some((item) => item.status === 'sent'), provider: 'whatsapp_cloud', results };
   }
 
-  async sendOne({ phone, message, accountId }) {
+  // `body` is the message rendered for one recipient by quick send; template
+  // messages do not carry it (variables are filled by the approved template).
+  async sendOne({ phone, message, accountId, body = null }) {
     const channel = this.channels.listChannels().find((item) => item.type === 'whatsapp_cloud' && (!accountId || Number(item.id) === Number(accountId)));
     if (!channel) throw Object.assign(badRequest('قناة WhatsApp Cloud غير مهيأة'), { retryable: false });
     if (!channel.config?.phoneNumberId || !channel.config?.accessToken) throw Object.assign(badRequest('بيانات WhatsApp Cloud غير مكتملة'), { retryable: false });
@@ -201,7 +206,7 @@ class WhatsAppAdapter {
       recipient_type: 'individual',
       to: String(phone).replace(/[^0-9]/g, ''),
       type: 'text',
-      text: { preview_url: false, body: String(message?.body || '').slice(0, 4096) }
+      text: { preview_url: false, body: String(body ?? message?.body ?? '').slice(0, 4096) }
     };
     let response;
     try {
@@ -311,7 +316,7 @@ class SmsAdapter {
     const device = this.selectDevice(accountId);
     const command = await this.capabilities().dispatch({
       capability: 'device.send_sms',
-      params: { to: this.normalizePhone(recipient.phone), text: String(message.body || '').slice(0, 1000) },
+      params: { to: this.normalizePhone(recipient.phone), text: String(recipient.body ?? message.body ?? '').slice(0, 1000) },
       deviceId: device.id,
       employeeId: approvedBy || null,
       approvedBy: liveConfirmedBy || approvedBy || null

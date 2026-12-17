@@ -104,7 +104,11 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     return product;
   }
 
-  async function build({ audience: audienceInput, channel, accountId = null, message = {}, employeeId = null, productId = null, persist = true, fullLists = false } = {}) {
+  // allowUnverifiedData: quick send only. The operator explicitly acknowledged that
+  // the source rows carry no verification status (deployed Laravel module does not
+  // send data_status), so those rows are not excluded and the data-status blocker is
+  // reported separately as `dataStatusBlockers` instead of a hard blocker.
+  async function build({ audience: audienceInput, channel, accountId = null, message = {}, employeeId = null, productId = null, persist = true, fullLists = false, allowUnverifiedData = false } = {}) {
     const code = String(channel || '');
     if (!CHANNELS.has(code)) throw badRequest('قناة ما قبل الإرسال غير مدعومة');
     if (!audienceInput) throw badRequest('جمهور الحملة مطلوب');
@@ -127,7 +131,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
       }
     }
 
-    const checked = audienceData.items.map((item) => checkRecipient({ item, code, adapterStatus, validation, fcmTargets }));
+    const checked = audienceData.items.map((item) => checkRecipient({ item, code, adapterStatus, validation, fcmTargets, allowUnverifiedData }));
     const eligible = checked.filter((item) => item.eligible);
     const excluded = checked.filter((item) => !item.eligible);
     const previewItems = checked.slice(0, 100).map((item) => {
@@ -149,10 +153,12 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     const nonVerifiedStatuses = Object.entries(dataStatusCounts)
       .filter(([status, count]) => status !== 'verified' && Number(count) > 0)
       .map(([status]) => status);
-    if (nonVerifiedStatuses.length) blockers.push(...nonVerifiedStatuses.map((status) => `audience_data_${status}`));
+    const dataStatusBlockers = [];
+    if (nonVerifiedStatuses.length) dataStatusBlockers.push(...nonVerifiedStatuses.map((status) => `audience_data_${status}`));
     else if (audienceData.provenance?.data_status && audienceData.provenance.data_status !== 'verified') {
-      blockers.push(`audience_data_${audienceData.provenance.data_status}`);
+      dataStatusBlockers.push(`audience_data_${audienceData.provenance.data_status}`);
     }
+    if (!allowUnverifiedData) blockers.push(...dataStatusBlockers);
     const report = {
       channel: { code, label: adapter.label, accountId: accountId ? Number(accountId) : null, status: adapterStatus },
       audience: {
@@ -171,7 +177,8 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
         invalidPhones: audienceData.summary?.invalidPhones ?? 0,
         source: audienceData.source,
         provenance: audienceData.provenance || null,
-        dataStatus: audienceData.summary?.dataStatus || null
+        dataStatus: audienceData.summary?.dataStatus || null,
+        rulesAppliedLocally: audienceData.summary?.rulesAppliedLocally === true
       },
       message: { ...message, hash: messageHash(message) },
       product,
@@ -183,6 +190,8 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
       consent: consentSummary(checked),
       preview: { template: code === 'firebase' ? `${message.title || ''}\n${message.body || ''}` : String(message.body || ''), items: previewItems, missingVariables },
       readiness: { ready: blockers.length === 0, blockers: [...new Set(blockers)] },
+      dataStatusBlockers: [...new Set(dataStatusBlockers)],
+      dataStatusAcknowledged: allowUnverifiedData === true && dataStatusBlockers.length > 0,
       ...(fullLists ? { excludedItems: excluded.map((item) => ({ customerKey: item.recipient.customerKey, reason: item.reason, detail: item.detail || null })) } : {}),
       sendAttempted: false,
       localOnly: persist === true,
@@ -202,9 +211,9 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     return { id, reportHash, ...report };
   }
 
-  function checkRecipient({ item, code, adapterStatus, validation, fcmTargets }) {
+  function checkRecipient({ item, code, adapterStatus, validation, fcmTargets, allowUnverifiedData = false }) {
     const reasons = [];
-    if (item.provenance?.data_status && item.provenance.data_status !== 'verified') reasons.push(`data_${item.provenance.data_status}`);
+    if (!allowUnverifiedData && item.provenance?.data_status && item.provenance.data_status !== 'verified') reasons.push(`data_${item.provenance.data_status}`);
     if (!item.phone && code !== 'firebase') reasons.push('phone_invalid');
     if (item.optOut?.status === 'opted_out') reasons.push('opted_out');
     if (item.channels?.[code] !== true) reasons.push(item.exclusions?.[code] || 'channel_not_available');

@@ -1025,7 +1025,7 @@ function marketingStatusBadge(status) {
 
 marketingState.pickers = marketingState.pickers || {};
 marketingState.products = marketingState.products || {};
-marketingState.quick = marketingState.quick || { recipientMode: 'single', preview: null, result: null, log: [] };
+marketingState.quick = marketingState.quick || { recipientMode: 'single', preview: null, result: null, log: [], acknowledgeDataStatus: false };
 
 const QUICK_STATUS_LABELS = { sending: 'جارٍ الإرسال', awaiting_channel: 'بانتظار الهاتف', completed: 'مكتملة', partially_succeeded: 'نجاح جزئي', failed: 'فشل', uncertain: 'غير مؤكدة', cancelled: 'ملغاة', dry_run: 'Dry Run' };
 const QUICK_RESULT_LABELS = { pending: 'لم تُرسل بعد', queued: 'في طابور الهاتف', accepted: 'قبله المزود — ليس وصولًا', sent: 'أرسله الهاتف', failed: 'فشل', uncertain: 'غير مؤكد', not_sent: 'لم يُرسل (مستبعد)', dry_run: 'Dry Run' };
@@ -1033,6 +1033,7 @@ const QUICK_REASON_LABELS = {
   phone_invalid: 'هاتف غير صالح أو مفقود', opted_out: 'انسحب العميل من الاستلام', channel_not_available: 'القناة غير متاحة لهذا العميل',
   channel_not_configured: 'القناة غير مهيأة', whatsapp_template_required: 'واتساب التسويقي يتطلب قالبًا معتمدًا', guest_not_fcm: 'الضيف غير مسجل في التطبيق',
   fcm_target_missing: 'لا يوجد جهاز مسجل للعميل', fcm_ineligible: 'العميل غير مؤهل لإشعارات التطبيق', product_inactive: 'المنتج غير نشط',
+  phone_not_allowed: 'الرقم غير مسموح به من مزود القناة',
   audience_truncated: 'الجمهور أكبر من الحد المسموح؛ ضيّق الشروط', data_estimated: 'بيانات تقديرية', data_unverified: 'بيانات غير متحقق منها', data_stale: 'بيانات قديمة', data_unavailable: 'بيانات غير متاحة', data_pending_confirmation: 'بانتظار تأكيد البيانات'
 };
 
@@ -1213,13 +1214,18 @@ function quickPreviewHtml(preview) {
     ${preview.template ? ` · القالب: ${esc(preview.template.name)}` : ''}<br>
     المستلمون المقبولون: <strong>${esc(preview.eligibleCount)}</strong> · المستبعدون: <strong>${esc(preview.excludedCount)}</strong> · طريقة الاختيار: ${esc(preview.selection?.label || '')} · المصدر: ${esc(preview.selection?.source || 'Laravel')} · حالة البيانات: ${marketingStatusBadge(preview.audience?.dataStatus || 'unverified')}
     ${blockers.length ? `<br><span class="small">الموانع: ${esc(blockers.map(marketingReasonLabel).join('، '))}</span>` : ''}
+    ${preview.audience?.rulesAppliedLocally ? '<br><span class="small muted">شروط AND/OR طُبّقت محليًا على صفوف Laravel.</span>' : ''}
+    ${preview.readiness?.requiresDataAcknowledgement ? `<div class="note danger" style="margin-top:8px">بيانات المصدر غير متحقق منها (${esc((preview.readiness.dataStatusBlockers || []).map(marketingReasonLabel).join('، '))})، لذلك استُبعد كل المستلمين. أقرّ أدناه لإعادة المعاينة مع اعتبارهم مؤهلين، ويُسجل الإقرار مع العملية.
+      <label class="check" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="qs-data-ack"> أقرّ بالإرسال رغم أن بيانات المصدر غير متحقق منها، وأتحمل مسؤولية الإرسال إلى هذه المستلمين.</label></div>` : ''}
+    ${preview.fcmVariablesRaw ? '<div class="note" style="margin-top:8px">إشعار FCM يُرسل دفعة واحدة؛ المتغيرات {{...}} تُرسل كما كُتبت دون استبدال لكل عميل.</div>' : ''}
+    ${preview.readiness?.dataStatusAcknowledged ? '<div class="note" style="margin-top:8px">أُقِرّ باستخدام بيانات غير متحقق منها؛ سيُحفظ الإقرار في سجل العملية.</div>' : ''}
     <br><span class="small muted">المطابق من Laravel: ${esc(preview.audience?.total ?? 0)} · ${preview.mode === 'live' ? 'إرسال حقيقي' : 'Dry Run بلا إرسال'} · لم يُرسل شيء بعد</span></div>
     <dl class="kv"><dt>أسباب الاستبعاد</dt><dd>${esc(excludedEntries.map(([key, value]) => `${marketingReasonLabel(key)}: ${value}`).join(' · ') || 'لا يوجد')}</dd>
     <dt>متغيرات مفقودة</dt><dd>${esc((preview.preview?.missingVariables || []).join('، ') || 'لا يوجد')}</dd></dl>
     ${(preview.preview?.items || []).length ? `<h4>معاينة الرسالة بعد الاستبدال</h4><div class="table-wrap"><table><thead><tr><th>النص</th><th>المستلم</th></tr></thead><tbody>${preview.preview.items.slice(0, 10).map((item) => `<tr><td class="dialogue-copy">${esc(item.content)}</td><td>${esc(item.name || item.customerKey)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(preview.excludedItems || []).length ? `<h4>المستبعدون وأسبابهم</h4><div class="table-wrap"><table><thead><tr><th>المستلم</th><th>الهاتف</th><th>سبب الاستبعاد</th></tr></thead><tbody>${preview.excludedItems.slice(0, 50).map((item) => `<tr><td>${esc(item.name || item.customerKey)}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(marketingReasonLabel(item.reason))}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <label class="check" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="qs-approve"> وافقت على المعاينة النهائية: إرسال هذه الرسالة ${preview.mode === 'live' ? 'فعليًا الآن' : 'كـ Dry Run'} إلى ${esc(preview.eligibleCount)} مستلمًا فقط، دون المستبعدين.</label>
-    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="qs-send-btn" ${preview.mode === 'live' && !preview.readiness?.ready ? 'disabled' : ''}>إرسال فوري الآن (${esc(preview.eligibleCount)})</button></div>`;
+    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="qs-send-btn" ${preview.mode === 'live' && (!preview.readiness?.ready || preview.readiness?.requiresDataAcknowledgement) ? 'disabled' : ''}>إرسال فوري الآن (${esc(preview.eligibleCount)})</button></div>`;
 }
 
 function quickResultHtml(send, deduplicated = false) {
@@ -1236,7 +1242,7 @@ function quickResultHtml(send, deduplicated = false) {
     <dt>طريقة التحديد</dt><dd>${esc(send.selectionLabel || send.selection?.mode || '—')}</dd>
     <dt>القالب والمتغيرات</dt><dd>${esc(send.template?.key || 'بدون قالب')} · ${esc((send.template?.variables || []).join('، ') || '—')}</dd>
     <dt>نص الرسالة</dt><dd class="dialogue-copy">${esc(send.messageText || '')}</dd></dl>
-    <div class="note small">${esc(send.result?.deliveryNote || 'قبول المزود لا يعني وصول الرسالة. لا إعادة إرسال تلقائية.')}</div>
+    <div class="note small">${esc(send.result?.deliveryNote || 'قبول المزود لا يعني وصول الرسالة. لا إعادة إرسال تلقائية.')}${send.result?.dataStatusAcknowledged ? ' أُرسل بإقرار صريح بأن بيانات المصدر غير متحقق منها.' : ''}</div>
     ${send.error ? `<div class="note danger">${esc(send.error)}</div>` : ''}
     ${send.status === 'awaiting_channel' ? `<div class="toolbar" style="margin-top:8px"><button class="btn sm" data-qs-reconcile="${esc(send.id)}">تحديث حالة الهاتف</button><span class="small muted">قراءة حالة الأوامر فقط؛ لا يُعاد إرسال أي رسالة.</span></div>` : ''}
     <div class="table-wrap"><table><thead><tr><th>المستلم</th><th>الهاتف</th><th>النتيجة</th><th>سبب الاستبعاد/الفشل</th><th>معرّف القناة</th><th>مرجع السجل المصدر</th><th>البيانات</th></tr></thead><tbody>
@@ -1294,6 +1300,7 @@ function quickSendPayload() {
     channel: $('#qs-channel').value,
     accountId: Number($('#qs-account').value) || null,
     mode: $('#qs-run-mode').value,
+    acknowledgeDataStatus: marketingState.quick.acknowledgeDataStatus === true,
     audience,
     message,
     ...(templateKey ? { templateKey } : {}),
@@ -1335,15 +1342,18 @@ function quickSendNow() {
   if (!preview) throw new Error('شغّل المعاينة أولًا');
   if (!$('#qs-approve')?.checked) throw new Error('وافق صراحة على المعاينة النهائية أولًا');
   const payload = quickSendPayload();
+  if (preview.mode === 'live' && preview.readiness?.requiresDataAcknowledgement) throw new Error('بيانات المصدر غير متحقق منها؛ أقرّ بذلك في المعاينة وأعد تشغيلها أولًا');
   if (preview.mode === 'live' && !preview.readiness?.ready) throw new Error(`المعاينة غير جاهزة للإرسال: ${(preview.readiness?.blockers || []).map(marketingReasonLabel).join('، ')}`);
   const channelLabel = marketingState.channels.find((channel) => channel.code === payload.channel)?.label || payload.channel;
   modal('تأكيد الإرسال الفوري', `<p>ستُرسل الرسالة <strong>الآن مباشرة</strong> إلى ${esc(preview.eligibleCount)} مستلمًا عبر ${esc(channelLabel)} (${preview.mode === 'live' ? 'إرسال حقيقي' : 'Dry Run بلا إرسال'}).</p>
     <p class="small muted">المستبعدون (${esc(preview.excludedCount)}) لن يصلهم شيء. لا يُنشأ جمهور محفوظ ولا حملة. قبول المزود ليس دليل وصول، ولا إعادة إرسال تلقائية.</p>
+    ${preview.readiness?.dataStatusAcknowledged ? '<p class="small danger">إرسال حقيقي إلى بيانات غير متحقق منها بإقرارك الصريح.</p>' : ''}
     <label class="check" style="display:flex;gap:8px"><input type="checkbox" id="qs-modal-approve"> أؤكد أنني راجعت المعاينة النهائية وأوافق على هذا الإرسال.</label>`, async () => {
     if (!$('#qs-modal-approve').checked) throw new Error('يلزم التأكيد الصريح داخل النافذة');
     const result = await api('/api/marketing/quick-send', { method: 'POST', body: { ...quickSendPayload(), confirm: true, approvalFingerprint: preview.previewHash, idempotencyKey: `ui:${preview.previewHash.slice(0, 40)}` } });
     marketingState.quick.result = result.send;
     marketingState.quick.preview = null;
+    marketingState.quick.acknowledgeDataStatus = false; // a new operation needs its own acknowledgement
     $('#qs-preview').innerHTML = quickPreviewHtml(null);
     $('#qs-result').innerHTML = quickResultHtml(result.send, result.deduplicated);
     await refreshQuickLog();
@@ -1385,6 +1395,12 @@ function bindQuickSend() {
 function bindQuickSendApproval() {
   const button = $('#qs-send-btn');
   if (button) button.onclick = guard(() => quickSendNow());
+  const ack = $('#qs-data-ack');
+  if (ack) ack.onchange = () => {
+    marketingState.quick.acknowledgeDataStatus = ack.checked;
+    marketingState.quick.preview = null;
+    $('#qs-preview-btn').click();
+  };
 }
 
 function marketingReminderHtml() {

@@ -46,6 +46,8 @@ function fingerprint(value) {
   return crypto.createHash('sha256').update(JSON.stringify(stable(value))).digest('hex');
 }
 
+const hasVariables = (text) => /\{\{\s*[a-zA-Z_][a-zA-Z0-9_]*\s*\}\}/.test(String(text || ''));
+
 function parseJson(value, fallback = {}) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
 }
@@ -105,6 +107,9 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
   async function resolveContext(input = {}, employeeId = null) {
     const runMode = String(input.mode || 'live');
     if (!RUN_MODES.has(runMode)) throw badRequest('وضع الإرسال السريع غير مدعوم');
+    // Live send over rows the source does not mark verified is allowed only with an
+    // explicit operator acknowledgement; it is part of the preview fingerprint.
+    const acknowledgeDataStatus = runMode === 'live' && input.acknowledgeDataStatus === true;
     const selection = normalizeSelection(input);
     let template = null;
     if (input.templateKey) {
@@ -139,17 +144,23 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       employeeId,
       productId,
       persist: false,
-      fullLists: true
+      fullLists: true,
+      allowUnverifiedData: acknowledgeDataStatus
     });
     const blockers = [...(report.readiness?.blockers || [])];
-    if (matching > fetched) blockers.push('audience_truncated');
+    // The Laravel audience module truncates at the requested limit and returns no
+    // pagination, so a full page cannot be proven complete.
+    if (matching > fetched || fetched >= selection.pageSize) blockers.push('audience_truncated');
+    const dataStatusBlockers = [...(report.dataStatusBlockers || [])];
     const itemsByKey = new Map(audienceData.items.map((item) => [item.customerKey, item]));
     const templateText = channel === 'firebase' ? `${message.title || ''}\n${message.body || ''}` : String(message.body || '');
+    const bodyText = channel === 'firebase' ? null : String(message.body || '');
     const context = productContext(report.product);
     const eligible = (report.eligible || []).map((entry) => {
       const item = itemsByKey.get(entry.customerKey) || {};
       const rendered = renderTemplate(templateText, item, context);
-      return { recipient: item, rendered: rendered.rendered, missing: rendered.missing };
+      const body = bodyText === null ? null : renderTemplate(bodyText, item, context);
+      return { recipient: item, rendered: rendered.rendered, body: body ? body.rendered : null, missing: rendered.missing };
     });
     const excluded = (report.excludedItems || []).map((entry) => ({ recipient: itemsByKey.get(entry.customerKey) || { customerKey: entry.customerKey }, reason: entry.reason, detail: entry.detail || null }));
     const approvedMessage = { ...message, ...(productId ? { productId } : {}), ...(template ? { templateKey: template.templateKey } : {}) };
@@ -159,13 +170,14 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       accountId: accountId || null,
       message: approvedMessage,
       productId: productId || null,
+      dataStatusAcknowledged: acknowledgeDataStatus,
       eligible: eligible.map((entry) => entry.recipient.customerKey).sort(),
       excluded: excluded.map((entry) => `${entry.recipient.customerKey}:${entry.reason}:${entry.detail || ''}`).sort(),
       dataStatus: audienceData.summary?.dataStatus || null
     });
     return {
       runMode, selection, channel, accountId, message: approvedMessage, template, productId, product: report.product || null,
-      audienceData, report, blockers: [...new Set(blockers)], previewHash, eligible, excluded, templateText, context
+      audienceData, report, blockers: [...new Set(blockers)], dataStatusBlockers, acknowledgeDataStatus, previewHash, eligible, excluded, templateText, context
     };
   }
 
@@ -188,6 +200,7 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
         duplicates: report.audience?.duplicates ?? 0,
         invalidPhones: report.audience?.invalidPhones ?? 0,
         dataStatus: report.audience?.dataStatus || null,
+        rulesAppliedLocally: report.audience?.rulesAppliedLocally === true,
         provenance: report.audience?.provenance || null
       },
       eligibleCount: ctx.eligible.length,
@@ -196,8 +209,16 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       eligible: ctx.eligible.slice(0, 200).map((entry) => ({ customerKey: entry.recipient.customerKey, name: entry.recipient.name || null, phone: entry.recipient.phone || null, isGuest: entry.recipient.isGuest === true })),
       excludedItems: ctx.excluded.slice(0, 200).map((entry) => ({ customerKey: entry.recipient.customerKey, name: entry.recipient.name || null, phone: entry.recipient.phone || null, reason: entry.reason, detail: entry.detail })),
       consent: report.consent || null,
+      // FCM is sent as one provider call for the whole list; variables stay raw.
+      fcmVariablesRaw: ctx.channel === 'firebase' && hasVariables(`${ctx.message.title}\n${ctx.message.body}`),
       preview: { items: ctx.eligible.slice(0, 50).map((entry) => ({ customerKey: entry.recipient.customerKey, name: entry.recipient.name || null, content: entry.rendered, missing: entry.missing })), missingVariables: report.preview?.missingVariables || [] },
-      readiness: { ready: ctx.blockers.length === 0, blockers: ctx.blockers },
+      readiness: {
+        ready: ctx.blockers.length === 0,
+        blockers: ctx.blockers,
+        dataStatusBlockers: ctx.dataStatusBlockers,
+        requiresDataAcknowledgement: ctx.dataStatusBlockers.length > 0 && !ctx.acknowledgeDataStatus,
+        dataStatusAcknowledged: ctx.acknowledgeDataStatus && ctx.dataStatusBlockers.length > 0
+      },
       sendAttempted: false,
       storedAudience: false,
       storedCampaign: false,
@@ -218,13 +239,14 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     if (!/^[a-f0-9]{64}$/.test(approvalHash)) throw badRequest('بصمة المعاينة النهائية مطلوبة قبل الإرسال');
     const ctx = await resolveContext(input, employee);
     if (ctx.previewHash !== approvalHash) throw conflict('تغيّر المستلمون أو الاستبعادات أو الرسالة منذ المعاينة؛ أعد المعاينة ووافق عليها من جديد');
+    if (ctx.runMode === 'live' && ctx.dataStatusBlockers.length && !ctx.acknowledgeDataStatus) throw badRequest('بيانات المصدر غير متحققة؛ أكّد الإرسال رغم ذلك صراحةً من المعاينة ثم وافق');
     if (ctx.runMode === 'live' && ctx.blockers.length) throw badRequest(`المعاينة غير جاهزة للإرسال: ${ctx.blockers.join('، ')}`);
     const adapter = adapters.get(ctx.channel);
     if (ctx.runMode === 'live' && adapter.status(ctx.accountId).status !== 'ready') throw badRequest(`القناة ${ctx.channel} غير مهيأة للإرسال المباشر`);
 
     const contentFingerprint = fingerprint({
       selection: ctx.selection, channel: ctx.channel, accountId: ctx.accountId || null, message: ctx.message,
-      productId: ctx.productId || null, previewHash: ctx.previewHash, mode: ctx.runMode
+      productId: ctx.productId || null, previewHash: ctx.previewHash, mode: ctx.runMode, dataStatusAcknowledged: ctx.acknowledgeDataStatus
     });
     const idempotencyKey = input.idempotencyKey
       ? `client:${String(input.idempotencyKey).trim().slice(0, 200)}`
@@ -262,11 +284,11 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     for (const entry of ctx.eligible) insertRecipient(id, entry, 'eligible', null, at);
     for (const entry of ctx.excluded) insertRecipient(id, { recipient: entry.recipient, rendered: null, missing: [] }, 'excluded', entry.reason, at);
     db.flush?.();
-    logs?.info('quick_send', 'بدأ تنفيذ إرسال سريع بعد موافقة صريحة', { sendId: id, operationId, channel: ctx.channel, mode: ctx.runMode, eligible: ctx.eligible.length, excluded: ctx.excluded.length, productId: ctx.productId || null, employeeId: employee });
+    logs?.info('quick_send', 'بدأ تنفيذ إرسال سريع بعد موافقة صريحة', { sendId: id, operationId, channel: ctx.channel, mode: ctx.runMode, eligible: ctx.eligible.length, excluded: ctx.excluded.length, productId: ctx.productId || null, employeeId: employee, dataStatusAcknowledged: ctx.acknowledgeDataStatus });
 
     if (ctx.runMode === 'dry_run') {
       db.run("UPDATE quick_send_recipients SET status='dry_run', updated_at=? WHERE send_id=? AND eligibility='eligible'", [now(), id]);
-      finish(id, 'completed', { mode: 'dry_run', sendAttempted: false, provider: null });
+      finish(id, 'completed', { mode: 'dry_run', sendAttempted: false, provider: null, dataStatusAcknowledged: false });
       return { send: get(id), deduplicated: false, sendAttempted: false };
     }
 
@@ -282,7 +304,9 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     let response;
     try {
       response = await adapter.sendBatch({
-        recipients: ctx.eligible.map((entry) => ({ customerKey: entry.recipient.customerKey, customerId: entry.recipient.customerId, phone: entry.recipient.phone, name: entry.recipient.name })),
+        // `body` is the message rendered for this recipient ({{name}}, {{product_name}}...);
+        // adapters that send free text per recipient use it, others ignore it.
+        recipients: ctx.eligible.map((entry) => ({ customerKey: entry.recipient.customerKey, customerId: entry.recipient.customerId, phone: entry.recipient.phone, name: entry.recipient.name, body: entry.body })),
         message: outbound,
         accountId: ctx.accountId,
         task: { approvedBy: employee, liveConfirmedBy: employee }
@@ -291,7 +315,7 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       const uncertain = error?.uncertain === true;
       const reason = String(error?.message || error || 'فشل الإرسال').slice(0, 500);
       db.run("UPDATE quick_send_recipients SET status=?, failure_reason=?, attempts=attempts+1, updated_at=? WHERE send_id=? AND eligibility='eligible' AND status='pending'", [uncertain ? 'uncertain' : 'failed', reason, now(), id]);
-      finish(id, uncertain ? 'uncertain' : 'failed', { mode: 'live', sendAttempted: true, error: reason });
+      finish(id, uncertain ? 'uncertain' : 'failed', { mode: 'live', sendAttempted: true, error: reason, dataStatusAcknowledged: ctx.acknowledgeDataStatus });
       logs?.warn('quick_send', 'فشل قناة الإرسال السريع؛ لا إعادة تلقائية', { sendId: id, uncertain, error: reason });
       return { send: get(id), deduplicated: false, sendAttempted: true, error: reason };
     }
@@ -329,7 +353,7 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       : counts.accepted + counts.sent === counts.eligible ? 'completed'
         : counts.accepted + counts.sent > 0 ? 'partially_succeeded'
           : counts.uncertain > 0 ? 'uncertain' : 'failed';
-    finish(id, status, { mode: 'live', sendAttempted: true, ...providerRefs });
+    finish(id, status, { mode: 'live', sendAttempted: true, ...providerRefs, dataStatusAcknowledged: ctx.acknowledgeDataStatus });
     if (status === 'awaiting_channel') enqueueReconcile(id);
     logs?.info('quick_send', 'انتهى تنفيذ الإرسال السريع', { sendId: id, status, ...counts });
     return { send: get(id), deduplicated: false, sendAttempted: true };
@@ -425,7 +449,7 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       : counts.accepted + counts.sent === counts.eligible ? 'completed'
         : counts.accepted + counts.sent > 0 ? 'partially_succeeded'
           : counts.uncertain > 0 ? 'uncertain' : 'failed';
-    finish(send.id, status, { mode: 'live', sendAttempted: true, reconciledAt: now(), provider: send.result?.provider || null });
+    finish(send.id, status, { mode: 'live', sendAttempted: true, reconciledAt: now(), provider: send.result?.provider || null, dataStatusAcknowledged: send.result?.dataStatusAcknowledged === true });
     if (status === 'awaiting_channel') enqueueReconcile(send.id);
     return { status, send: get(send.id), changed: true };
   }

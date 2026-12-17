@@ -268,9 +268,23 @@ function createAudienceService({ db, store, logs } = {}) {
     const data = await store.audienceQuery(payload);
     const raw = Array.isArray(data.recipients) ? data.recipients : [];
     const result = dedupe(raw);
-    const summary = summarize(result.items, result.duplicates, data.summary || {});
-    summary.matchingTotal = Number(data.summary?.total_matching ?? data.pagination?.total ?? summary.total);
-    summary.pageCount = result.items.length;
+    // The deployed Laravel audience module (StoreAudienceQueryService) applies the
+    // simple filters but ignores `filters.rules`. Rules are still sent to Laravel
+    // (AND-composition with a future server-side implementation is idempotent),
+    // and are always enforced locally so a segment never silently returns the
+    // unfiltered list.
+    const rulesAppliedLocally = rules.conditions.length > 0;
+    const items = rulesAppliedLocally ? result.items.filter((item) => ruleMatches(item, rules)) : result.items;
+    const summary = summarize(items, result.duplicates, data.summary || {});
+    const bridgeMatching = Number(data.summary?.total_matching ?? data.pagination?.total ?? NaN);
+    // With local rules, the bridge total is pre-rule. It is only trusted as the
+    // matching total when the fetched page was full (more rows may exist).
+    const fullPage = result.items.length >= payload.page_size;
+    summary.matchingTotal = rulesAppliedLocally
+      ? (fullPage && Number.isFinite(bridgeMatching) && bridgeMatching > summary.total ? bridgeMatching : summary.total)
+      : (Number.isFinite(bridgeMatching) ? bridgeMatching : summary.total);
+    if (rulesAppliedLocally) summary.rulesAppliedLocally = true;
+    summary.pageCount = items.length;
     const fetchedAt = data.generated_at || now();
     const audienceStatus = aggregateStatus(summary.dataStatus);
     const sourceProvenance = provenance({
@@ -286,7 +300,7 @@ function createAudienceService({ db, store, logs } = {}) {
       ? { ...data.pagination, supported: true }
       : { page: payload.page, pageSize: payload.page_size, total: summary.total, pages: 1, supported: false };
     const snapshotDefinition = { mode, label, segment, queryMode, customerIds: [...customerIds].sort((a, b) => a - b), customerKeys: [...customerKeys].sort(), filters, rules, page: payload.page, pageSize: payload.page_size };
-    const memberSnapshot = result.items
+    const memberSnapshot = items
       .map((item) => ({
         key: item.customerKey,
         phone: item.phone,
@@ -306,7 +320,7 @@ function createAudienceService({ db, store, logs } = {}) {
       segment,
       source: data.source || 'Laravel users/orders/order_details/products/carts',
       generatedAt: fetchedAt,
-      items: result.items,
+      items,
       summary,
       filters,
       rules,
@@ -350,6 +364,100 @@ function createAudienceService({ db, store, logs } = {}) {
   return { build, listGroups, getGroup, saveGroup, deleteGroup, listSegments, SEGMENTS, MODES };
 }
 
+// Rule fields resolve against the normalized recipient (normalizeRecipient), so
+// the same rule is evaluated identically whether Laravel or this process filters.
+const DATE_FIELDS = new Set(['last_order_at', 'first_order_at', 'last_activity_at', 'last_cart_at', 'registered_at']);
+const RULE_FIELDS = Object.freeze({
+  orders_count: (r) => r.metrics.ordersCount,
+  orders: (r) => r.metrics.ordersCount,
+  total_spent: (r) => r.metrics.totalSpent,
+  spent: (r) => r.metrics.totalSpent,
+  avg_order_value: (r) => r.metrics.avgOrderValue,
+  last_order_at: (r) => r.metrics.lastOrderAt,
+  first_order_at: (r) => r.metrics.firstOrderAt,
+  last_activity_at: (r) => r.metrics.lastActivityAt,
+  last_cart_at: (r) => r.metrics.lastCartAt,
+  registered_at: (r) => r.metrics.registeredAt,
+  abandoned_cart_count: (r) => r.metrics.abandonedCartCount,
+  carts_count: (r) => r.metrics.abandonedCartCount,
+  product_ids: (r) => r.metrics.productIds,
+  product_names: (r) => r.metrics.productNames,
+  category_ids: (r) => r.metrics.categoryIds,
+  name: (r) => r.name,
+  phone: (r) => r.phone,
+  email: (r) => r.email,
+  source: (r) => r.source,
+  is_guest: (r) => r.isGuest,
+  customer_id: (r) => r.customerId
+});
+
+function toNumber(value) {
+  if (value === '' || value === null || value === undefined || typeof value === 'boolean') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+const toText = (value) => String(value ?? '').trim().toLowerCase();
+const toList = (value) => (Array.isArray(value) ? value : value === '' || value === null || value === undefined ? [] : String(value).split(','))
+  .map((item) => String(item).trim()).filter(Boolean);
+const toTime = (value) => {
+  const time = Date.parse(String(value ?? ''));
+  return Number.isFinite(time) ? time : null;
+};
+
+function ruleMatches(item, rules) {
+  if (!rules?.conditions?.length) return true;
+  const evaluate = (condition) => {
+    const actual = RULE_FIELDS[condition.field](item);
+    const { value } = condition;
+    const numericCompare = (compare) => {
+      if (DATE_FIELDS.has(condition.field)) {
+        const left = toTime(actual);
+        const right = toTime(value);
+        return left !== null && right !== null && compare(left, right);
+      }
+      const left = toNumber(actual);
+      const right = toNumber(value);
+      return left !== null && right !== null && compare(left, right);
+    };
+    const equals = () => (Array.isArray(actual)
+      ? actual.map(toText).includes(toText(value))
+      : toNumber(actual) !== null && toNumber(value) !== null ? toNumber(actual) === toNumber(value) : toText(actual) === toText(value));
+    const contains = () => (Array.isArray(actual)
+      ? actual.map(toText).includes(toText(value))
+      : toText(actual).includes(toText(value)));
+    const inList = () => {
+      const wanted = toList(value).map(toText);
+      return Array.isArray(actual) ? actual.some((entry) => wanted.includes(toText(entry))) : wanted.includes(toText(actual));
+    };
+    const bought = () => toList(item.metrics?.productIds).map(String).includes(String(value));
+    switch (condition.operator) {
+      case 'eq': return equals();
+      case 'neq': return !equals();
+      case 'gt': return numericCompare((a, b) => a > b);
+      case 'gte': return numericCompare((a, b) => a >= b);
+      case 'lt': return numericCompare((a, b) => a < b);
+      case 'lte': return numericCompare((a, b) => a <= b);
+      case 'contains': return contains();
+      case 'not_contains': return !contains();
+      case 'in': return inList();
+      case 'not_in': return !inList();
+      case 'within_days': {
+        const at = toTime(actual);
+        const days = toNumber(value);
+        return at !== null && days !== null && at >= Date.now() - days * 86400000;
+      }
+      case 'before': return numericCompare((a, b) => a < b);
+      case 'after': return numericCompare((a, b) => a > b);
+      case 'bought': return bought();
+      case 'not_bought': return !bought();
+      case 'is_true': return actual === true || actual === 1;
+      case 'is_false': return !(actual === true || actual === 1);
+      default: return false;
+    }
+  };
+  return rules.operator === 'OR' ? rules.conditions.some(evaluate) : rules.conditions.every(evaluate);
+}
+
 function normalizeRules(value = {}) {
   const operator = String(value.operator || 'AND').toUpperCase() === 'OR' ? 'OR' : 'AND';
   const allowed = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'not_contains', 'in', 'not_in', 'within_days', 'before', 'after', 'bought', 'not_bought', 'is_true', 'is_false']);
@@ -357,6 +465,7 @@ function normalizeRules(value = {}) {
     const field = String(condition?.field || '').trim();
     const op = String(condition?.operator || 'eq').trim();
     if (!field || !allowed.has(op)) throw badRequest('شرط جمهور غير صالح');
+    if (!RULE_FIELDS[field]) throw badRequest(`حقل شرط الجمهور غير معروف: ${field}`);
     return { field, operator: op, value: condition.value ?? null, value2: condition.value2 ?? null };
   });
   return { operator, conditions };
@@ -401,4 +510,4 @@ function parseJson(value, fallback = {}) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
 }
 
-module.exports = { createAudienceService, MODES, SEGMENTS, normalizePhone, dedupe, fingerprint };
+module.exports = { createAudienceService, MODES, SEGMENTS, normalizePhone, dedupe, fingerprint, ruleMatches, RULE_FIELDS };
