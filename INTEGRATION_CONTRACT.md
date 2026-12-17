@@ -1,6 +1,6 @@
 # عقد التكامل المشترك — Alalamia AI Commerce
 
-**الإصدار:** 0.6
+**الإصدار:** 0.7
 **الحالة:** الاتصال التلقائي (Zero-Touch) منفذ: اكتشاف UDP، تسجيل بمفتاح Keystore، اعتماد تلقائي على الشبكة الموثوقة، تجديد جلسة موقّع، وحظر الأجهزة، وتنفيذ أوامر هاتف موقعة (حالة/فتح تطبيق/SMS) بعد موافقة بشرية مع نطاق مزامنة افتراضي own. أُضيف محرك مهام إداري، محادثة إدارية مع بطاقات موافقة، محاكي محادثة عميل، وقدرات قراءة/تعديل المنتجات والطلبات عبر الجسر. اختبار جهاز Android فعلي على شبكة Windows ما زال مطلوبًا.
 
 ## 1. الملكية والمعمارية
@@ -37,6 +37,17 @@
 - كتابة بعد موافقة: `store.products.update` (اسم/سعر/مخزون/حالة)، `store.products.archive`، `store.orders.update_status`، `crm.customers.update`.
 - إجراءات الجسر الجديدة: `orders.list`, `sales.summary`, `products.low_stock`, `orders.status/get`, `products.update`, `products.archive`, `orders.update_status`.
 - `orders.status` يتحقق من هوية العميل برقم الهاتف قبل إرجاع الحالة.
+
+## 1.2 محرك التسويق بالذكاء الاصطناعي (v0.7)
+
+- المحرك مستقل منطقيًا داخل `src/backend/marketing-ai/`، لكنه لا يرسل ولا يعتمد؛ التنفيذ يمر عبر `marketingTasks` ونظام الحملات الحالي.
+- المسارات الإدارية: `/api/marketing-ai/engine/plans*`، `/api/marketing-ai/intelligence`، `/api/marketing-ai/performance`، `/api/marketing-ai/optimizer/recommend`.
+- القراءة تحتاج `customers.view` أو `ai.view`، والكتابة والاعتماد والتنفيذ تحتاج `ai.manage`.
+- دورة الخطة: `draft → ready_for_review → awaiting_approval → approved → executing → completed/failed`، مع `needs_clarification` و`cancelled`.
+- الموافقة مرتبطة ببصمة تشمل الجمهور والمحتوى والمنتج والسعر والمخزون والقناة والوضع. أي تغيّر في Laravel يُبطل الموافقة ويعيد الخطة إلى `draft`.
+- الإرسال الحي يحتاج اعتماد الخطة + اعتماد المحتوى + تأكيد حي مستقل. المحرك لا يعتمد ولا يؤكد بنفسه.
+- `accepted` لا يعني `delivered`، والمحسّن يعطي توصيات فقط ولا يطبقها تلقائيًا.
+- Android لا يستدعي مسارات `/api/marketing-ai/*`؛ جلسة الجهاز لا تمنح صلاحيات الموظف، والمحرك إداري داخل Windows فقط.
 
 ## 2. عناوين الاتصال
 
