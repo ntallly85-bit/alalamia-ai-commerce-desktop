@@ -1112,6 +1112,7 @@ function marketingOpsHtml() {
   const sources = Array.isArray(ops.sources) ? ops.sources : [];
   const events = Array.isArray(ops.events) ? ops.events : [];
   const unavailable = ops.unavailable ? '<div class="note danger">جسر العمليات غير متاح. تأكد من نشر <code>ops-bridge.php</code> وتشغيل migrations الخاصة بـ <code>ops_*</code>.</div>' : '';
+  const scheduleNote = '<div class="note">الجدولة التلقائية تعمل داخل مشروع Laravel على السيرفر: لقطة مخزون كل ساعة، ومزامنة التقويم يوميًا 03:00. تستمر حتى لو كانت نافذة Desktop مغلقة، ويمكن دائمًا تشغيل لقطة يدوية من الزر أدناه.</div>';
   const movementRows = movements.slice(0, 100).map((row) => `<tr><td>${esc(row.product_id)}</td><td>${esc(row.variant || '—')}</td><td>${esc(row.quantity_before ?? '—')}</td><td>${esc(row.quantity_after ?? '—')}</td><td>${esc(row.quantity_delta ?? 0)}</td><td>${esc(row.movement_type)}</td><td>${esc(fmt(row.occurred_at))}</td></tr>`).join('');
   const backRows = backInStock.slice(0, 100).map((row) => `<tr><td>${esc(row.product_id)}</td><td>${esc(row.variant || '—')}</td><td>${esc(row.quantity_before ?? '—')}</td><td>${esc(row.quantity_after ?? '—')}</td><td>${esc(fmt(row.occurred_at))}</td></tr>`).join('');
   const demandRows = demand.slice(0, 100).map((row) => `<tr><td>${esc(row.product_name || row.product_id)}</td><td>${esc(row.variant || '—')}</td><td>${esc(row.customer_name || row.customer_id || '—')}</td><td dir="ltr">${esc(row.phone || '—')}</td><td>${esc(fmt(row.requested_at))}</td></tr>`).join('');
@@ -1124,6 +1125,7 @@ function marketingOpsHtml() {
   return `<div class="card"><h3>سجل حركة المخزون</h3>
     <p class="small muted">اللقطات تقرأ <code>products.current_stock</code> فقط وتكتب في جداول <code>ops_*</code>. لا تعدل مخزون المتجر ولا الطلبات. عودة المخزون تُطابق مع طلبات الإشعار الحقيقية.</p>
     ${unavailable}
+    ${scheduleNote}
     <div class="grid cards" style="margin-top:12px">
       <div class="card stat"><div><div class="num">${esc(stats.snapshots ?? 0)}</div><div class="lbl">لقطات محفوظة</div></div></div>
       <div class="card stat"><div><div class="num">${esc(stats.movements ?? 0)}</div><div class="lbl">حركات مسجلة</div></div></div>
