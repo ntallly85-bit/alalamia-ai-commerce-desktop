@@ -307,9 +307,9 @@ class SmsAdapter {
     return value;
   }
 
-  dispatchOne({ recipient, message, accountId, approvedBy, liveConfirmedBy }) {
+  async dispatchOne({ recipient, message, accountId, approvedBy, liveConfirmedBy }) {
     const device = this.selectDevice(accountId);
-    const command = this.capabilities().dispatch({
+    const command = await this.capabilities().dispatch({
       capability: 'device.send_sms',
       params: { to: this.normalizePhone(recipient.phone), text: String(message.body || '').slice(0, 1000) },
       deviceId: device.id,
@@ -346,7 +346,7 @@ class SmsAdapter {
   async sendTest({ recipient, message, confirmTest, accountId, employeeId }) {
     if (confirmTest !== true) throw badRequest('إرسال اختبار SMS يتطلب تأكيدًا صريحًا');
     if (!recipient?.phone) throw badRequest('رقم المسؤول غير مسجل لإرسال الاختبار');
-    const item = this.dispatchOne({ recipient, message, accountId, approvedBy: employeeId, liveConfirmedBy: employeeId });
+    const item = await this.dispatchOne({ recipient, message, accountId, approvedBy: employeeId, liveConfirmedBy: employeeId });
     const deadline = Date.now() + Math.max(25000, this.waitMilliseconds());
     let current = item;
     while (Date.now() < deadline && current.status === 'queued') {
@@ -360,7 +360,7 @@ class SmsAdapter {
     const results = [];
     for (const recipient of recipients) {
       try {
-        results.push(this.dispatchOne({ recipient, message, accountId, approvedBy: task?.approvedBy, liveConfirmedBy: task?.liveConfirmedBy }));
+        results.push(await this.dispatchOne({ recipient, message, accountId, approvedBy: task?.approvedBy, liveConfirmedBy: task?.liveConfirmedBy }));
       } catch (error) {
         results.push({ customerKey: recipient.customerKey, status: error.uncertain ? 'uncertain' : 'failed', error: safeError(error) });
       }
