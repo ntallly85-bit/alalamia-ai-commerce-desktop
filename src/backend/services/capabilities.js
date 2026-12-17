@@ -228,6 +228,23 @@ const CAPABILITIES = [
     }
   },
   {
+    id: 'store.products.sales',
+    scope: 'desktop',
+    name: 'أفضل المنتجات مبيعًا',
+    description: 'المنتجات الأكثر مبيعًا خلال فترة من بيانات المتجر الفعلية.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      days: { type: 'integer', min: 1, max: 366, default: 30 },
+      limit: { type: 'integer', min: 1, max: 200, default: 20 }
+    },
+    plan: ['قراءة مبيعات المنتجات من جسر المتجر', 'ترتيب النتائج حسب قيمة المبيعات', 'عرض الفترة والعملة'],
+    verify: (result) => Boolean(result && Array.isArray(result.products)),
+    async execute({ params, services }) {
+      return services.store.productsSales(params);
+    }
+  },
+  {
     id: 'store.orders.today',
     scope: 'desktop',
     name: 'طلبات اليوم',

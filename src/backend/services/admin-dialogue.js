@@ -111,6 +111,12 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   }
   function formatMcpResult(data) {
     if (!data || typeof data !== 'object') return 'تم التنفيذ دون بيانات إضافية.';
+    if (Array.isArray(data.products) && data.products.some((item) => item.quantity_sold !== undefined || item.sales_total !== undefined)) {
+      const days = data.period?.days ?? data.days;
+      const currency = data.currency || data.products[0]?.currency || '';
+      const lines = data.products.slice(0, 5).map((item, index) => `${index + 1}. ${item.name || `#${item.product_id ?? '—'}`} — الكمية: ${item.quantity_sold ?? '—'} — المبيعات: ${item.sales_total ?? '—'} ${item.currency || currency}`.trim()).join('\n');
+      return `أفضل المنتجات مبيعًا${days ? ` خلال ${days} يومًا` : ''}:\n${lines || 'لا توجد مبيعات في الفترة المحددة.'}${data.source ? `\nالمصدر: ${data.source}.` : ''}`;
+    }
     if (Array.isArray(data.products)) {
       const sample = data.products.slice(0, 5).map((item) => {
         const stock = item.stock ?? item.current_stock;
@@ -250,7 +256,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   }
   function looksLikeToolRequest(text) {
     const n = normalizeText(digits(text));
-    if (/(?:منتج|طلب|مبيعات|ايراد|ارباح|دخل|عميل|مخزون|سعر|كتالوج|احصائ|تقرير|ملخص|اداء|حمل|جمهور|جماه|قوالب|مناسب|تذكير|مهم|مهام|جهاز|اجهز|تسويق)/.test(n)) return true;
+    if (/(?:منتج|طلب|مبيعات|مبيع|ايراد|ارباح|دخل|عميل|مخزون|سعر|كتالوج|احصائ|تقرير|ملخص|اداء|حمل|جمهور|جماه|قوالب|مناسب|تذكير|مهم|مهام|جهاز|اجهز|تسويق)/.test(n)) return true;
     return /(?:ابحث|بحث|اعرض|عرض|كم|عدد|من هو|ما هو|اي|بعنا|بعت|حققنا)/.test(n)
       && /(?:متجر|المنصه|اليوم|الاسبوع|الشهر)/.test(n);
   }

@@ -47,7 +47,7 @@ async function setup(t, { responses = [], providerFactory, aiSettings: aiOverrid
   const admin = createAdminService({ db, config: {}, key, logs, events });
   admin.listAiProviders = () => [PROVIDER_ROW];
   const messaging = createMessagingService({ db, logs, events, sync: null });
-  const calls = { searches: [], orders: [], sales: [], customers: [], products: [], orderStatus: [] };
+  const calls = { searches: [], orders: [], sales: [], productsSales: [], customers: [], products: [], orderStatus: [] };
   const store = {
     searchProducts: async (params) => {
       calls.searches.push(params);
@@ -68,6 +68,10 @@ async function setup(t, { responses = [], providerFactory, aiSettings: aiOverrid
     salesSummary: async (params) => {
       calls.sales.push(params);
       return { daily: [{ day: '2026-12-15', orders: 2, revenue: 120 }], totals: { orders: 2, revenue: 120 }, days: params.days, currency: 'SAR', source: 'test-store' };
+    },
+    productsSales: async (params) => {
+      calls.productsSales.push(params);
+      return { period: { days: params.days }, currency: 'YER', products: [{ product_id: 12, name: 'عسل سدر', quantity_sold: 9, sales_total: 540, currency: 'YER' }], total: 1, days: params.days, limit: params.limit, source: 'test-store' };
     },
     lowStock: async () => ({ items: [{ id: 12, name: 'عسل سدر', stock: 2 }], source: 'test-store' }),
     health: async () => ({ ok: true }),
@@ -153,6 +157,14 @@ test('admin chat uses MCP for orders, sales and customer search', async (t) => {
   assert.equal(sales.calls.sales[0].days, 30);
   assert.match(salesResponse.reply, /الإيراد/);
 
+  const bestSelling = await setup(t);
+  const bestSellingResponse = await bestSelling.send('ما هي أفضل المنتجات مبيعًا هذا الأسبوع؟');
+  assert.equal(bestSellingResponse.state, 'completed_verified');
+  assert.deepEqual(bestSelling.calls.productsSales, [{ days: 30, limit: 10 }]);
+  assert.match(bestSellingResponse.reply, /أفضل المنتجات مبيعًا/);
+  assert.match(bestSellingResponse.reply, /عسل سدر/);
+  assert.match(bestSellingResponse.reply, /YER/);
+
   const customers = await setup(t, { responses: [{ tool: 'crm_customers_search', arguments: { query: 'أحمد' } }] });
   const customerResponse = await customers.send('من هو العميل أحمد؟');
   assert.equal(customerResponse.state, 'completed_verified');
@@ -224,7 +236,7 @@ test('a closed MCP client does not block the core admin chat', async (t) => {
 
 test('MCP exposes only read-only tools and never an approval capability', async (t) => {
   const f = await setup(t);
-  assert.deepEqual(f.mcp.toolNames, ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']);
+  assert.deepEqual(f.mcp.toolNames, ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_products_sales', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']);
   for (const name of ['device_send_sms', 'messaging_send_whatsapp', 'store_products_update', 'store_products_archive', 'store_orders_update_status', 'crm_customers_update', 'marketing_campaign_prepare', 'marketing_reminder_create']) {
     assert.equal(f.mcp.toolNames.includes(name), false);
   }

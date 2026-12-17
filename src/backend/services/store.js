@@ -199,6 +199,11 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return { ...result.data, days, from: from || result.data?.from || null, to: to || result.data?.to || null, source: result.data?.source || 'جسر المتجر' };
   }
 
+  async function productsSales({ days = 30, limit = 20 } = {}) {
+    const result = await bridge.productsSales({ days, limit });
+    return { ...result.data, days, source: result.data?.source || 'جسر المتجر' };
+  }
+
   async function customerInsights({ from, to, limit = 5000 } = {}) {
     const result = await bridge.request('crm.customers.insights', {
       ...(from ? { from } : {}), ...(to ? { to } : {}),
@@ -453,7 +458,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, lowStock, listOrders, salesSummary, customerInsights, customerNotificationTargets, audienceQuery, reminderCandidates, sendFcmCampaign, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, salesSummary, productsSales, customerInsights, customerNotificationTargets, audienceQuery, reminderCandidates, sendFcmCampaign, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }
