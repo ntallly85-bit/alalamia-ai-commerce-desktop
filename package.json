@@ -13,6 +13,7 @@
     "test": "node --test tests/*.test.js",
     "test:e2e": "node --test tests/e2e/*.e2e.test.js",
     "test:bridge": "node --test tests/bridge-php.test.js",
+    "mcp:server": "node scripts/mcp-server.js",
     "package:win": "node scripts/package-win.js",
     "build:installer": "bash scripts/build-installer.sh",
     "up": "node scripts/up.js",
@@ -25,6 +26,7 @@
     "node": ">=22.12.0"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "proper-lockfile": "4.1.2",
     "sql.js": "1.13.0",
     "ssh2": "1.17.0",
