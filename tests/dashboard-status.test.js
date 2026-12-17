@@ -167,7 +167,9 @@ test('Ollama can be ready while the bridge is down', async (t) => {
 
   const { app, base } = await startBackend(t);
   const token = await login(base);
+  const [seeded] = app.services.admin.listAiProviders();
   app.services.admin.saveAiProvider({
+    id: seeded.id,
     name: 'Ollama محلي',
     type: 'ollama',
     baseUrl: `http://127.0.0.1:${ollamaPort}`,

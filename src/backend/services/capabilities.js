@@ -70,6 +70,17 @@ const CAPABILITIES = [
     verify: (result) => result?.ok === true && result.data?.worker === 'termux' && typeof result.data.runtime === 'string'
   },
   {
+    id: 'worker.termux.project.scan', scope: 'android', name: 'فحص مشروع في Termux',
+    description: 'قراءة قائمة ملفات مشروع داخل مجلد Home لعامل Termux، دون تنفيذ Shell أو تعديل أي ملف.',
+    risk: 'low', approval: false, ttlSeconds: 180,
+    inputs: {
+      path: { type: 'string', required: true, max: 500 },
+      maxFiles: { type: 'integer', min: 1, max: 500, default: 200 }
+    },
+    plan: ['التحقق من أن المسار داخل Home العامل', 'قراءة أسماء الملفات وأحجامها', 'إرجاع النتيجة دون تعديل أي ملف'],
+    verify: (result) => Boolean(result?.ok === true && result.data?.worker === 'termux' && Array.isArray(result.data?.files))
+  },
+  {
     id: 'device.status',
     scope: 'android',
     name: 'حالة الهاتف',
@@ -667,9 +678,13 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     if (capability.scope === 'android' && !device.command_secret) {
       throw new AppError(ERROR_CODES.CONFLICT, 'مفتاح أوامر الجهاز غير مهيأ. افتح التطبيق على الهاتف لتوليده.', 409);
     }
+    const executor = capability.id.startsWith('worker.termux.')
+      ? 'termux'
+      : capability.scope === 'android' ? 'android' : 'desktop';
     return {
       capability: capability.id,
       scope: capability.scope,
+      executor,
       params: clean,
       deviceId: device?.id || null,
       deviceName: device?.device_name || null,
@@ -684,6 +699,7 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     if (capability.id === 'device.send_sms') return `إرسال SMS إلى ${params.to} عبر ${device?.device_name || 'الهاتف'}:\n${params.text}`;
     if (capability.id === 'device.open_app') return `فتح ${params.app || params.package} على ${device?.device_name || 'الهاتف'}`;
     if (capability.id === 'device.status') return `قراءة حالة ${device?.device_name || 'الهاتف'}`;
+    if (capability.id === 'worker.termux.project.scan') return `فحص ملفات المشروع «${params.path}» داخل ${device?.device_name || 'عامل Termux'}`;
     if (capability.id === 'device.status.all') return 'قراءة حالة جميع الأجهزة المسجلة والمتصلة';
     if (capability.id === 'store.products.low_stock') return `منتجات بمخزون ${params.threshold} أو أقل`;
     if (capability.id === 'store.products.search') return `البحث عن «${params.query}» في المتجر`;
@@ -867,7 +883,12 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
   }
 
   function describeResult(capability, result) {
-    if (capability === 'worker.termux.status') return `حالة عامل Termux: ${result?.data?.runtime || 'غير معروفة'} — ${result?.data?.platform || ''}.`;
+    if (capability === 'worker.termux.status') return `حالة عامل Termux: ${result?.data?.runtime || 'غير معروفة'} — ${result?.data?.platform || ''}${result?.data?.tools?.npm ? ` — npm ${result.data.tools.npm}` : ''}.`;
+    if (capability === 'worker.termux.project.scan') {
+      const data = result?.data || {};
+      const recent = [...(data.files || [])].sort((a, b) => String(b.modifiedAt).localeCompare(String(a.modifiedAt))).slice(0, 3);
+      return `فُحص المشروع «${data.relativeRoot || data.root || ''}»: ${data.total ?? 0} ملف${data.truncated ? ' (القائمة مختصرة)' : ''}.${recent.length ? ` أحدث الملفات: ${recent.map((file) => file.path).join('، ')}.` : ''}`;
+    }
     if (capability === 'device.status' && result?.data) {
       const data = result.data;
       return `حالة ${data.model || 'الهاتف'}: البطارية ${data.battery?.level ?? 'غير معروفة'}%${data.battery?.charging ? ' (تشحن)' : ''}، الشبكة ${data.network?.type || 'غير معروفة'}، التخزين المتاح ${data.storage?.freeMb ?? 'غير معروف'}MB.`;

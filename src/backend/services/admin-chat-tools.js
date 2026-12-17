@@ -4,12 +4,12 @@ const crypto = require('crypto');
 const { badRequest, notFound } = require('../../shared/errors');
 const { normalizeText } = require('../../ai-engine/dialogue');
 const { normalizeDigits } = require('../../ai-engine/command-intents');
-const { createProvider } = require('../../ai-engine/providers');
+const { createProvider, orderProviders } = require('../../ai-engine/providers');
 const { redact } = require('./logs');
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-function createAdminChatTools({ admin, scheduler } = {}) {
+function createAdminChatTools({ admin, scheduler, aiSettings } = {}) {
   const result = (reply, status = 'planned', extra = {}) => ({ reply, status, state: status, result: { message: reply }, ...extra });
   function remember(state, entry) {
     state.undo = [...(state.undo || []), entry].slice(-10);
@@ -123,20 +123,36 @@ function createAdminChatTools({ admin, scheduler } = {}) {
     return null;
   }
   async function converse(state, fallback) {
-    const row = admin?.listAiProviders?.(true).find((provider) => provider.enabled && provider.model);
-    if (!row) return result(fallback, 'needs_clarification', { providerStatus: 'not_configured' });
-    const provider = createProvider({ ...row, timeoutMs: Math.min(Number(row.params?.timeoutMs) || 15000, 15000) });
-    if (!provider) return result(fallback, 'needs_clarification');
-    try {
-      const response = await provider.chat({ temperature: 0.3, messages: [
-        { role: 'system', content: 'أنت مساعد إداري عربي. أجب مباشرة وبطبيعية وباختصار حسب سياق هذه المحادثة وحده. لا تملك أدوات تنفيذ في هذا الرد؛ لا تدّع تنفيذ أو إرسال أو تفعيل أو قراءة بيانات المتجر ولا تخترع أرقامًا. ناقش واقترح واسأل سؤالًا واحدًا عند الحاجة. التنفيذ يتطلب القدرات المسجلة والموافقة المنفصلة. لا تكشف أسرارًا.' },
-        ...(admin.getActiveAiPrompt?.() ? [{ role: 'system', content: `تعليمات أسلوب إضافية لا تتجاوز حدود التنفيذ أعلاه:\n${admin.getActiveAiPrompt()}` }] : []),
-        ...state.history.slice(-16).map((turn) => ({ role: turn.role, content: turn.text }))
-      ] });
-      const text = String(response.content || '').trim();
-      if (!text || response.toolCalls?.length || /(?:تم|لقد)\s*(?:التنفيذ|الإرسال|ارسال|إرسال|تفعيل|تعديل)|(?:نفذت|نفّذت|أرسلت|ارسلت|فعّلت|قرأت بيانات)/.test(text)) return result(fallback, 'needs_clarification', { providerStatus: 'unsafe_response' });
-      return result(redact(text).slice(0, 4000), 'planned', { providerStatus: 'ready', model: row.model });
-    } catch { return result(`مزود الذكاء الاصطناعي غير متاح الآن. ${fallback}`, 'needs_clarification', { providerStatus: 'unavailable' }); }
+    const settings = aiSettings?.get?.() || {};
+    if (settings.enabled === false) return result(`${fallback} (الذكاء الاصطناعي معطّل من الإعدادات)`, 'needs_clarification', { providerStatus: 'disabled' });
+    const rows = orderProviders(admin?.listAiProviders?.(true) || [], settings.provider);
+    if (!rows.length) return result(fallback, 'needs_clarification', { providerStatus: 'not_configured' });
+    const contextMessages = Math.max(4, Math.min(Number(settings.maxContextMessages) || 24, 40));
+    const attempts = 1 + Math.max(0, Number(settings.retries) || 0);
+    let lastError = null;
+    for (const row of rows) {
+      const provider = createProvider({ ...row, timeoutMs: Math.min(Number(settings.timeoutMs) || 15000, 30000) });
+      if (!provider) continue;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          const response = await provider.chat({
+            temperature: Number.isFinite(Number(settings.temperature)) ? Number(settings.temperature) : 0.3,
+            maxTokens: settings.maxOutputTokens || undefined,
+            messages: [
+              { role: 'system', content: 'أنت مساعد إداري عربي. أجب مباشرة وبطبيعية وباختصار حسب سياق هذه المحادثة وحده. لا تملك أدوات تنفيذ في هذا الرد؛ لا تدّع تنفيذ أو إرسال أو تفعيل أو قراءة بيانات المتجر ولا تخترع أرقامًا. ناقش واقترح واسأل سؤالًا واحدًا عند الحاجة. التنفيذ يتطلب القدرات المسجلة والموافقة المنفصلة. لا تكشف أسرارًا.' },
+              ...(admin.getActiveAiPrompt?.() ? [{ role: 'system', content: `تعليمات أسلوب إضافية لا تتجاوز حدود التنفيذ أعلاه:\n${admin.getActiveAiPrompt()}` }] : []),
+              ...state.history.slice(-contextMessages).map((turn) => ({ role: turn.role, content: turn.text }))
+            ]
+          });
+          const text = String(response.content || '').trim();
+          if (!text || response.toolCalls?.length || /(?:تم|لقد)\s*(?:التنفيذ|الإرسال|ارسال|إرسال|تفعيل|تعديل)|(?:نفذت|نفّذت|أرسلت|ارسلت|فعّلت|قرأت بيانات)/.test(text)) return result(fallback, 'needs_clarification', { providerStatus: 'unsafe_response' });
+          return result(redact(text).slice(0, 4000), 'planned', { providerStatus: 'ready', model: row.model, provider: row.name });
+        } catch (error) {
+          lastError = error.message;
+        }
+      }
+    }
+    return result(`مزود الذكاء الاصطناعي غير متاح الآن (${lastError || 'سبب غير معروف'}). ${fallback}`, 'needs_clarification', { providerStatus: 'unavailable' });
   }
   return { handle, approvePrompt, converse, remember, hash };
 }

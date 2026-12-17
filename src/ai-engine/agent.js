@@ -1,6 +1,6 @@
 'use strict';
 
-const { createProvider } = require('./providers');
+const { createProvider, orderProviders } = require('./providers');
 const { TOOL_DEFINITIONS, createToolExecutor } = require('./tools');
 const { createOfflineEngine } = require('./offline');
 const { createGrounder, looksLikeToolCall, findInventedNumbers } = require('./grounding');
@@ -86,9 +86,9 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
   };
 
   function usableProviders() {
-    return admin.listAiProviders(true)
-      .filter((provider) => provider.enabled && provider.model && (provider.type === 'ollama' || (provider.type === 'openai_compatible' && provider.baseUrl)))
-      .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
+    if (config.ai?.enabled === false) return [];
+    return orderProviders(admin.listAiProviders(true), config.ai?.provider)
+      .map((row) => ({ ...row, timeoutMs: config.ai?.timeoutMs || row.timeoutMs }));
   }
 
   function buildSystemPrompt({ conversation, ground, userText }) {
@@ -185,7 +185,8 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
           const response = await provider.chat({
             messages: attemptMessages,
             tools: TOOL_DEFINITIONS,
-            temperature: config.ai.temperature
+            temperature: config.ai.temperature,
+            maxTokens: config.ai.maxOutputTokens || undefined
           });
           if (response.toolCalls?.length) {
             attemptMessages.push({
@@ -380,33 +381,132 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     };
   }
 
-  async function testProvider(providerId) {
+  const TOOL_PROBE = [{
+    type: 'function',
+    function: {
+      name: 'echo_number',
+      description: 'يعيد الرقم نفسه. استخدمها عند الطلب فقط.',
+      parameters: { type: 'object', properties: { number: { type: 'integer' } }, required: ['number'] }
+    }
+  }];
+
+  async function testProvider(providerId, { deep = false } = {}) {
     const rows = admin.listAiProviders(true);
     const row = rows.find((item) => item.id === Number(providerId)) || rows.find((item) => item.enabled);
-    if (!row) return { ok: false, error: 'لا يوجد مزود محدد' };
-    const provider = createProvider(row);
-    if (!provider) return { ok: false, error: 'نوع المزود غير مدعوم' };
+    if (!row) return { ok: false, error: 'لا يوجد مزود محدد', steps: [] };
+    const provider = createProvider({ ...row, timeoutMs: Math.min(Number(config.ai?.timeoutMs) || 60000, 60000) });
+    if (!provider) return { ok: false, error: 'نوع المزود غير مدعوم', steps: [] };
+    const steps = [];
+    const started = Date.now();
     const health = provider.health ? await provider.health() : { ok: true };
-    if (!health.ok || health.hasModel === false) {
-      return { ok: false, error: health.error || 'النموذج غير جاهز', model: row.model, provider: row.name, health };
+    steps.push({
+      key: 'reachable', label: 'الوصول إلى عنوان المزود',
+      ok: health.ok === true && health.reachable !== false,
+      latencyMs: health.latencyMs ?? null,
+      detail: health.ok ? (row.baseUrl || row.type) : (health.error || 'تعذر الوصول')
+    });
+    steps.push({
+      key: 'model', label: 'وجود النموذج المطلوب',
+      ok: health.hasModel !== false,
+      latencyMs: null,
+      detail: health.hasModel === false ? (health.error || `النموذج ${row.model} غير موجود`) : `النموذج ${row.model}`
+    });
+    let reply = null;
+    let generated = false;
+    if (steps[0].ok && steps[1].ok) {
+      const genStart = Date.now();
+      try {
+        const res = await provider.chat({
+          messages: [
+            { role: 'system', content: 'أجب بكلمة واحدة فقط.' },
+            { role: 'user', content: 'قل: جاهز' }
+          ],
+          tools: [],
+          temperature: 0,
+          maxTokens: config.ai?.maxOutputTokens || undefined
+        });
+        reply = String(res.content || '').trim().slice(0, 200);
+        generated = reply.length > 0;
+        steps.push({ key: 'generate', label: 'طلب توليد بسيط', ok: generated, latencyMs: Date.now() - genStart, detail: generated ? reply : 'رد فارغ من المزود' });
+      } catch (error) {
+        steps.push({ key: 'generate', label: 'طلب توليد بسيط', ok: false, latencyMs: Date.now() - genStart, detail: error.message });
+      }
+    } else {
+      steps.push({ key: 'generate', label: 'طلب توليد بسيط', ok: null, latencyMs: null, detail: 'تخطي: المزود أو النموذج غير جاهز' });
     }
-    try {
-      const res = await provider.chat({
-        messages: [
-          { role: 'system', content: 'أجب بكلمة واحدة فقط.' },
-          { role: 'user', content: 'قل: جاهز' }
-        ],
-        tools: [],
-        temperature: 0
-      });
-      return { ok: true, reply: (res.content || '').slice(0, 100), model: row.model, provider: row.name, health };
-    } catch (error) {
-      return { ok: false, error: error.message, model: row.model, provider: row.name, health };
+    if (!deep) {
+      steps.push({ key: 'tools', label: 'قدرة استخدام الأدوات', ok: null, latencyMs: null, detail: 'لم يُختبر. شغّل الاختبار المتقدم للتحقق.' });
+    } else if (!generated) {
+      steps.push({ key: 'tools', label: 'قدرة استخدام الأدوات', ok: null, latencyMs: null, detail: 'تخطي: التوليد لم ينجح' });
+    } else {
+      const toolStart = Date.now();
+      try {
+        const res = await provider.chat({
+          messages: [
+            { role: 'system', content: 'استخدم الأداة echo_number دائمًا عند الطلب.' },
+            { role: 'user', content: 'استخدم الأداة echo_number وأعد الرقم 7.' }
+          ],
+          tools: TOOL_PROBE,
+          temperature: 0
+        });
+        const called = Array.isArray(res.toolCalls) && res.toolCalls.length > 0;
+        steps.push({
+          key: 'tools', label: 'قدرة استخدام الأدوات', ok: called,
+          latencyMs: Date.now() - toolStart,
+          detail: called ? `استدعى ${res.toolCalls.map((call) => call.name).join('، ')}` : 'النموذج لم يستدعِ الأداة؛ قد لا يدعم الأدوات'
+        });
+      } catch (error) {
+        steps.push({ key: 'tools', label: 'قدرة استخدام الأدوات', ok: false, latencyMs: Date.now() - toolStart, detail: error.message });
+      }
     }
+    const ok = steps[0].ok === true && steps[1].ok === true && steps[2].ok === true;
+    return {
+      ok,
+      reply,
+      model: row.model,
+      provider: row.name,
+      providerId: row.id,
+      deep: deep === true,
+      latencyMs: Date.now() - started,
+      error: ok ? null : (steps.find((step) => step.ok === false)?.detail || 'فشل الاختبار'),
+      health,
+      steps
+    };
+  }
+
+  async function testPrompt({ content, text } = {}) {
+    if (!content || String(content).trim().length < 20) return { ok: false, error: 'التعليمات قصيرة جدًا للاختبار' };
+    if (config.ai?.enabled === false) return { ok: false, error: 'الذكاء الاصطناعي معطّل من الإعدادات' };
+    const rows = usableProviders();
+    if (!rows.length) return { ok: false, error: 'لا يوجد مزود مفعّل بنموذج محدد' };
+    const userText = String(text || 'لخص في سطر واحد ما تستطيع فعله كمساعد إداري.').slice(0, 500);
+    let lastError = null;
+    for (const row of rows) {
+      const provider = createProvider(row);
+      if (!provider) continue;
+      const started = Date.now();
+      try {
+        const res = await provider.chat({
+          messages: [
+            { role: 'system', content: String(content).trim().slice(0, 20000) },
+            { role: 'user', content: userText }
+          ],
+          tools: [],
+          temperature: Number(config.ai?.temperature) || 0.3,
+          maxTokens: config.ai?.maxOutputTokens || undefined
+        });
+        const reply = String(res.content || '').trim();
+        if (!reply) { lastError = 'رد فارغ من المزود'; continue; }
+        return { ok: true, reply: reply.slice(0, 2000), provider: row.name, providerId: row.id, model: row.model, latencyMs: Date.now() - started, prompt: userText };
+      } catch (error) {
+        lastError = error.message;
+      }
+    }
+    return { ok: false, error: lastError || 'تعذر توليد رد بالتعليمات المطلوبة' };
   }
 
   return {
-    generateReply, testProvider, status,
+    generateReply, testProvider, testPrompt, status,
     simulatorDiagnostics: customerDialogue.diagnostics,
     resetSimulator: customerDialogue.reset
   };

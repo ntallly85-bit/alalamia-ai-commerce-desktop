@@ -8,6 +8,8 @@ const security = require('./security');
 const { createLogService } = require('./services/logs');
 const { createAuthService } = require('./services/auth');
 const { createAdminService } = require('./services/admin');
+const { createAiSettingsService } = require('./services/ai-settings');
+const { createEnvironmentsService } = require('./services/environments');
 const { createMessagingService } = require('./services/messaging');
 const { createChannelsService } = require('./services/channels');
 const { createBackupService, createTaskService } = require('./services/backup');
@@ -24,6 +26,8 @@ const { createAndroidMessagesService } = require('./services/android-messages');
 const { createAndroidDataService } = require('./services/android-data');
 const { BridgeClient } = require('../store-integration/bridge-client');
 const { createAgent } = require('../ai-engine/agent');
+const { createProvider } = require('../ai-engine/providers');
+const { notFound } = require('../shared/errors');
 const { createCommandCenter } = require('./services/command-center');
 const { createAdminDialogue } = require('./services/admin-dialogue');
 const { createDialogueStore } = require('../ai-engine/dialogue');
@@ -83,6 +87,8 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const tasks = createTaskService({ db, logs });
   const auth = createAuthService({ db, config, logs, events, key });
   const admin = createAdminService({ db, config, key, logs, events });
+  const aiSettings = createAiSettingsService({ db, config });
+  aiSettings.seedLocalProvider();
   const sync = createSyncService({ db });
   const messaging = createMessagingService({ db, logs, events, sync });
   const channels = createChannelsService({ db, key, logs, events });
@@ -141,7 +147,8 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks });
-  const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
+  const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings });
+  const environments = createEnvironmentsService({ db, admin, aiSettings, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list() });
   const executionRouter = createExecutionRouter({ capabilities, commandCenter, logs });
   execution.register('admin.command', async (payload, job) => logs.withContext({ employeeId: payload.employeeId, sessionId: payload.sessionId || 'default', jobId: job.id }, async () => {
     const result = await commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true, freshRead: true });
@@ -150,7 +157,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     return result;
   }));
   const dialogueStore = createDialogueStore({ db });
-  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, audience, reminders, eventCalendar, marketingPreflight, marketingTasks });
+  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, audience, reminders, eventCalendar, marketingPreflight, marketingTasks });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
@@ -159,10 +166,18 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     provisioning,
     channelManager,
+    async aiProviderModels(providerId) {
+      const row = admin.listAiProviders(true).find((item) => item.id === Number(providerId));
+      if (!row) throw notFound('المزود غير موجود');
+      const provider = createProvider(row);
+      if (!provider?.listModels) return { ok: false, models: [], error: 'نوع المزود لا يدعم اكتشاف النماذج', provider: { id: row.id, name: row.name, type: row.type } };
+      const result = await provider.listModels({ timeoutMs: Math.min(Number(aiSettings.get().timeoutMs) || 5000, 15000) });
+      return { ...result, provider: { id: row.id, name: row.name, type: row.type, model: row.model, baseUrl: row.baseUrl } };
+    },
     bridgeStatus() {
       const connection = admin.getConnectionSettings();
       let persisted = null;

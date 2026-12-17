@@ -14,10 +14,10 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const stamp = () => new Date().toISOString();
 const digits = (text) => normalizeDigits(String(text || ''));
 
-function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, audience, reminders, eventCalendar, marketingPreflight, marketingTasks } = {}) {
+function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, audience, reminders, eventCalendar, marketingPreflight, marketingTasks } = {}) {
   if (!commandCenter || !capabilities) throw new Error('Admin dialogue requires commandCenter and capabilities');
   const contexts = dialogueStore || createDialogueStore({ db });
-  const chatTools = createAdminChatTools({ admin, scheduler });
+  const chatTools = createAdminChatTools({ admin, scheduler, aiSettings });
   // admin/store/messaging stay behind the registered read/execute paths. No customer dialogue is read.
   void admin; void store; void messaging; void audience; void reminders; void eventCalendar; void marketingPreflight; void marketingTasks;
 
@@ -29,6 +29,36 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   function save(state) { return contexts.save('admin', state.owner, state.sessionId, state); }
   function descriptors() { return capabilities.list().filter((item) => item.available !== false); }
   function registered(id) { return descriptors().find((item) => item.id === id); }
+  function selectedEnvironment(state) {
+    const id = state.environment && state.environment !== 'auto' ? state.environment : null;
+    return id && environments ? environments.get(id) : null;
+  }
+  function environmentForCapability(a) {
+    if (String(a.capability).startsWith('worker.termux.')) return 'termux';
+    if (String(a.capability).startsWith('device.')) return 'android';
+    return 'desktop';
+  }
+  function environmentMismatch(state, a) {
+    const selected = selectedEnvironment(state);
+    if (!selected) return null;
+    const needed = environmentForCapability(a);
+    if (needed !== 'desktop' && selected.id !== needed) {
+      return `البيئة المختارة «${selected.name}» لا تنفذ هذه القدرة. المطلوب ${needed === 'termux' ? 'عامل Termux معتمد' : 'هاتف Android معتمد'}. اختر «تلقائي» أو البيئة الصحيحة.`;
+    }
+    if (!selected.available) return `${selected.name} غير متاحة: ${selected.reason}`;
+    return null;
+  }
+  function environmentDevice(state) {
+    const selected = selectedEnvironment(state);
+    if (!selected || !['termux', 'android'].includes(selected.id)) return null;
+    return environments.deviceFor(selected.id);
+  }
+  function applyEnvironment(state, environment) {
+    if (environment === undefined || environment === null || environment === '') return;
+    if (environment !== 'auto' && environments && !environments.get(environment)) throw badRequest('بيئة التنفيذ غير معروفة');
+    state.environment = environment;
+    if (environment === 'auto') { state.autoEnvironment = null; state.environmentReason = null; }
+  }
   function ownedCommand(state, id) {
     const command = commandCenter.get(id);
     if (!command || String(command.employeeId) !== state.owner) throw notFound('الأمر غير موجود في سياق المدير');
@@ -120,6 +150,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     if (field === 'value') return 'ما الحقل والقيمة الجديدة للمنتج؟';
     if (field === 'query') return /customers/.test(a.capability) ? 'ما اسم العميل أو رقم هاتفه للبحث؟' : 'ما اسم المنتج أو نوعه للبحث؟';
     if (field === 'app') return 'أي تطبيق أفتح: واتساب أم الإعدادات أم الكاميرا أم كروم؟';
+    if (field === 'path') return 'ما مسار المشروع داخل Termux؟ مثال: ~/alalamia-ai-commerce-desktop';
     if (field === 'conversationId') return 'ما رقم محادثة واتساب المطلوب إرسال الرسالة إليها؟';
     if (field === 'status') return 'ما حالة الطلب الجديدة: معلق أم قيد المعالجة أم مكتمل أم ملغي؟';
     return 'ما التفاصيل الناقصة للطلب؟';
@@ -132,6 +163,19 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     const device = n.match(/(?:الجهاز|الهاتف|device)\s*(?:رقم|#)?\s*(\d{1,9})(?!\d)/);
     const deviceId = device ? Number(device[1]) : undefined;
     const id = productId(n);
+    const wantsSsh = /(?:ssh|vps)/.test(n) || (/(?:خادم|سيرفر|server)/.test(n) && /(?:انتاج|production|بعيد|remote|اتصال|connect)/.test(n));
+    if (wantsSsh && /(?:افحص|اتصل|شغل|فحص|connect|check|حاله|حالة|status|ادخل|login)/.test(n)) {
+      const environment = environments?.get?.('ssh');
+      return { unavailable: true, question: `${environment?.reason || 'SSH غير متاح في هذا الإصدار.'} يمكنك بدلًا من ذلك فحص مشروع على Termux أو قراءة بيانات المتجر من الجسر.` };
+    }
+    if (/(?:windows|ويندوز|cmd|powershell)/.test(n) && /(?:افحص|نفذ|شغل|فحص|run|exec|فتح)/.test(n)) {
+      const environment = environments?.get?.('windows');
+      return { unavailable: true, question: `${environment?.reason || 'Windows CMD غير متاح في هذا الإصدار.'}` };
+    }
+    if (/(?:termux|ترمكس|تيرمكس|ترموكس)/i.test(n) && /(?:مشروع|project|ملفات|files|scan)/.test(n) && !/(?:حاله|حالة|status)/.test(n)) {
+      const explicit = raw.match(/(?:المسار|path)\s*[:：]?\s*([\w./~-]{2,200})/);
+      return action('worker.termux.project.scan', explicit ? { path: explicit[1] } : {}, raw, { deviceId, contextual: true });
+    }
     if (/(?:termux|ترمكس|تيرمكس|ترموكس)/i.test(n) && /حاله|افحص|اعرض|status/.test(n)) return action('worker.termux.status', {}, raw, { deviceId, contextual: true });
     if (/(?:متى|موعد|تاريخ|اعرض|عرض|وريني|شوف).*(?:عيد|رمضان|حج|عرفه|عرفة|مولد|عاشوراء|مناسبه|مناسبة)|(?:المناسبات|مناسبات).*(?:قادمه|قادمة|مؤكده|مؤكدة)/.test(n)) {
       const country = /السعودية|سعودي|saudi/.test(n) ? 'SA' : /اليمن|يمني|yemen/.test(n) ? 'YE' : /الامارات|الإمارات|امارات|uae/.test(n) ? 'AE' : null;
@@ -256,20 +300,23 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     return { question: 'ما الذي تريد مراجعته تحديدًا: المبيعات أم المخزون أم خدمة العملاء؟' };
   }
 
-  function validate(a) {
+  function validate(state, a) {
     if (a.capability?.startsWith('command:')) {
       if (!COMMAND_ACTIONS.has(a.capability.slice(8))) throw badRequest('الإجراء غير منفّذ');
       return a;
     }
     if (!registered(a.capability)) throw badRequest('هذه القدرة غير مسجلة أو غير متاحة حاليًا');
+    const mismatch = environmentMismatch(state, a);
+    if (mismatch) throw badRequest(mismatch);
     if (missing(a)) return a;
+    const envDevice = a.deviceId ? null : environmentDevice(state);
     let planned;
-    try { planned = capabilities.plan(a.capability, a.params, a.deviceId); }
+    try { planned = capabilities.plan(a.capability, a.params, a.deviceId || envDevice?.id); }
     catch (error) {
       if (error.devices?.length && !a.deviceId) return { ...a, deviceOptions: error.devices };
       throw error;
     }
-    return { ...a, params: planned.params, deviceId: planned.deviceId || undefined, title: planned.summary };
+    return { ...a, params: planned.params, deviceId: planned.deviceId || undefined, title: planned.summary, environment: environmentForCapability(a) };
   }
   async function resolveProduct(state, a) {
     if (a.params.id || !a.productName || !registered('store.products.search')) return a;
@@ -332,6 +379,8 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     else if (field === 'value') {
       const valueField = /سعر/.test(n) ? 'unitPrice' : /مخزون|كميه/.test(n) ? 'currentStock' : null;
       if (valueField && numeric) a.params[valueField] = Number(numeric[0]);
+    } else if (field === 'path') {
+      a.params.path = String(text).trim().replace(/^["'`]|["'`]$/g, '');
     } else if (field === 'app') {
       a.params.app = /واتساب|whatsapp/.test(n) ? 'whatsapp' : /اعدادات|settings/.test(n) ? 'settings' : /كاميرا|camera/.test(n) ? 'camera' : /كروم|chrome/.test(n) ? 'chrome' : undefined;
     }
@@ -388,7 +437,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     for (let index = 0; index < texts.length; index += 1) {
       let a = await interpret(texts[index]);
       if (!a.capability) return answer(state, a.question);
-      try { a = validate(await resolveProduct(state, a)); }
+      try { a = validate(state, await resolveProduct(state, a)); }
       catch (error) { return answer(state, `${error.message}. هل تريد إجراءً آخر من القدرات المتاحة؟`); }
       if (missing(a)) return ask(state, a, { texts: texts.slice(index + 1), actions }, true);
       actions.push(a);
@@ -403,6 +452,8 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   }
   async function runAction(state, a, execute, direct = false) {
     const fingerprint = JSON.stringify([a.capability, a.params, a.deviceId || null, execute]);
+    const mismatch = environmentMismatch(state, a);
+    if (mismatch) return answer(state, mismatch);
     const descriptor = registered(a.capability);
     const intent = a.capability.startsWith('command:') ? commandCenter.classify(a.text) : null;
     const readOnly = descriptor ? descriptor.scope === 'desktop' && !descriptor.approval : intent && !intent.mutating && !intent.approval;
@@ -438,7 +489,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       // Persist before submitting. A restart in this window remains uncertain rather than replaying a sensitive action.
       item.status = 'submitting'; save(state);
       try {
-        validate(action(item.capability, item.params, item.text, { deviceId: item.deviceId }));
+        validate(state, action(item.capability, item.params, item.text, { deviceId: item.deviceId }));
         const result = item.capability.startsWith('command:')
           ? await commandCenter.submit({ text: item.text, employeeId: Number(state.owner), execute: true, freshRead: true })
           : await (executionRouter ? executionRouter.submit({ capability: item.capability, params: item.params, deviceId: item.deviceId, employeeId: Number(state.owner), execute: true }) : commandCenter.submitCapability({ capability: item.capability, params: item.params, deviceId: item.deviceId, employeeId: Number(state.owner), execute: true }));
@@ -481,7 +532,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       if (!prepared && (!String(text || '').trim() || splitRequests(text).length !== 1)) throw badRequest('أرسل إجراءً واحدًا مكتملًا للمهمة');
       replacement = prepared || await interpret(text);
       if (!replacement.capability) return answer(state, replacement.question);
-      try { replacement = validate(await resolveProduct(state, replacement)); }
+      try { replacement = validate(state, await resolveProduct(state, replacement)); }
       catch (error) { return answer(state, `${error.message}. ما الإجراء البديل؟`); }
       if (missing(replacement)) {
         const response = ask(state, replacement);
@@ -545,12 +596,18 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     }
   }
 
-  async function send({ text, employeeId, sessionId = 'default', execute = true } = {}) {
+  async function send({ text, employeeId, sessionId = 'default', execute = true, environment } = {}) {
     const who = identity(employeeId, sessionId);
     if (!String(text || '').trim() || String(text).length > 4000) throw badRequest('اكتب رسالة لا تتجاوز 4000 حرف');
     return contexts.run('admin', who.owner, who.sessionId, async (state) => {
       const analysis = analyzeMessage(text);
       const n = analysis.normalized;
+      applyEnvironment(state, environment);
+      if (!state.environment || state.environment === 'auto') {
+        const resolved = environments?.resolve?.(text) || null;
+        state.autoEnvironment = resolved?.environment || null;
+        state.environmentReason = resolved?.reason || null;
+      }
       turn(state, 'user', text);
       refresh(state);
       let response = chatTools.handle(state, text, execute);
@@ -559,6 +616,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         if (state.plan) for (const item of state.plan.tasks) cancelUnexecuted(state, item);
         if (state.lastAction?.commandId) cancelUnexecuted(state, state.lastAction);
         state = contexts.reset('admin', who.owner, who.sessionId);
+        applyEnvironment(state, environment);
         turn(state, 'user', text);
         response = answer(state, 'بدأنا محادثة جديدة. ما الذي تريد العمل عليه؟', 'planned');
       } else if (analysis.intent === 'greeting') response = answer(state, 'أهلًا، أقدر أراجع بيانات المتجر وأرتب معك خطة قابلة للتنفيذ. ما هدفك الآن؟', 'planned');
@@ -627,7 +685,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
             ? action('messaging.send_whatsapp', { conversationId, text: messageText }, pending.original)
             : action('device.send_sms', { to: recipient, text: messageText }, pending.original);
           try {
-            const validated = validate(a);
+            const validated = validate(state, a);
             response = missing(validated) ? ask(state, validated) : await runAction(state, validated, execute, false);
           } catch (error) { response = answer(state, `${error.message}. لم يتم الإرسال.`); }
         }
@@ -637,13 +695,13 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         const newAction = await interpret(text);
         if (newAction.capability && newAction.capability !== state.pending.action.capability && !analysis.isCorrection) {
           state.pending = null; a = newAction;
-          try { a = validate(await resolveProduct(state, a)); response = missing(a) ? ask(state, a) : await runAction(state, a, execute); }
+          try { a = validate(state, await resolveProduct(state, a)); response = missing(a) ? ask(state, a) : await runAction(state, a, execute); }
           catch (error) { response = answer(state, `${error.message}. ما الإجراء البديل؟`); }
         } else {
           const pending = clone(state.pending);
           a = await collect(state, text);
           try {
-            a = validate(a);
+            a = validate(state, a);
             if (missing(a)) response = ask(state, a, pending.rest, pending.draft);
             else if (pending.edit) response = await editInternal(state, pending.edit, a);
             else if (pending.draft) response = await draft(state, pending.rest?.texts || [], [...(pending.rest?.actions || []), a]);
@@ -674,7 +732,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         } else a.params = { ...previous.params, ...a.params };
         a.text = String(text); a.contextual = true;
         try {
-          a = validate(a);
+          a = validate(state, a);
           cancelUnexecuted(state, state.lastAction);
           state.lastAction = null;
           response = missing(a) ? ask(state, a) : await runAction(state, a, execute);
@@ -705,7 +763,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
           } else if (!a.capability) response = a.unavailable || state.expired ? answer(state, `${state.expired ? 'انتهى السياق السابق. ' : ''}${a.question}`) : await chatTools.converse(state, a.question);
           else {
             try {
-              a = validate(await resolveProduct(state, a));
+              a = validate(state, await resolveProduct(state, a));
               state.goal = a.text;
               response = missing(a) ? ask(state, a) : await runAction(state, a, execute, !a.contextual && !/وريني|ابعث|ابعت|فتش|شوف|خلي/.test(n));
             } catch (error) { response = answer(state, `${error.message}. هل تريد إجراءً آخر من القدرات المتاحة؟`); }

@@ -114,6 +114,7 @@ v1
 - **الجلسات:** `POST /api/auth/sessions/revoke-all` يبطل جميع جلسات الموظف الحالي، بما فيها الجلسة الحالية، ويتطلب تسجيل الدخول من جديد.
 - **المرفقات:** `POST /api/attachments/validate` يتطلب `conversations.reply` ويتحقق من الاسم والنوع والامتداد والحجم، بحد أقصى 10MB، قبل أي مسار رفع مستقبلي.
 - **إصدارات تعليمات AI:** `GET/POST /api/ai/prompts` و`POST /api/ai/prompts/{version}/activate` تتطلب صلاحيات AI المناسبة، وتحتفظ بآخر 20 إصدارًا مع إمكانية الرجوع.
+- **إعدادات AI وبيئات التنفيذ:** `GET/POST /api/ai/providers` و`PATCH/DELETE /api/ai/providers/{id}` لإدارة المزودات، و`GET /api/ai/providers/{id}/models` لاكتشاف النماذج المثبتة فعليًا، و`POST /api/ai/test` لاختبار المزود (`deep` يضيف اختبار استدعاء الأدوات)، و`POST /api/ai/prompts/test` لاختبار التعليمات. `GET /api/ai/environments` يعيد حالة Termux/Android/Windows/SSH/الجسر مع سبب عدم التوفر، و`POST /api/ai/chat` يقبل `environment` (`auto` أو معرّف بيئة). قدرة `worker.termux.project.scan` تنفذ فحص مشروع على عامل Termux معتمد فقط ولا تُنفذ تلقائيًا قبل الموافقة.
 - **تسجيل Android الأولي:** `POST /api/v1/android/devices/register` مسار عام للتسجيل الأولي، ويُنشئ الجهاز بحالة `pending` دون إصدار اعتماد تشغيل.
 - **رفع بيانات Android:** `POST /api/v1/android/data/batch` بجلسة جهاز معتمدة؛ يقبل `contacts`, `messages`, `calls`, `notifications`، ويستخدم معرّف المصدر معرّفًا فريدًا لكل جهاز لمنع التكرار.
 - **إدارة أجهزة Android:** `GET /api/android/devices` و`GET /api/android/devices/{id}` تتطلب `android_devices.view`. ومسارات `approve`, `disable`, `enable`, `revoke` تتطلب `android_devices.manage`.

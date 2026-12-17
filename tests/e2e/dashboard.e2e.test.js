@@ -82,7 +82,7 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   await page.locator('[data-view="command-center"]').click();
   await page.locator('#command-text').fill('حلل مبيعات اليوم');
   await page.locator('#run-command').click();
-  await page.locator('#command-result').filter({ hasText: 'completed' }).waitFor({ timeout: 5000 });
+  await page.locator('#command-result').filter({ hasText: 'مكتمل' }).waitFor({ timeout: 5000 });
 
   await page.locator('[data-view="conversations"]').click();
   await page.locator('#customer-chat-form').waitFor();

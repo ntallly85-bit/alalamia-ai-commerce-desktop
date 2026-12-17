@@ -87,7 +87,7 @@ function dashboard() {
     setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
     confirm() { return true; }, console
   });
-  vm.runInContext(`${source}\nglobalThis.ui = { S, isAdmin, esc, adminDialogueHistory, adminDialogueMessage, draftPlanHtml, customerDiagnosticsHtml, loadCustomerDiagnostics, adminChatRequest, renderCommandCenter, renderConversations, navigate, openWhatsappWebManually, setApi(fn) { api = fn; } };`, context);
+  vm.runInContext(`${source}\nglobalThis.ui = { S, isAdmin, esc, adminDialogueHistory, adminDialogueMessage, draftPlanHtml, customerDiagnosticsHtml, loadCustomerDiagnostics, adminChatRequest, renderCommandCenter, renderAI, renderConversations, navigate, openWhatsappWebManually, environmentBarHtml, executionPanelHtml, taskFilterMatch, aiProviderRows, aiModelsHtml, aiPriorityHtml, aiContextHtml, setApi(fn) { api = fn; } };`, context);
   return { ui: context.ui, nodes, all, window: context.window };
 }
 
@@ -364,4 +364,127 @@ test('failed plan edit preserves editor text and admin send draft', async () => 
   assert.equal(ui.S.adminDraft, 'رسالة لاحقة');
   assert.equal(nodes.get('plan-task-text').value, 'مهمة غير محفوظة');
   assert.equal(ui.S.adminBusy, false);
+});
+
+test('environment bar shows real availability, disables unavailable Windows/SSH and keeps auto selected', () => {
+  const { ui } = dashboard();
+  const environments = [
+    { id: 'termux', name: 'Termux / Android Shell', available: false, connected: false, reason: 'لا يوجد عامل Termux معتمد', items: [], capabilities: [] },
+    { id: 'windows', name: 'Windows CMD', available: false, connected: false, reason: 'غير متاح: لا يوجد عامل Windows مسجل', items: [], capabilities: [] },
+    { id: 'ssh', name: 'SSH', available: false, connected: false, reason: 'غير متاح: لا توجد اتصالات SSH محفوظة', items: [], capabilities: [] },
+    { id: 'desktop', name: 'سطح المكتب', available: true, connected: true, reason: null, items: [{ id: 'desktop', name: 'خدمات سطح المكتب', connected: true }], capabilities: [{ id: 'store.orders.today', name: 'طلبات اليوم', available: true }] }
+  ];
+  const html = ui.environmentBarHtml(environments, 'auto', { environmentReason: 'اخترت Termux لأن الطلب يذكره', autoEnvironment: 'termux' });
+  assert.match(html, /data-env="auto"/);
+  assert.match(html, /data-env="windows"[^>]*disabled/);
+  assert.match(html, /data-env="ssh"[^>]*disabled/);
+  assert.match(html, /لا يوجد عامل Windows/);
+  assert.match(html, /البيئة المقترحة للطلب الأخير: Termux/);
+  assert.match(html, /data-env="desktop"/);
+  assert.match(html, /لا يوجد عامل Termux معتمد/);
+  const selected = ui.environmentBarHtml(environments, 'ssh', {});
+  assert.match(selected, /note danger/);
+  assert.match(selected, /لا توجد اتصالات SSH/);
+});
+
+test('execution panel renders verification, environment and real retry/cancel actions', () => {
+  const { ui } = dashboard();
+  const failed = ui.executionPanelHtml({ id: 12, text: 'فحص', state: 'failed', status: 'failed', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:01:00Z', result: { environment: 'termux', service: 'عامل Termux: phone', error: 'فشل التحقق', summary: 'فشل الفحص' } });
+  assert.match(failed, /Termux/);
+  assert.match(failed, /لم تتحقق النتيجة/);
+  assert.match(failed, /data-retry-command="12"/);
+  assert.match(failed, /فشل التحقق/);
+  const verified = ui.executionPanelHtml({ id: 13, text: 'طلبات', state: 'completed_verified', status: 'completed', result: { environment: 'desktop', summary: '5 طلبات' } });
+  assert.match(verified, /تم التحقق من النتيجة/);
+  assert.doesNotMatch(verified, /data-retry-command/);
+  assert.equal(ui.executionPanelHtml(null), '<div class="empty">لا يوجد تنفيذ بعد. أرسل طلبًا لبدء مهمة.</div>');
+});
+
+test('task filters match the real task states', () => {
+  const { ui } = dashboard();
+  assert.equal(ui.taskFilterMatch({ status: 'active' }, 'active'), true);
+  assert.equal(ui.taskFilterMatch({ status: 'cancelled' }, 'active'), false);
+  assert.equal(ui.taskFilterMatch({ status: 'paused', lastStatus: 'failed' }, 'failed'), true);
+  assert.equal(ui.taskFilterMatch({ status: 'active', lastStatus: 'succeeded' }, 'completed'), true);
+  assert.equal(ui.taskFilterMatch({ status: 'active' }, 'all'), true);
+});
+
+test('command center renders the environment bar, execution monitor, task filters and real terminal panel', async () => {
+  const { ui, nodes } = dashboard();
+  ui.S.user = { id: 1, role: 'admin' };
+  ui.S.token = 'token';
+  ui.S.view = 'command-center';
+  ui.setApi(async (route) => {
+    if (route === '/api/ai/chat?limit=40') return {
+      messages: [{ id: 5, text: 'افحص مشروع', state: 'failed', status: 'failed', result: { environment: 'termux', error: 'فشل', summary: 'فشل الفحص' } }],
+      tasks: [{ id: 2, name: 'تقرير', commandText: 'اعرض المبيعات', taskType: 'recurring', scheduleKind: 'daily', status: 'active', lastStatus: 'succeeded' }],
+      capabilities: [], dialogue: { history: [], environment: 'auto', autoEnvironment: 'termux', environmentReason: 'الطلب يذكر Termux' },
+      environments: [
+        { id: 'termux', name: 'Termux', available: true, connected: true, items: [{ id: 1, name: 'phone', connected: true, tools: { npm: '10.0.0' } }], capabilities: [{ id: 'worker.termux.project.scan', name: 'فحص مشروع', available: true }] },
+        { id: 'ssh', name: 'SSH', available: false, connected: false, reason: 'لا توجد اتصالات SSH', items: [], capabilities: [] }
+      ]
+    };
+    if (route === '/api/ai/agents') return { items: [{ id: 1, name: 'وكيل', capabilities: ['sales'], enabled: true }] };
+    if (route === '/api/ai/monitoring') return { providers: [{ id: 1, name: 'Ollama', enabled: true }], aiLogs: [] };
+    if (route === '/api/ai/chat/logs') return { items: [] };
+    return { items: [] };
+  });
+  await ui.renderCommandCenter();
+  const html = nodes.get('content').innerHTML;
+  assert.match(html, /id="admin-chat-body"/);
+  assert.match(html, /data-env="auto"/);
+  assert.match(html, /data-env="ssh"[^>]*disabled/);
+  assert.match(html, /مراقبة التنفيذ/);
+  assert.match(html, /data-retry-command="5"/);
+  assert.match(html, /data-task-filter="active"/);
+  assert.match(html, /id="admin-terminal-output"/);
+  assert.match(html, /فحص مشروع/);
+  assert.match(html, /AI: Ollama/);
+});
+
+test('AI settings page renders real provider state, tabs and never a fake connected badge', async () => {
+  const { ui, nodes } = dashboard();
+  ui.S.user = { id: 1, role: 'admin' };
+  ui.S.token = 'token';
+  ui.S.view = 'ai';
+  ui.S.aiTab = 'providers';
+  ui.setApi(async (route) => {
+    if (route === '/api/ai/providers') return { items: [{ id: 1, name: 'Ollama local', type: 'ollama', baseUrl: 'http://127.0.0.1:11434', model: 'qwen2.5:1.5b', enabled: true, priority: 1 }] };
+    if (route === '/api/ai/prompts') return { active: 1, versions: [{ version: 1, content: 'تعليمات نشطة كافية للاختبار', updatedAt: '2026-01-01T00:00:00Z' }] };
+    if (route === '/api/ai/persona') return { dialect: 'fusha', tone: 'professional', verbosity: 'concise', customerRules: '' };
+    if (route === '/api/ai/prompts/active') return { active: 1, content: 'تعليمات نشطة' };
+    if (route === '/api/ai/status') return { providers: [{ id: 1, name: 'Ollama local', ok: false, hasModel: false, error: 'Ollama غير متاح' }], ollama: { model: 'qwen2.5:1.5b', ok: false, hasModel: false, error: 'Ollama غير متاح' } };
+    if (route === '/api/ai/tests') return { items: [{ at: '2026-01-01T00:00:00Z', provider: 'Ollama local', model: 'qwen2.5:1.5b', ok: false, error: 'Ollama غير متاح', steps: [] }], providerStatus: { 1: { ok: false, at: '2026-01-01T00:00:00Z' } } };
+    if (route === '/api/ai/settings') return { settings: { enabled: true, provider: 'auto', maxIterations: 6, maxContextMessages: 24, temperature: 0.3, timeoutMs: 120000, retries: 1, maxOutputTokens: 0 }, limits: {} };
+    if (route === '/api/ai/chat?limit=1') return { dialogue: { history: [{ role: 'user', text: 'x' }], environment: 'auto' } };
+    return { items: [] };
+  });
+  await ui.renderAI();
+  const html = nodes.get('content').innerHTML;
+  assert.match(html, /data-ai-tab="providers"/);
+  assert.match(html, /data-ai-tab="models"/);
+  assert.match(html, /data-ai-tab="performance"/);
+  assert.match(html, /Ollama local/);
+  assert.match(html, /غير متاح/);
+  assert.match(html, /Ollama غير متاح/);
+  assert.doesNotMatch(html, /متصل والنموذج موجود/);
+  assert.match(html, /data-test-ai="1"/);
+  assert.match(html, /data-ai-models="1"/);
+});
+
+test('AI models, priority and context views expose only real values and explicit gaps', () => {
+  const { ui } = dashboard();
+  const providers = [{ id: 1, name: 'Ollama local', model: 'qwen2.5:1.5b', enabled: true, priority: 1, baseUrl: 'http://127.0.0.1:11434' }];
+  const discovered = ui.aiModelsHtml(providers);
+  assert.match(discovered, /لم يُجرَ الاكتشاف/);
+  assert.doesNotMatch(discovered, /qwen2.5:1.5b<\/strong>/, 'no model is shown before real discovery');
+  const context = ui.aiContextHtml({ maxContextMessages: 24 }, { dialogue: { history: [{ role: 'user' }], environment: 'termux' } });
+  assert.match(context, /24/);
+  assert.match(context, /رسائل الجلسة الحالية<\/dt><dd>1/);
+  assert.match(context, /Termux/);
+  assert.match(context, /منفصلة تمامًا/);
+  const priority = ui.aiPriorityHtml({ provider: 'auto' }, providers, [{ ok: false, provider: 'Ollama local', at: '2026-01-01T00:00:00Z', error: 'انتهت المهلة' }]);
+  assert.match(priority, /أساسي/);
+  assert.match(priority, /انتهت المهلة/);
+  assert.match(priority, /لا يُستخدم مزود متوقف كبديل/);
 });

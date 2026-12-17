@@ -2,7 +2,7 @@
 
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
-const { createProvider } = require('../../ai-engine/providers');
+const { createProvider, orderProviders } = require('../../ai-engine/providers');
 const commandIntents = require('../../ai-engine/command-intents');
 const { productLine } = require('../../ai-engine/grounding');
 const { buildSalesRecommendations } = require('./sales-insights');
@@ -15,7 +15,9 @@ const AGENTS = Object.freeze([
   { key: 'system_monitor', name: 'وكيل مراقبة النظام', capabilities: ['agents', 'system'] }
 ]);
 
-function createCommandCenter({ db, logs, admin, messaging, store, capabilities, providerFactory = createProvider }) {
+function createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings, providerFactory = createProvider }) {
+  const aiConfig = () => (aiSettings?.get ? aiSettings.get() : { enabled: true, provider: 'auto', timeoutMs: 120000, retries: 1, maxOutputTokens: 0 });
+
   function ensureAgents() {
     for (const agent of AGENTS) {
       if (db.get('SELECT id FROM ai_agents WHERE agent_key = ?', [agent.key])) continue;
@@ -155,43 +157,50 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
 
   async function understandWithModel(text) {
     const local = commandIntents.classifyCommand(text);
-    const providers = (admin.listAiProviders?.(true) || [])
-      .filter((row) => row.enabled && row.model && (row.type === 'ollama' || row.type === 'openai_compatible'))
-      .sort((a, b) => (a.priority - b.priority) || (a.type === 'ollama' ? -1 : 1));
-    if (!providers.length) {
-      return { ...local, understanding: 'deterministic', notice: 'النموذج غير متاح، استُخدم محلل الأوامر المحلي.' };
+    const settings = aiConfig();
+    if (settings.enabled === false) {
+      return { ...local, understanding: 'deterministic', notice: 'الذكاء الاصطناعي معطّل من الإعدادات؛ استُخدم محلل الأوامر المحلي.' };
     }
+    const providers = orderProviders(admin.listAiProviders?.(true) || [], settings.provider);
+    if (!providers.length) {
+      return { ...local, understanding: 'deterministic', notice: 'لا يوجد مزود مفعّل بنموذج محدد؛ استُخدم محلل الأوامر المحلي.' };
+    }
+    const attempts = 1 + Math.max(0, Number(settings.retries) || 0);
     let failure = null;
     for (const row of providers) {
-      const provider = providerFactory(row);
+      const provider = providerFactory({ ...row, timeoutMs: settings.timeoutMs });
       if (!provider) continue;
-      try {
-        let parsed = await askModel(provider, text);
-        if (!parsed.ok) {
-          logs.warn('ai_command', 'استجابة النموذج غير صالحة، إعادة المحاولة بصيغة أبسط', { provider: provider.name, model: row.model, error: parsed.error });
-          parsed = await askModel(provider, text, true);
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          let parsed = await askModel(provider, text);
+          if (!parsed.ok) {
+            logs.warn('ai_command', 'استجابة النموذج غير صالحة، إعادة المحاولة بصيغة أبسط', { provider: provider.name, model: row.model, error: parsed.error });
+            parsed = await askModel(provider, text, true);
+          }
+          if (!parsed.ok) { failure = 'تعذر تحليل استجابة النموذج'; break; }
+          const fields = commandIntents.readModelFields(parsed.value);
+          const decision = mergeUnderstandings({ local, fields, text, model: row.model });
+          if (decision) {
+            logs.info('ai_command', 'تم فهم الأمر', {
+              provider: provider.name, model: row.model, intent: decision.type,
+              understanding: decision.understanding, confidence: decision.confidence,
+              strategy: parsed.strategy, localIntent: local.type
+            });
+            return decision;
+          }
+          failure = 'نتيجة النموذج غير حاسمة';
+          break;
+        } catch (error) {
+          failure = error.message;
+          logs.warn('ai_command', 'تعذر فهم الأمر عبر المزود', { provider: provider.name, attempt: attempt + 1, error: error.message });
         }
-        if (!parsed.ok) { failure = 'تعذر تحليل استجابة النموذج'; continue; }
-        const fields = commandIntents.readModelFields(parsed.value);
-        const decision = mergeUnderstandings({ local, fields, text, model: row.model });
-        if (decision) {
-          logs.info('ai_command', 'تم فهم الأمر', {
-            provider: provider.name, model: row.model, intent: decision.type,
-            understanding: decision.understanding, confidence: decision.confidence,
-            strategy: parsed.strategy, localIntent: local.type
-          });
-          return decision;
-        }
-        failure = 'نتيجة النموذج غير حاسمة';
-      } catch (error) {
-        failure = error.message;
-        logs.warn('ai_command', 'تعذر فهم الأمر عبر المزود، تجربة البديل', { provider: provider.name, error: error.message });
       }
+      if (failure) logs.warn('ai_command', 'الانتقال إلى مزود بديل بعد فشل المزود الأساسي', { provider: provider.name, model: row.model, error: failure });
     }
     return {
       ...local,
       understanding: 'deterministic',
-      notice: failure ? 'النموذج غير متاح أو أعاد نتيجة غير صالحة، استُخدم محلل الأوامر المحلي.' : undefined
+      notice: failure ? 'تعذر استخدام النموذج أو أعاد نتيجة غير صالحة، استُخدم محلل الأوامر المحلي.' : undefined
     };
   }
 
@@ -410,7 +419,7 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
   }
 
   function capabilityAgent(capability) {
-    if (String(capability).startsWith('device.')) return 'system_monitor';
+    if (String(capability).startsWith('device.') || String(capability).startsWith('worker.termux.')) return 'system_monitor';
     if (String(capability).startsWith('store.')) return 'analytics';
     return 'customer_service';
   }
@@ -589,7 +598,8 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
       steps: planned.steps,
       plan: plan.steps,
       risk: planned.risk,
-      service: planned.scope === 'android' ? `الهاتف: ${planned.deviceName || '—'}` : 'خدمة سطح المكتب',
+      environment: planned.executor || (String(planned.capability).startsWith('worker.termux.') ? 'termux' : planned.scope === 'android' ? 'android' : 'desktop'),
+      service: planned.scope === 'android' ? `${String(planned.capability).startsWith('worker.termux.') ? 'عامل Termux' : 'الهاتف'}: ${planned.deviceName || '—'}` : 'خدمة سطح المكتب',
       params: planned.params,
       recipient: planned.params?.to || null,
       messageText: planned.params?.text || null,

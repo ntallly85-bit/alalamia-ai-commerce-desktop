@@ -326,7 +326,30 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/ai\/prompts\/(\d+)\/activate$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.admin.activateAiPrompt(Number(params[0])));
   route('POST', /^\/api\/ai\/providers$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.admin.saveAiProvider(body));
   route('DELETE', /^\/api\/ai\/providers\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => { services.admin.deleteAiProvider(Number(params[0])); return { ok: true }; });
-  route('POST', /^\/api\/ai\/test$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.agent.testProvider(body.providerId));
+  route('POST', /^\/api\/ai\/test$/, PERMISSIONS.AI_MANAGE, async ({ body }) => {
+    const result = await services.agent.testProvider(body.providerId, { deep: body.deep === true });
+    services.aiSettings.recordTest(result);
+    return result;
+  });
+  route('GET', /^\/api\/ai\/tests$/, PERMISSIONS.AI_VIEW, ({ query }) => ({
+    items: services.aiSettings.testLog().slice(0, Math.min(50, Number(query.limit) || 20)),
+    providerStatus: Object.fromEntries(services.aiSettings.providerStatus())
+  }));
+  route('GET', /^\/api\/ai\/settings$/, PERMISSIONS.AI_VIEW, () => ({
+    settings: services.aiSettings.get(),
+    defaults: services.aiSettings.defaults(),
+    limits: services.aiSettings.limits,
+    providerStatus: Object.fromEntries(services.aiSettings.providerStatus())
+  }));
+  route('PUT', /^\/api\/ai\/settings$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => {
+    const settings = services.aiSettings.save(body);
+    services.logs.info('ai', 'تحديث إعدادات أداء الذكاء', { by: employee.id, provider: settings.provider, maxIterations: settings.maxIterations, maxContextMessages: settings.maxContextMessages, temperature: settings.temperature });
+    return { settings };
+  });
+  route('GET', /^\/api\/ai\/environments$/, PERMISSIONS.AI_VIEW, () => ({ items: services.environments.list(), checkedAt: new Date().toISOString() }));
+  route('POST', /^\/api\/ai\/environments\/resolve$/, PERMISSIONS.AI_VIEW, ({ body }) => services.environments.resolve(body.text));
+  route('GET', /^\/api\/ai\/providers\/(\d+)\/models$/, PERMISSIONS.AI_VIEW, ({ params }) => services.aiProviderModels(Number(params[0])));
+  route('POST', /^\/api\/ai\/prompts\/test$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.agent.testPrompt(body));
   route('POST', /^\/api\/ai\/preview$/, PERMISSIONS.AI_MANAGE, async ({ body }) => {
     let conversationId = Number(body.conversationId) || null;
     if (!conversationId) {
@@ -358,9 +381,11 @@ function createApiServer({ config, db, services, logs, events }) {
     tasks: [...services.automation.list(), ...services.scheduler.list(200).filter((task) => task.createdBy === employee.id)],
     capabilities: services.capabilities.list(),
     devices: services.devices.list({ status: 'active' }),
+    environments: services.environments.list(),
+    aiSettings: services.aiSettings.get(),
     dialogue: services.adminDialogue.getHistory(employee.id, dialogueSession(query.sessionId))
   }));
-  route('POST', /^\/api\/ai\/chat$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.send({ text: body.text, execute: body.execute !== false, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
+  route('POST', /^\/api\/ai\/chat$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.send({ text: body.text, execute: body.execute !== false, environment: body.environment, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
   route('POST', /^\/api\/ai\/chat\/reset$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.reset(employee.id, dialogueSession(body.sessionId)));
   route('PATCH', /^\/api\/ai\/chat\/plan$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.editPlan({ planId: body.planId, action: body.action, taskId: body.taskId, text: body.text, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
   route('POST', /^\/api\/ai\/chat\/plan\/execute$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.executePlan({ planId: body.planId, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));

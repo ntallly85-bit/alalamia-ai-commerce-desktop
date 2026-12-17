@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 function backendUrl(value) {
@@ -16,7 +17,7 @@ function backendUrl(value) {
 }
 function verifyCommand(command, deviceId, secret) {
   if (!command || command.deviceId !== deviceId || !Number.isFinite(Date.parse(command.expiresAt)) || Date.parse(command.expiresAt) <= Date.now()) throw Error('Command device/expiry mismatch');
-  if (command.capability !== 'worker.termux.status') throw Error('Capability is not allowlisted for Termux');
+  if (!ALLOWED_CAPABILITIES.has(command.capability)) throw Error('Capability is not allowlisted for Termux');
   const canonicalParams = command.paramsCanonical || JSON.stringify(command.params || {});
   if (digest(canonicalParams) !== command.paramsHash || JSON.stringify(JSON.parse(canonicalParams)) !== JSON.stringify(command.params || {})) throw Error('Command parameter hash mismatch');
   const canonical = ['ALAMIA-CMD1', command.id, String(command.deviceId), command.capability, command.paramsHash, command.expiresAt, command.nonce].join('\n');
@@ -26,10 +27,103 @@ function verifyCommand(command, deviceId, secret) {
   if (!/^[A-Za-z0-9-]{1,100}$/.test(command.id) || !command.nonce) throw Error('Invalid command identity');
   return digest(canonical);
 }
-function readStatus() {
-  return { ok: true, data: { worker: 'termux', runtime: process.version, platform: process.platform, architecture: process.arch, uptimeSeconds: Math.floor(os.uptime()), memory: { freeBytes: os.freemem(), totalBytes: os.totalmem() } } };
+const ALLOWED_CAPABILITIES = new Set(['worker.termux.status', 'worker.termux.project.scan']);
+const IGNORED_ENTRIES = new Set(['node_modules', '.git', '.cache', 'vendor', 'dist', 'build', 'coverage', '.next', '.expo', 'tmp']);
+const versionCache = new Map();
+
+function toolVersion(binary) {
+  const cached = versionCache.get(binary);
+  if (cached && Date.now() - cached.at < 60000) return cached.value;
+  let value = null;
+  try {
+    value = execFileSync(binary, ['--version'], { timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString().split('\n')[0].trim().slice(0, 80) || null;
+  } catch { value = null; }
+  versionCache.set(binary, { value, at: Date.now() });
+  return value;
 }
-function createTermuxWorker({ baseUrl, deviceUuid, credential, stateFile, fetchImpl = fetch, execute = readStatus } = {}) {
+
+function homeDirectories(limit = 20) {
+  try {
+    return fs.readdirSync(os.homedir(), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, limit);
+  } catch { return []; }
+}
+
+function readStatus() {
+  return {
+    ok: true,
+    data: {
+      worker: 'termux',
+      runtime: process.version,
+      platform: process.platform,
+      architecture: process.arch,
+      home: os.homedir(),
+      cwd: process.cwd(),
+      tools: { node: toolVersion('node'), npm: toolVersion('npm'), git: toolVersion('git') },
+      homeDirectories: homeDirectories(),
+      uptimeSeconds: Math.floor(os.uptime()),
+      memory: { freeBytes: os.freemem(), totalBytes: os.totalmem() }
+    }
+  };
+}
+
+function safeProjectRoot(input) {
+  const home = fs.realpathSync(os.homedir());
+  const requested = String(input || '.').trim().replace(/^~(?=$|\/)/, home);
+  let real;
+  try { real = fs.realpathSync(path.resolve(home, requested)); }
+  catch { throw Error('Project path does not exist'); }
+  if (real !== home && !real.startsWith(home + path.sep)) throw Error('Project path is outside the worker home');
+  if (!fs.statSync(real).isDirectory()) throw Error('Project path is not a directory');
+  return { home, root: real };
+}
+
+function scanProject(params = {}) {
+  const { home, root } = safeProjectRoot(params.path);
+  const maxFiles = Math.min(500, Math.max(1, Number(params.maxFiles) || 200));
+  const files = [];
+  let truncated = false;
+  const walk = (dir, prefix) => {
+    if (files.length >= maxFiles) { truncated = true; return; }
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (files.length >= maxFiles) { truncated = true; return; }
+      if (entry.name.startsWith('.') || IGNORED_ENTRIES.has(entry.name)) continue;
+      const absolute = path.join(dir, entry.name);
+      let stat;
+      try { stat = fs.lstatSync(absolute); } catch { continue; }
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) walk(absolute, `${prefix}${entry.name}/`);
+      else if (stat.isFile()) files.push({ path: `${prefix}${entry.name}`, size: stat.size, modifiedAt: stat.mtime.toISOString() });
+    }
+  };
+  walk(root, '');
+  return {
+    ok: true,
+    data: {
+      worker: 'termux',
+      home,
+      root,
+      relativeRoot: root === home ? '.' : path.relative(home, root),
+      files,
+      total: files.length,
+      truncated,
+      ignored: [...IGNORED_ENTRIES],
+      scannedAt: new Date().toISOString()
+    }
+  };
+}
+
+function runCapability(command = {}) {
+  if (command.capability === 'worker.termux.project.scan') return scanProject(command.params || {});
+  return readStatus();
+}
+function createTermuxWorker({ baseUrl, deviceUuid, credential, stateFile, fetchImpl = fetch, execute = runCapability } = {}) {
   baseUrl = backendUrl(baseUrl);
   if (!deviceUuid || !credential || !stateFile) throw Error('Device UUID, paired credential and private state path are required');
   let state = { deviceUuid, journal: {}, outbox: {} };
@@ -117,4 +211,4 @@ if (require.main === module) {
     } while (!once);
   })();
 }
-module.exports = { createTermuxWorker, verifyCommand, backendUrl, readStatus };
+module.exports = { createTermuxWorker, verifyCommand, backendUrl, readStatus, scanProject, runCapability, ALLOWED_CAPABILITIES };

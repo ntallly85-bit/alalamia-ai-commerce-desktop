@@ -67,13 +67,39 @@ class OllamaProvider {
     }
   }
 
-  async chat({ messages, tools, temperature = 0.3, format }) {
+  /** Models actually pulled into the local Ollama instance. */
+  async listModels({ timeoutMs = 5000 } = {}) {
+    const started = Date.now();
+    try {
+      const res = await fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return { ok: false, models: [], error: `Ollama أعاد HTTP ${res.status}`, latencyMs: Date.now() - started };
+      const data = await res.json().catch(() => ({}));
+      const models = (data.models || []).filter((item) => item && item.name).map((item) => ({
+        name: item.name,
+        sizeBytes: Number(item.size) || null,
+        modifiedAt: item.modified_at || null,
+        family: item.details?.family || null,
+        parameterSize: item.details?.parameter_size || null,
+        quantization: item.details?.quantization_level || null,
+        installed: true,
+        active: item.name === this.model
+      }));
+      return { ok: true, models, source: this.baseUrl, latencyMs: Date.now() - started };
+    } catch (error) {
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      return { ok: false, models: [], error: timedOut ? 'انتهت مهلة الاتصال بـ Ollama' : `تعذر قراءة نماذج Ollama: ${error.message}`, latencyMs: Date.now() - started };
+    }
+  }
+
+  async chat({ messages, tools, temperature = 0.3, format, maxTokens }) {
     if (!this.model) throw new ProviderError('لم يتم اختيار نموذج Ollama');
+    const options = { temperature };
+    if (Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0) options.num_predict = Number(maxTokens);
     const body = {
       model: this.model,
       messages: messages.map((m) => this.toOllamaMessage(m)),
       stream: false,
-      options: { temperature }
+      options
     };
     if (format) body.format = format;
     if (tools?.length) {
@@ -142,7 +168,31 @@ class OpenAICompatibleProvider {
     }
   }
 
-  async chat({ messages, tools, temperature = 0.3, format }) {
+  async listModels({ timeoutMs = 5000 } = {}) {
+    const started = Date.now();
+    const headers = this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {};
+    try {
+      const res = await fetch(`${this.baseUrl}/models`, { headers, signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return { ok: false, models: [], error: `المزود أعاد HTTP ${res.status}`, latencyMs: Date.now() - started };
+      const data = await res.json().catch(() => ({}));
+      const models = (data.data || []).filter((item) => item && item.id).map((item) => ({
+        name: item.id,
+        sizeBytes: null,
+        modifiedAt: item.created ? new Date(item.created * 1000).toISOString() : null,
+        family: item.owned_by || null,
+        parameterSize: null,
+        quantization: null,
+        installed: true,
+        active: item.id === this.model
+      }));
+      return { ok: true, models, source: this.baseUrl, latencyMs: Date.now() - started };
+    } catch (error) {
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      return { ok: false, models: [], error: timedOut ? 'انتهت مهلة الاتصال بالمزود' : `تعذر قراءة نماذج المزود: ${error.message}`, latencyMs: Date.now() - started };
+    }
+  }
+
+  async chat({ messages, tools, temperature = 0.3, format, maxTokens }) {
     if (!this.model) throw new ProviderError('لم يتم اختيار النموذج');
     const headers = { 'Content-Type': 'application/json' };
     if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
@@ -160,6 +210,7 @@ class OpenAICompatibleProvider {
       temperature,
       stream: false
     };
+    if (Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0) body.max_tokens = Number(maxTokens);
     if (format === 'json') body.response_format = { type: 'json_object' };
     if (tools?.length) body.tools = tools;
     let res;
@@ -195,4 +246,25 @@ function createProvider(row) {
   return null;
 }
 
-module.exports = { createProvider, OllamaProvider, OpenAICompatibleProvider, ProviderError };
+const SUPPORTED_TYPES = new Set(['ollama', 'openai_compatible']);
+
+/**
+ * Enabled providers only, ordered by the configured primary provider then by
+ * priority. A disabled provider is never used, even as a fallback.
+ */
+function orderProviders(rows, preference = 'auto') {
+  const usable = (Array.isArray(rows) ? rows : []).filter((row) => row
+    && row.enabled
+    && row.model
+    && SUPPORTED_TYPES.has(row.type)
+    && (row.type === 'ollama' || row.baseUrl));
+  const sorted = [...usable].sort((a, b) => (Number(a.priority) || 10) - (Number(b.priority) || 10));
+  const preferredId = Number(preference);
+  if (Number.isInteger(preferredId) && preferredId > 0) {
+    const primary = sorted.find((row) => Number(row.id) === preferredId);
+    if (primary) return [primary, ...sorted.filter((row) => row !== primary)];
+  }
+  return sorted;
+}
+
+module.exports = { createProvider, orderProviders, SUPPORTED_TYPES, OllamaProvider, OpenAICompatibleProvider, ProviderError };
