@@ -2332,8 +2332,33 @@ function sshManagerHtml() {
   </div>`;
 }
 
+const ENV_CHIP_ORDER = ['ssh', 'ai', 'termux', 'windows', 'desktop', 'android', 'store'];
+
+function environmentChipRank(environment) {
+  const index = ENV_CHIP_ORDER.indexOf(environment.id);
+  return index === -1 ? ENV_CHIP_ORDER.length : index;
+}
+
+function environmentDetailsBlock(environment) {
+  const html = environmentDetailsHtml(environment);
+  if (!html) return '';
+  // SSH keeps its manager expanded: «إدارة SSH» selects this chip instead of opening a fold.
+  if (environment.id === 'ssh') return html;
+  const label = environment.name || ENV_LABELS[environment.id] || 'البيئة';
+  return `<details class="env-details-fold"><summary>تفاصيل ${esc(label)}</summary>${html}</details>`;
+}
+
+function adminEmptyStateHtml() {
+  const examples = ['افحص مشروع Desktop في Termux', 'اعرض حالة الأجهزة المتصلة', 'حلل مبيعات آخر سبعة أيام'];
+  return `<div class="empty cc-empty">
+    <div>ابدأ بسؤال أو طلب؛ سيجمع المساعد المعلومات الناقصة معك.</div>
+    <div class="cc-suggestions">${examples.map((text) => `<button type="button" class="btn sm" data-suggestion="${esc(text)}">${esc(text)}</button>`).join('')}</div>
+    <div class="small muted">الأمثلة تملأ مربع الطلب فقط ولا تنفّذ شيئًا.</div>
+  </div>`;
+}
+
 function environmentBarHtml(environments, selected, dialogue) {
-  const list = Array.isArray(environments) ? environments : [];
+  const list = (Array.isArray(environments) ? environments : []).slice().sort((a, b) => environmentChipRank(a) - environmentChipRank(b));
   const chosen = list.find((item) => item.id === selected);
   const autoActive = !selected || selected === 'auto';
   const resolved = autoActive && dialogue?.autoEnvironment ? list.find((item) => item.id === dialogue.autoEnvironment) : null;
@@ -2342,7 +2367,8 @@ function environmentBarHtml(environments, selected, dialogue) {
     const active = selected === environment.id;
     const unavailable = !environment.available;
     const title = unavailable ? (environment.reason || 'غير متاح') : (environment.connected ? 'متصل' : 'مسجل وغير متصل حاليًا');
-    return `<button type="button" class="env-chip ${active ? 'active' : ''} ${unavailable ? 'unavailable' : ''}" data-env="${esc(environment.id)}" title="${esc(title)}" ${unavailable && environment.id !== 'ssh' ? 'disabled' : ''} aria-pressed="${active}">
+    const status = unavailable ? 'unavailable' : environment.connected ? 'connected' : 'registered';
+    return `<button type="button" class="env-chip ${active ? 'active' : ''} ${unavailable ? 'unavailable' : ''}" data-env="${esc(environment.id)}" data-status="${status}" title="${esc(title)}" ${unavailable && environment.id !== 'ssh' ? 'disabled' : ''} aria-pressed="${active}">
       <span class="dot ${environmentDot(environment)}"></span><strong>${esc(environment.name)}</strong><span class="small">${esc(environmentSummaryLine(environment))}</span>
     </button>`;
   }).join('');
@@ -2353,10 +2379,15 @@ function environmentBarHtml(environments, selected, dialogue) {
       <button type="button" class="env-chip ${autoActive ? 'active' : ''}" data-env="auto" aria-pressed="${autoActive}"><span class="dot ok"></span><strong>تلقائي</strong><span class="small">حسب الطلب</span></button>
       ${chips}
     </div>
+    <div class="env-legend small muted" aria-label="دلالة حالات البيئة">
+      <span><i class="dot ok"></i>متصل</span>
+      <span><i class="dot warn"></i>مسجل · غير متصل</span>
+      <span><i class="dot off"></i>غير متاح</span>
+    </div>
     <div id="environment-result" class="small muted" style="margin-top:6px"></div>
     ${autoActive && dialogue?.environmentReason ? `<div class="note" style="margin-top:8px">${esc(dialogue.environmentReason)}</div>` : ''}
     ${autoActive && dialogue?.autoEnvironment ? `<div class="small muted" style="margin-top:6px">البيئة المقترحة للطلب الأخير: ${esc(ENV_LABELS[dialogue.autoEnvironment] || dialogue.autoEnvironment)}</div>` : ''}
-    ${detailTarget ? environmentDetailsHtml(detailTarget) : ''}
+    ${detailTarget ? environmentDetailsBlock(detailTarget) : ''}
     ${chosen && !chosen.available ? `<div class="note danger" style="margin-top:8px">${esc(chosen.reason || 'البيئة غير متاحة')}</div>` : ''}
   </section>`;
 }
@@ -2470,7 +2501,7 @@ async function renderCommandCenter() {
     return lines.join('');
   };
   const messageHtml = (command) => {
-    return `<div class="admin-command">
+    return `<div class="admin-command" data-state="${esc(command.state || command.status || 'unknown')}">
       <div class="admin-command-head"><span class="admin-agent">${esc(command.agent?.name || 'مساعد إداري')}</span><span class="badge ${stateClass(command.state || command.status)}">${esc(stateLabels[command.state || command.status] || command.state || command.status)}</span><span class="small muted">#${esc(command.id)} · ${fmt(command.createdAt)}</span></div>
       <div class="admin-command-text">${esc(command.text)}</div>
       ${!isFcmCommand(command) && Array.isArray(command.plan) && command.plan.length ? `<div class="command-plan">${command.plan.map((step, index) => `<span>${index + 1}. ${esc(dialogueText(step))}</span>`).join('')}</div>` : ''}
@@ -2512,7 +2543,7 @@ async function renderCommandCenter() {
       </div>
       ${environmentBarHtml(environments, selectedEnvironment, chat.dialogue)}
       ${chat.dialogue?.expired && !chat.dialogue?.plan ? '<div class="note">انتهى سياق الحوار. ابدأ محادثة جديدة لاستعادة سياق واضح.</div>' : ''}
-      <div class="admin-chat-body" id="admin-chat-body" role="log" aria-label="سجل الحوار الإداري">${history.map(adminDialogueMessage).join('') || '<div class="empty">ابدأ بسؤال أو طلب؛ سيجمع المساعد المعلومات الناقصة معك.</div>'}
+      <div class="admin-chat-body" id="admin-chat-body" role="log" aria-label="سجل الحوار الإداري">${history.map(adminDialogueMessage).join('') || adminEmptyStateHtml()}
         ${draftPlanHtml(chat.dialogue)}${promptChatHtml(chat.dialogue)}
         ${messages.length ? `<div class="command-records"><h3>الأوامر والنتائج الفعلية والموافقات</h3>${messages.map(messageHtml).join('')}</div>` : ''}</div>
       <form class="admin-composer" id="admin-chat-form">
@@ -2541,14 +2572,23 @@ async function renderCommandCenter() {
         <div class="list">${taskRows || '<div class="empty">لا توجد مهام في هذا التصنيف. اكتب في المحادثة: أنشئ مهمة لمراجعة الطلبات كل يوم.</div>'}</div>
       </section>
       <section class="card">
-        <div class="toolbar"><h3>القدرات المسجلة حسب البيئة</h3></div><div class="capability-groups">${capabilityChips || '<div class="empty">لا توجد قدرات مسجلة</div>'}</div>
+        <details class="cc-fold">
+          <summary><span class="fold-title">القدرات المسجلة حسب البيئة</span><span class="small muted">${environments.length} بيئة</span></summary>
+          <div class="capability-groups">${capabilityChips || '<div class="empty">لا توجد قدرات مسجلة</div>'}</div>
+        </details>
       </section>
       <section class="card">
-        <div class="toolbar"><h3>الوكلاء</h3><button class="btn sm" id="new-agent">إضافة</button></div>
-        <div class="list">${(agents.items || []).map((agent) => `<div class="list-row"><div><strong>${esc(agent.name)}</strong><div class="small muted">${esc((agent.capabilities || []).join(' · '))}</div></div><span class="badge ${agent.enabled ? 'active' : 'inactive'}">${agent.enabled ? 'جاهز' : 'متوقف'}</span></div>`).join('')}</div>
+        <details class="cc-fold">
+          <summary><span class="fold-title">الوكلاء</span><span class="small muted">${(agents.items || []).length}</span></summary>
+          <div class="toolbar"><button class="btn sm" id="new-agent">إضافة وكيل</button></div>
+          <div class="list">${(agents.items || []).map((agent) => `<div class="list-row"><div><strong>${esc(agent.name)}</strong><div class="small muted">${esc((agent.capabilities || []).join(' · '))}</div></div><span class="badge ${agent.enabled ? 'active' : 'inactive'}">${agent.enabled ? 'جاهز' : 'متوقف'}</span></div>`).join('') || '<div class="empty">لا يوجد وكلاء مسجلون</div>'}</div>
+        </details>
       </section>
       <section class="card">
-        <div class="toolbar"><h3>أوامر الأجهزة</h3></div><div class="list">${deviceRows || '<div class="empty">لا توجد أوامر أجهزة</div>'}</div>
+        <details class="cc-fold">
+          <summary><span class="fold-title">أوامر الأجهزة</span><span class="small muted">${(deviceCommands.items || []).length}</span></summary>
+          <div class="list">${deviceRows || '<div class="empty">لا توجد أوامر أجهزة</div>'}</div>
+        </details>
       </section>
       <section class="card">${fcmPlansHtml(fcmPlans, fcmData == null)}</section>
     </aside>
@@ -2571,6 +2611,9 @@ async function renderCommandCenter() {
   });
   const sshRefresh = (note) => { S.sshNote = note || ''; return renderCommandCenter().catch((error) => toast(error.message, 'error')); };
   const sshStepsNote = (result) => (Array.isArray(result?.steps) ? result.steps : []).map((step) => `${step.ok ? '✓' : '✕'} ${step.label}${step.detail ? `: ${step.detail}` : ''}`).join(' · ');
+  $$('[data-suggestion]').forEach((button) => {
+    button.onclick = () => { const input = $('#command-text'); if (!input) return; input.value = button.dataset.suggestion; input.focus(); };
+  });
   $('#open-ssh-manager')?.addEventListener('click', () => { S.commandEnv = 'ssh'; renderCommandCenter().catch((error) => toast(error.message, 'error')); });
   $('#ssh-new')?.addEventListener('click', () => { S.sshForm = { authType: 'key', port: 22, enabled: true }; renderCommandCenter().catch((error) => toast(error.message, 'error')); });
   $('#ssh-cancel')?.addEventListener('click', () => { S.sshForm = null; renderCommandCenter().catch((error) => toast(error.message, 'error')); });

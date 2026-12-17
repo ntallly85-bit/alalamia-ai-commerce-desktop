@@ -287,3 +287,65 @@ textarea { min-height: 80px; resize: vertical; }
 .ssh-form .two-col-inner { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .ssh-form .two-col-inner > label.check { flex-direction: row; align-items: center; gap: 8px; display: flex; }
 @media (max-width: 720px) { .ssh-form .two-col-inner { grid-template-columns: 1fr; } }
+
+/* command center — clarity pass (scoped to .cc-shell only) */
+.cc-shell { gap: 18px; }
+.cc-shell .cc-head { gap: 14px; padding-bottom: 14px; }
+.cc-shell .cc-head > div > strong { font-size: 15px; }
+
+.cc-shell .env-bar { display: grid; gap: 10px; padding: 14px 0; }
+.cc-shell .env-bar .toolbar { margin-bottom: 0; }
+.cc-shell .env-chips { gap: 10px; }
+.cc-shell .env-chip { min-height: 38px; padding: 8px 14px; gap: 8px; transition: background .15s ease, border-color .15s ease; }
+.cc-shell .env-chip .small { line-height: 1.45; }
+.cc-shell .env-chip[data-status="unavailable"] { border-style: dashed; background: #fbfcfe; opacity: 1; color: var(--muted); }
+.cc-shell .env-chip[data-status="unavailable"] strong { font-weight: 600; }
+.cc-shell .env-chip[data-status="registered"] { border-color: #e6dcc2; background: #fffdf6; }
+.cc-shell .env-chip.active { box-shadow: inset 0 0 0 2px rgba(15, 92, 85, .18); }
+.cc-shell .env-chip:focus-visible { outline: 2px solid var(--brand-2); outline-offset: 2px; }
+.cc-shell .env-details { gap: 8px; }
+
+.cc-shell .command-records { gap: 14px; }
+.cc-shell .command-records > h3 { font-size: 12.5px; letter-spacing: .2px; }
+.cc-shell .admin-command { padding: 14px 16px; border-inline-start: 3px solid var(--line); }
+.cc-shell .admin-command[data-state="completed_verified"] { border-inline-start-color: var(--ok); }
+.cc-shell .admin-command[data-state="awaiting_approval"] { border-inline-start-color: var(--warn); background: #fffdf7; }
+.cc-shell .admin-command[data-state="failed"] { border-inline-start-color: var(--danger); }
+.cc-shell .admin-command[data-state="running"], .cc-shell .admin-command[data-state="queued"], .cc-shell .admin-command[data-state="delivered"] { border-inline-start-color: var(--brand-2); }
+.cc-shell .admin-command-head { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
+.cc-shell .admin-command-text { line-height: 1.8; overflow-wrap: anywhere; text-align: start; }
+.cc-shell .command-summary { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); text-align: start; overflow-wrap: anywhere; }
+.cc-shell .command-plan { padding: 8px 10px; border-radius: 10px; background: #f7fafc; }
+.cc-shell .approval-card { border-width: 1.5px; }
+.cc-shell .approval-row { align-items: flex-start; }
+.cc-shell .approval-row strong { text-align: start; }
+.cc-shell .note.danger { border-inline-start: 3px solid var(--danger); font-weight: 600; }
+.cc-shell .exec-terminal { margin-top: 12px; }
+.cc-shell .exec-terminal #admin-terminal-output { max-height: 200px; }
+.cc-shell .capability-groups { max-height: 30vh; overflow-y: auto; padding-inline-end: 4px; }
+.cc-shell .admin-composer { margin-top: 12px; }
+.cc-shell .admin-composer textarea { line-height: 1.7; }
+.cc-shell .cc-fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; padding: 2px 0; }
+.cc-shell .cc-fold > summary::-webkit-details-marker { display: none; }
+.cc-shell .cc-fold > summary .fold-title { font-weight: 700; font-size: 15px; }
+.cc-shell .cc-fold > summary::after { content: "▾"; color: var(--muted); font-size: 11px; }
+.cc-shell .cc-fold[open] > summary { margin-bottom: 10px; }
+.cc-shell .cc-fold[open] > summary::after { content: "▴"; }
+.cc-shell .cc-fold:focus-within > summary { outline: 2px solid var(--brand-2); outline-offset: 3px; border-radius: 8px; }
+.cc-shell .env-details-fold { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.cc-shell .env-details-fold > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.cc-shell .env-details-fold[open] > summary { margin-bottom: 8px; }
+.cc-shell .cc-head .actions .btn#open-ssh-manager { border-color: #bcd7d3; color: var(--brand); }
+.cc-shell .admin-composer { position: sticky; bottom: 0; z-index: 2; background: var(--surface); padding-bottom: 4px; box-shadow: 0 -10px 18px -14px rgba(20, 40, 70, .35); }
+.cc-shell .cc-empty { display: grid; gap: 10px; justify-items: center; text-align: center; padding: 26px 12px; }
+.cc-shell .cc-suggestions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.cc-shell .cc-suggestions .btn { background: #f7fafc; border-style: dashed; }
+.cc-shell .cc-suggestions .btn:hover { background: #eef7f5; border-style: solid; border-color: var(--brand-2); }
+.cc-shell .env-legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 8px; }
+.cc-shell .env-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.cc-shell .env-legend .dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa7ba; display: inline-block; }
+.cc-shell .env-legend .dot.ok { background: var(--ok); }
+.cc-shell .env-legend .dot.warn { background: var(--warn); }
+.cc-shell .env-legend .dot.off { background: var(--danger); }
+.cc-shell .cc-fold .toolbar { margin: 0 0 10px; }
+@media (max-width: 600px) { .cc-shell .admin-composer { position: static; box-shadow: none; } }
