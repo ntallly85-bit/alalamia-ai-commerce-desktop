@@ -89,6 +89,23 @@ test('Android registration can auto-approve by explicit administrator policy', a
   assert.ok(registered.credential);
 });
 
+test('Android registration reuses one record for repeated and concurrent requests', async () => {
+  const { db, logs, events } = await setup();
+  const devices = createDeviceService({ db, logs, events });
+  const payload = { deviceUuid: 'android-concurrent-001', deviceName: 'هاتف متزامن', appVersion: '0.1.0', osVersion: '14' };
+  const results = await Promise.all([
+    Promise.resolve().then(() => devices.register(payload)),
+    Promise.resolve().then(() => devices.register(payload))
+  ]);
+  assert.equal(results[0].device.id, results[1].device.id);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM android_devices WHERE device_uuid = ?', [payload.deviceUuid]).n, 1);
+
+  const other = devices.register({ ...payload, deviceUuid: 'android-concurrent-002', deviceName: 'هاتف آخر' });
+  assert.notEqual(other.device.id, results[0].device.id);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM android_devices').n, 2);
+  db.close();
+});
+
 test('Android manual approval issues a one-time, expiring pairing code', async () => {
   const { db, logs, events } = await setup();
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });

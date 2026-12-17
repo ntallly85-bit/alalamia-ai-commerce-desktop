@@ -61,6 +61,8 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   await page.locator('[data-view="android-devices"]').click();
   await page.locator('#refresh-android-devices').waitFor();
   assert.equal(await page.locator('#view-title').textContent(), 'أجهزة Android');
+  assert.match(await page.locator('tbody').textContent(), new RegExp(`الجهاز #${device.registered.data.device.id}`));
+  assert.match(await page.locator('tbody').textContent(), /جهاز E2E/);
 
   await page.locator('[data-view="reports"]').click();
   await page.locator('#report-days').waitFor();

@@ -78,27 +78,30 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
 
   function register(payload) {
     const input = validateRegistration(payload);
-    const existing = db.get('SELECT * FROM android_devices WHERE device_uuid = ?', [input.deviceUuid]);
     const timestamp = now();
-    if (existing) {
-      if (existing.status === 'revoked') throw conflict('اعتماد هذا الجهاز مبطل، ويجب تسجيل جهاز جديد');
-      db.run(`UPDATE android_devices SET device_name=?, app_version=?, os_version=?, device_public_key=?, last_seen_at=?, updated_at=? WHERE id=?`,
-        [input.deviceName, input.appVersion, input.osVersion, input.publicKey, timestamp, timestamp, existing.id]);
-      const current = getRow(existing.id);
-      if (autoApprove && current.approval_status === 'pending') {
-        const approvedRow = markApproved(current, { id: null, type: 'auto-policy' });
-        const credential = issueCredential(approvedRow);
-        return { device: publicDevice(getRow(current.id)), credential, requiresApproval: false };
+    let created = false;
+    let device;
+    db.transaction(() => {
+      const before = db.get('SELECT id FROM android_devices WHERE device_uuid = ?', [input.deviceUuid]);
+      if (!before) {
+        db.run(`INSERT OR IGNORE INTO android_devices
+          (device_uuid, device_name, platform, app_version, os_version, device_public_key, status, approval_status, registered_at, last_seen_at, created_at, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [input.deviceUuid, input.deviceName, 'android', input.appVersion, input.osVersion, input.publicKey, 'pending', 'pending', timestamp, timestamp, timestamp, timestamp]);
+        created = Number(db.get('SELECT changes() AS count')?.count || 0) === 1;
       }
-      return { device: publicDevice(current), credential: null, requiresApproval: current.approval_status !== 'approved' };
+      device = getRow(db.get('SELECT id FROM android_devices WHERE device_uuid = ?', [input.deviceUuid]).id);
+      if (device.status === 'revoked') throw conflict('اعتماد هذا الجهاز مبطل، ويجب تسجيل جهاز جديد');
+      if (!created) {
+        db.run(`UPDATE android_devices SET device_name=?, app_version=?, os_version=?, device_public_key=?, last_seen_at=?, updated_at=? WHERE id=?`,
+          [input.deviceName, input.appVersion, input.osVersion, input.publicKey, timestamp, timestamp, device.id]);
+        device = getRow(device.id);
+      }
+    });
+    if (created) {
+      logs.info('android_devices', autoApprove ? 'تسجيل واعتماد جهاز Android تلقائيًا وفق السياسة' : 'تسجيل جهاز Android جديد بانتظار الموافقة', { id: device.id, deviceUuid: input.deviceUuid });
+      events.emit('android.device.registered', publicDevice(device));
     }
-    db.run(`INSERT INTO android_devices
-      (device_uuid, device_name, platform, app_version, os_version, device_public_key, status, approval_status, registered_at, last_seen_at, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [input.deviceUuid, input.deviceName, 'android', input.appVersion, input.osVersion, input.publicKey, 'pending', 'pending', timestamp, timestamp, timestamp, timestamp]);
-    let device = getRow(db.lastId());
-    logs.info('android_devices', autoApprove ? 'تسجيل واعتماد جهاز Android تلقائيًا وفق السياسة' : 'تسجيل جهاز Android جديد بانتظار الموافقة', { id: device.id, deviceUuid: input.deviceUuid });
-    events.emit('android.device.registered', publicDevice(device));
     if (autoApprove) {
       const approvedRow = markApproved(device, { id: null, type: 'auto-policy' });
       const credential = issueCredential(approvedRow);
