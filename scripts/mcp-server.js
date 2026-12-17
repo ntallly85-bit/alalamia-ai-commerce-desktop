@@ -16,6 +16,7 @@ const { BridgeClient } = require('../src/store-integration/bridge-client');
 const { createStoreService } = require('../src/backend/services/store');
 const { createCapabilitiesService } = require('../src/backend/services/capabilities');
 const { createMcpServer } = require('../src/mcp/server');
+const { STANDALONE_EXPOSED_CAPABILITIES } = require('../src/mcp/tool-map');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 
 // stdout is the MCP channel; every log line must go to stderr.
@@ -91,7 +92,7 @@ async function main() {
     channels: {}
   });
 
-  const bundle = createMcpServer({ capabilities, logs: logger });
+  const bundle = createMcpServer({ capabilities, logs: logger, exposed: STANDALONE_EXPOSED_CAPABILITIES });
   await bundle.server.connect(new StdioServerTransport());
   write('info', 'MCP STDIO server ready', { scope: 'mcp-stdio', tools: bundle.toolNames });
 

@@ -126,6 +126,51 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       const totals = data.totals || {};
       return `ملخص ${data.days ?? ''} يوم: ${totals.orders ?? '—'} طلبًا، الإيراد ${totals.revenue ?? '—'} ${data.currency || ''}.${data.source ? ` المصدر: ${data.source}.` : ''}`.replace(/\s+/g, ' ');
     }
+    if (Array.isArray(data.devices)) {
+      const sample = data.devices.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.name ?? 'جهاز'} — ${item.connected ? 'متصل' : 'غير متصل'} (${item.presence ?? 'unknown'})`).join('، ');
+      return `الأجهزة: ${data.total ?? data.devices.length}${sample ? ` — ${sample}` : ' — لا توجد أجهزة مسجلة'}.`;
+    }
+    if (Array.isArray(data.candidates)) {
+      return `المرشحون: ${data.candidates.length}${data.source ? ` — المصدر: ${data.source}` : ''}. لم يُرسل شيء.`;
+    }
+    if (data.task) {
+      const task = data.task;
+      const label = task.name || task.title || task.serviceType || '';
+      return `المهمة #${task.id ?? '—'} ${label} — الحالة: ${task.status ?? '—'}${task.lastError ? ` — آخر خطأ: ${task.lastError}` : ''}${Array.isArray(data.runs) ? ` — سجل التشغيل: ${data.runs.length}` : ''}.`;
+    }
+    if (Array.isArray(data.sample) && Number.isInteger(data.total)) {
+      return `الجمهور: ${data.total} مطابقًا (مسجلون ${data.registered ?? '—'}، ضيوف ${data.guests ?? '—'}، مستبعدون ${data.excluded ?? '—'}). لم يُرسل شيء.`;
+    }
+    if (data.customer) {
+      return `العميل #${data.customer.id ?? '—'} ${data.customer.name ?? ''}${data.customer.phone ? ` — ${data.customer.phone}` : ''}.`;
+    }
+    if (data.order) {
+      return `الطلب #${data.order.id ?? '—'} — الحالة: ${data.order.status ?? '—'}.`;
+    }
+    if (data.product) {
+      const product = data.product;
+      return `المنتج #${product.id ?? '—'} ${product.name ?? ''}${product.price !== undefined ? ` — ${product.price}` : ''}${product.stock !== undefined ? ` — مخزون ${product.stock}` : ''}.`;
+    }
+    if (typeof data.report === 'string') return data.report;
+    if (Number.isInteger(data.count) && !Array.isArray(data.items)) {
+      return `تم تحديث ${data.count} سجلًا من مؤشرات العملاء.${data.source ? ` المصدر: ${data.source}.` : ''}`;
+    }
+    if (Array.isArray(data.items) && data.source === 'خدمة الجدولة') {
+      const sample = data.items.slice(0, 5).map((task) => `#${task.id ?? '—'} ${task.name ?? ''} (${task.status ?? '—'})`).join('، ');
+      return `المهام: ${data.total ?? data.items.length}${sample ? ` — ${sample}` : ' — لا توجد مهام'}.`;
+    }
+    if (Array.isArray(data.items) && data.source === 'مهام التسويق') {
+      const sample = data.items.slice(0, 5).map((task) => `#${task.id ?? '—'} ${task.serviceType ?? 'حملة'} (${task.status ?? '—'})`).join('، ');
+      return `الحملات: ${data.total ?? data.items.length}${sample ? ` — ${sample}` : ' — لا توجد حملات'}.`;
+    }
+    if (Array.isArray(data.items) && data.source === 'قوالب الرسائل') {
+      const sample = data.items.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.name ?? item.templateKey ?? 'قالب'} (${item.channel ?? '—'})`).join('، ');
+      return `القوالب: ${data.total ?? data.items.length}${sample ? ` — ${sample}` : ' — لا توجد قوالب'}.`;
+    }
+    if (Array.isArray(data.items) && (data.source === 'شرائح الجمهور' || data.source === 'مجموعات الجمهور')) {
+      const sample = data.items.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.name ?? '—'}`).join('، ');
+      return `${data.source}: ${data.total ?? data.items.length}${sample ? ` — ${sample}` : ''}.`;
+    }
     if (Array.isArray(data.items)) {
       const sample = data.items.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.name ?? item.phone ?? 'عميل'}`).join('، ');
       return `وجدت ${data.total ?? data.items.length} نتيجة${sample ? `: ${sample}` : ''}.${data.source ? ` المصدر: ${data.source}.` : ''}`;
@@ -205,7 +250,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   }
   function looksLikeToolRequest(text) {
     const n = normalizeText(digits(text));
-    if (/(?:منتج|طلب|مبيعات|ايراد|ارباح|دخل|عميل|مخزون|سعر|كتالوج|احصائ|تقرير|ملخص|اداء)/.test(n)) return true;
+    if (/(?:منتج|طلب|مبيعات|ايراد|ارباح|دخل|عميل|مخزون|سعر|كتالوج|احصائ|تقرير|ملخص|اداء|حمل|جمهور|جماه|قوالب|مناسب|تذكير|مهم|مهام|جهاز|اجهز|تسويق)/.test(n)) return true;
     return /(?:ابحث|بحث|اعرض|عرض|كم|عدد|من هو|ما هو|اي|بعنا|بعت|حققنا)/.test(n)
       && /(?:متجر|المنصه|اليوم|الاسبوع|الشهر)/.test(n);
   }

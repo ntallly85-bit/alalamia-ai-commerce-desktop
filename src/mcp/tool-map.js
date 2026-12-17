@@ -5,9 +5,41 @@
 // request, and approval-gated capabilities are rejected by assertExposable.
 const EXPOSED_CAPABILITIES = Object.freeze([
   'store.products.search',
+  'store.products.get',
+  'store.products.low_stock',
   'store.orders.today',
+  'store.orders.get',
   'store.sales.summary',
-  'crm.customers.search'
+  'composite.low_stock_report',
+  'crm.customers.search',
+  'crm.customers.get',
+  'crm.customers.segment_preview',
+  'crm.customers.insights',
+  'marketing.audience.preview',
+  'marketing.reminders.candidates',
+  'marketing.events.upcoming',
+  'marketing.campaigns.list',
+  'marketing.campaigns.get',
+  'marketing.templates.list',
+  'marketing.segments.list',
+  'marketing.groups.list',
+  'device.status.all',
+  'tasks.list',
+  'tasks.get',
+  'tasks.failed'
+]);
+
+// The STDIO inspection process only wires the store bridge, so it advertises the
+// subset that has a real execution path there. The backend advertises all of the
+// capabilities above through its in-process client.
+const STANDALONE_EXPOSED_CAPABILITIES = Object.freeze([
+  'store.products.search',
+  'store.products.get',
+  'store.products.low_stock',
+  'store.orders.today',
+  'store.orders.get',
+  'store.sales.summary',
+  'composite.low_stock_report'
 ]);
 
 const TOOL_NAME_PATTERN = /^[a-z0-9_]{1,64}$/;
@@ -110,6 +142,7 @@ function buildToolRegistry({ capabilities, exposed = EXPOSED_CAPABILITIES } = {}
 
 module.exports = {
   EXPOSED_CAPABILITIES,
+  STANDALONE_EXPOSED_CAPABILITIES,
   capabilityToToolName,
   ruleToJsonSchema,
   buildInputSchema,

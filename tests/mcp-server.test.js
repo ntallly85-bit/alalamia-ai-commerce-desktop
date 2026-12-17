@@ -44,7 +44,7 @@ async function setup(t) {
 test('MCP: tools/list exposes the read-only tool set with JSON Schemas', async (t) => {
   const { mcp } = await setup(t);
   const { tools } = await mcp.listTools();
-  assert.deepEqual(tools.map((tool) => tool.name), ['store_products_search', 'store_orders_today', 'store_sales_summary', 'crm_customers_search']);
+  assert.deepEqual(tools.map((tool) => tool.name), ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']);
   const productTool = tools.find((tool) => tool.name === 'store_products_search');
   assert.equal(productTool.inputSchema.type, 'object');
   assert.deepEqual(productTool.inputSchema.required, ['query']);

@@ -46,8 +46,8 @@ test('MCP input schema mirrors the capability input rules', () => {
 test('MCP registry exposes exactly the read-only tool set', () => {
   const capabilities = capabilitiesWith();
   const registry = buildToolRegistry({ capabilities });
-  assert.deepEqual([...registry.keys()], ['store_products_search', 'store_orders_today', 'store_sales_summary', 'crm_customers_search']);
-  assert.deepEqual([...EXPOSED_CAPABILITIES], ['store.products.search', 'store.orders.today', 'store.sales.summary', 'crm.customers.search']);
+  assert.deepEqual([...registry.keys()], ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']);
+  assert.deepEqual([...EXPOSED_CAPABILITIES], ['store.products.search', 'store.products.get', 'store.products.low_stock', 'store.orders.today', 'store.orders.get', 'store.sales.summary', 'composite.low_stock_report', 'crm.customers.search', 'crm.customers.get', 'crm.customers.segment_preview', 'crm.customers.insights', 'marketing.audience.preview', 'marketing.reminders.candidates', 'marketing.events.upcoming', 'marketing.campaigns.list', 'marketing.campaigns.get', 'marketing.templates.list', 'marketing.segments.list', 'marketing.groups.list', 'device.status.all', 'tasks.list', 'tasks.get', 'tasks.failed']);
   for (const entry of registry.values()) {
     assert.equal(entry.capability.approval, false);
     assert.equal(entry.capability.risk, 'low');

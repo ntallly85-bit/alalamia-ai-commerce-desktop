@@ -150,7 +150,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     return { status: outcome.status === 'failed' ? 'failed' : 'succeeded', sendId: Number(payload.sendId), sendStatus: outcome.status };
   });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
-  capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh: sshConnections });
+  capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh: sshConnections, scheduler });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings });
   // MCP is an additive protocol layer over the same capability registry. A failure
   // here must not stop the dashboard, so it is recorded and the backend continues.

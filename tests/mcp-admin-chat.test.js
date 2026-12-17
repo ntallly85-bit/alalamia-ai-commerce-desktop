@@ -47,11 +47,19 @@ async function setup(t, { responses = [], providerFactory, aiSettings: aiOverrid
   const admin = createAdminService({ db, config: {}, key, logs, events });
   admin.listAiProviders = () => [PROVIDER_ROW];
   const messaging = createMessagingService({ db, logs, events, sync: null });
-  const calls = { searches: [], orders: [], sales: [], customers: [] };
+  const calls = { searches: [], orders: [], sales: [], customers: [], products: [], orderStatus: [] };
   const store = {
     searchProducts: async (params) => {
       calls.searches.push(params);
       return { total: 1, products: [{ id: 12, name: 'عسل سدر', price: 60, stock: 4 }], source: 'test-store' };
+    },
+    getProduct: async (id) => {
+      calls.products.push(id);
+      return { product: { id, name: 'عسل سدر', price: 60, stock: 4 } };
+    },
+    getOrderStatus: async (params) => {
+      calls.orderStatus.push(params);
+      return { order: { id: params.orderId, status: 'completed' } };
     },
     listOrders: async (params) => {
       calls.orders.push(params);
@@ -61,7 +69,7 @@ async function setup(t, { responses = [], providerFactory, aiSettings: aiOverrid
       calls.sales.push(params);
       return { daily: [{ day: '2026-12-15', orders: 2, revenue: 120 }], totals: { orders: 2, revenue: 120 }, days: params.days, currency: 'SAR', source: 'test-store' };
     },
-    lowStock: async () => ({ items: [] }),
+    lowStock: async () => ({ items: [{ id: 12, name: 'عسل سدر', stock: 2 }], source: 'test-store' }),
     health: async () => ({ ok: true }),
     searchStatus: () => ({ ok: true })
   };
@@ -69,7 +77,38 @@ async function setup(t, { responses = [], providerFactory, aiSettings: aiOverrid
     calls.customers.push(params);
     return { total: 1, items: [{ id: 5, name: 'أحمد', phone: '0500000000' }], source: 'test-db' };
   };
-  const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels: {} });
+  messaging.getCustomer = (id) => ({ id, name: 'أحمد', phone: '0500000000', conversations: [] });
+  const scheduler = {
+    list: () => [
+      { id: 3, name: 'تقرير يومي', status: 'active', nextRunAt: '2026-12-18T09:00:00.000Z' },
+      { id: 4, name: 'تذكير السلات', status: 'failed', lastError: 'bridge timeout' }
+    ],
+    get: (id) => ({ id, name: 'تقرير يومي', status: 'failed', lastError: 'bridge timeout' }),
+    history: () => ({ items: [{ id: 1, status: 'failed', error: 'bridge timeout' }] })
+  };
+  const audience = {
+    build: async () => ({
+      summary: { total: 12, matchingTotal: 12, pageCount: 12, registered: 10, guests: 2, excluded: 1, dataStatus: 'ok' },
+      pagination: {},
+      source: 'laravel',
+      provenance: {},
+      items: []
+    }),
+    listSegments: () => [{ id: 'vip', name: 'VIP' }],
+    listGroups: () => [{ id: 1, name: 'عملاء العسل', kind: 'static', members: [] }]
+  };
+  const purchaseSegments = {
+    refresh: async () => ({ count: 12, source: 'laravel' }),
+    preview: () => ({ safePreview: true, total: 3, items: [{ id: 5, name: 'أحمد' }], source: 'local' })
+  };
+  const reminders = { preview: () => ({ candidates: [{ customerId: 5, name: 'أحمد' }], source: 'laravel', sendAttempted: false }) };
+  const eventCalendar = { upcoming: () => [{ id: 1, name: 'اليوم الوطني', date: '2026-09-23' }] };
+  const marketingTasks = {
+    list: () => [{ id: 9, serviceType: 'campaign', channel: 'whatsapp', status: 'awaiting_approval' }],
+    get: (id) => ({ id, serviceType: 'campaign', status: 'awaiting_approval', recipients: [] })
+  };
+  const templates = { list: () => [{ id: 2, name: 'قالب ترحيب', channel: 'whatsapp', status: 'active' }] };
+  const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels: {}, scheduler, audience, purchaseSegments, reminders, eventCalendar, marketingTasks, templates });
   const aiSettings = { get: () => ({ ...AI, ...(aiOverride || {}) }) };
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings });
   const mcp = await createInMemoryMcpClient({
@@ -185,8 +224,8 @@ test('a closed MCP client does not block the core admin chat', async (t) => {
 
 test('MCP exposes only read-only tools and never an approval capability', async (t) => {
   const f = await setup(t);
-  assert.deepEqual(f.mcp.toolNames, ['store_products_search', 'store_orders_today', 'store_sales_summary', 'crm_customers_search']);
-  for (const name of ['device_send_sms', 'messaging_send_whatsapp', 'store_products_update', 'store_products_archive']) {
+  assert.deepEqual(f.mcp.toolNames, ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']);
+  for (const name of ['device_send_sms', 'messaging_send_whatsapp', 'store_products_update', 'store_products_archive', 'store_orders_update_status', 'crm_customers_update', 'marketing_campaign_prepare', 'marketing_reminder_create']) {
     assert.equal(f.mcp.toolNames.includes(name), false);
   }
 });
@@ -202,4 +241,38 @@ test('an admin MCP request leaves the customer simulator conversation untouched'
   const after = f.messaging.simulatorConversation(simulator.id).messages;
   assert.equal(after.length, before);
   assert.equal(after[0].content, 'هل عندكم عسل؟');
+});
+
+test('admin chat uses MCP for scheduled tasks and device status', async (t) => {
+  const tasks = await setup(t, { responses: [{ tool: 'tasks_failed', arguments: {} }] });
+  const taskResponse = await tasks.send('تابع المهام المتأخرة');
+  assert.equal(taskResponse.state, 'completed_verified');
+  assert.match(taskResponse.reply, /المهام/);
+  assert.match(taskResponse.reply, /تذكير السلات/);
+
+  const devices = await setup(t, { responses: [{ tool: 'device_status_all', arguments: {} }] });
+  const deviceResponse = await devices.send('ما حالة الأجهزة المسجلة الآن؟');
+  assert.equal(deviceResponse.state, 'completed_verified');
+  assert.match(deviceResponse.reply, /الأجهزة/);
+});
+
+test('admin chat previews a marketing audience without sending', async (t) => {
+  const f = await setup(t, {
+    responses: [{ tool: 'marketing_audience_preview', arguments: { mode: 'product_buyers', productId: 12 } }]
+  });
+  const response = await f.send('ما حجم جمهور العملاء الذين اشتروا العسل؟');
+  assert.equal(response.state, 'completed_verified');
+  assert.match(response.reply, /الجمهور/);
+  assert.match(response.reply, /لم يُرسل شيء/);
+  assert.equal(response.result.data.sendAttempted, false);
+});
+
+test('admin chat lists marketing campaigns through MCP', async (t) => {
+  const f = await setup(t, {
+    responses: [{ tool: 'marketing_campaigns_list', arguments: { limit: 10 } }]
+  });
+  const response = await f.send('ما حالة مهام التسويق الحالية؟');
+  assert.equal(response.state, 'completed_verified');
+  assert.match(response.reply, /الحملات/);
+  assert.match(response.reply, /campaign/);
 });

@@ -114,10 +114,10 @@ test('selector prompt lists only registered read-only tools', async () => {
     }
   };
   await selectorFor(provider).select('أي منتجات عسل متوفرة؟');
-  for (const name of ['store_products_search', 'store_orders_today', 'store_sales_summary', 'crm_customers_search']) {
+  for (const name of ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']) {
     assert.match(system, new RegExp(name));
   }
-  assert.doesNotMatch(system, /device_send_sms|messaging_send_whatsapp|store_products_update/);
+  assert.doesNotMatch(system, /device_send_sms|messaging_send_whatsapp|store_products_update|store_products_archive|marketing_campaign_prepare|marketing_reminder_create|crm_customers_update|store_orders_update_status/);
 });
 
 test('argument validation drops unknown keys and rejects out-of-range numbers', () => {
