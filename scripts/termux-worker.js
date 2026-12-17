@@ -35,7 +35,8 @@ function createTermuxWorker({ baseUrl, deviceUuid, credential, stateFile, fetchI
   let state = { deviceUuid, journal: {}, outbox: {} };
   if (fs.existsSync(stateFile)) {
     const stat = fs.lstatSync(stateFile);
-    if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077)) throw Error('Worker state must be a private regular file (0600)');
+    const privateMode = process.platform === 'win32' || (stat.mode & 0o077) === 0;
+    if (!stat.isFile() || stat.isSymbolicLink() || !privateMode) throw Error('Worker state must be a private regular file (0600)');
     state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     if (state.deviceUuid !== deviceUuid) throw Error('Worker identity changed; refusing to mix command results');
   }
