@@ -97,6 +97,17 @@ test('database applies numbered migrations once', async () => {
   db2.close();
 });
 
+test('database copies the file before applying pending migrations', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-premigration-'));
+  const db = await new Database(dir).init();
+  db.run('DELETE FROM schema_migrations WHERE version = 23');
+  db.close();
+  const reopened = await new Database(dir).init();
+  const backups = fs.readdirSync(path.join(dir, 'backups'));
+  assert.ok(backups.some((name) => /^pre-migration-v23-/.test(name)));
+  reopened.close();
+});
+
 test('transaction rollback keeps previous data', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-db-'));
   const db = await new Database(dir).init();

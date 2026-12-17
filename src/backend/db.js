@@ -777,6 +777,7 @@ class Database {
       this.db = buffer ? new SQL.Database(buffer) : new SQL.Database();
       this.db.run('PRAGMA foreign_keys = ON;');
       this.db.exec(SCHEMA);
+      this.backupBeforeMigrations();
       this.applyMigrations();
       this.seed();
       this.flush();
@@ -790,6 +791,17 @@ class Database {
       this.releaseWriter = null;
       throw error;
     }
+  }
+
+  backupBeforeMigrations() {
+    if (!fs.existsSync(this.file)) return null;
+    const pending = MIGRATIONS.filter((migration) => !this.get('SELECT version FROM schema_migrations WHERE version = ?', [migration.version]));
+    if (!pending.length) return null;
+    const backupDir = path.join(this.dataDir, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const target = path.join(backupDir, `pre-migration-v${pending[pending.length - 1].version}-${Date.now()}.db`);
+    fs.copyFileSync(this.file, target);
+    return target;
   }
 
   applyMigrations() {
