@@ -892,9 +892,10 @@ function isFcmView() { return FCM_VIEWS.has(S.view); }
 /* ----------------------------- unified marketing ----------------------------- */
 
 let marketingTab = 'quick';
-const marketingState = { audience: null, preflight: null, channels: [], groups: [], segments: [], tasks: [], reminders: [], eventSources: [], events: [], templates: [], reminderEvaluation: null, ops: { stats: null, movements: [], backInStock: [], demand: [], sources: [], events: [], unnotified: [], notifications: [], unavailable: false } };
+const marketingState = { audience: null, preflight: null, channels: [], groups: [], segments: [], tasks: [], reminders: [], eventSources: [], events: [], templates: [], reminderEvaluation: null, ai: { capabilities: null, plans: [], performance: null }, ops: { stats: null, movements: [], backInStock: [], demand: [], sources: [], events: [], unnotified: [], notifications: [], unavailable: false } };
 
 const MARKETING_SERVICE_LABELS = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير' };
+const MARKETING_AI_STATE_LABELS = { draft: 'مسودة', needs_clarification: 'يحتاج توضيحًا', ready_for_review: 'جاهز للمراجعة', awaiting_approval: 'بانتظار الاعتماد', approved: 'معتمد', executing: 'قيد التنفيذ', completed: 'مكتمل', failed: 'فشل', cancelled: 'ملغى' };
 const MARKETING_STATUS_LABELS = {
   awaiting_approval: 'بانتظار الموافقة', approved: 'معتمدة', scheduled: 'مجدولة', queued: 'في قائمة الانتظار',
   running: 'قيد التنفيذ', completed: 'مكتملة', partially_succeeded: 'نجاح جزئي', failed: 'فاشلة',
@@ -1015,6 +1016,70 @@ function marketingTaskHtml(task) {
     </div></div>`;
 }
 
+
+function marketingAiPlanHtml(plan) {
+  if (!plan) return '<div class="empty">لا خطة محددة</div>';
+  const product = plan.product?.product;
+  const content = plan.content?.content || {};
+  const audience = plan.audience || {};
+  const channel = plan.channel || {};
+  const missing = plan.missing || [];
+  const warnings = plan.warnings || [];
+  const state = plan.state || 'draft';
+  const canApprove = state === 'awaiting_approval';
+  const canConfirmLive = plan.mode === 'live' && state === 'approved' && !plan.liveConfirmedAt;
+  const canExecute = state === 'approved' && (plan.mode !== 'live' || Boolean(plan.liveConfirmedAt));
+  const canCancel = !['executing', 'completed', 'cancelled'].includes(state);
+  return `<div class="approval-card">
+    <div class="approval-title">خطة تسويق ذكية #${esc(plan.id)} · ${esc(MARKETING_AI_STATE_LABELS[state] || state)} · ${plan.mode === 'live' ? 'Live' : 'Dry Run'}</div>
+    <dl class="kv">
+      <dt>الهدف</dt><dd>${esc(plan.goal || plan.summary || '—')}</dd>
+      <dt>القناة</dt><dd>${esc(channel.label || channel.code || '—')} · ${esc(channel.status || '—')}</dd>
+      <dt>الجمهور</dt><dd>${esc(audience.label || '—')} · مؤهل ${esc(audience.eligibleCount ?? 0)}</dd>
+      <dt>المنتج</dt><dd>${esc(product?.name || '—')} ${product ? `· ${esc(product.priceLabel || product.price || '')} · مخزون ${esc(product.stock ?? '—')}` : ''}</dd>
+      <dt>المحتوى</dt><dd class="dialogue-copy">${esc(content.body || content.text || '—')}</dd>
+      <dt>الاعتماد</dt><dd>${plan.approvedAt ? 'اعتماد الخطة ✓' : 'اعتماد الخطة —'} · ${plan.contentApprovedAt ? 'اعتماد المحتوى ✓' : 'اعتماد المحتوى —'}${plan.liveConfirmedAt ? ' · تأكيد Live ✓' : ''}</dd>
+      <dt>البصمة</dt><dd dir="ltr" class="small">${esc(plan.approvalFingerprint || '—')}</dd>
+    </dl>
+    ${missing.length ? `<div class="note danger">ينقص: ${esc(missing.join('، '))}</div>` : ''}
+    ${warnings.length ? `<div class="note">${esc(warnings.join(' · '))}</div>` : ''}
+    ${plan.result?.taskId ? `<div class="note">مهمة الحملات: #${esc(plan.result.taskId)} · ${esc(plan.result.note || '')}</div>` : ''}
+    <div class="approval-actions">
+      <button class="btn sm" data-mai-action="submit" data-mai-id="${esc(plan.id)}" ${state !== 'ready_for_review' ? 'disabled' : ''}>إرسال للاعتماد</button>
+      <button class="btn sm primary" data-mai-action="approve" data-mai-id="${esc(plan.id)}" ${!canApprove ? 'disabled' : ''}>اعتماد الخطة</button>
+      <button class="btn sm primary" data-mai-action="approve-content" data-mai-id="${esc(plan.id)}" ${!canApprove ? 'disabled' : ''}>اعتماد المحتوى</button>
+      <button class="btn sm" data-mai-action="confirm-live" data-mai-id="${esc(plan.id)}" ${!canConfirmLive ? 'disabled' : ''}>تأكيد Live</button>
+      <button class="btn sm primary" data-mai-action="execute" data-mai-id="${esc(plan.id)}" ${!canExecute ? 'disabled' : ''}>تنفيذ</button>
+      <button class="btn sm" data-mai-action="sync" data-mai-id="${esc(plan.id)}" ${!['executing', 'completed', 'failed'].includes(state) ? 'disabled' : ''}>مزامنة</button>
+      <button class="btn sm" data-mai-action="clone" data-mai-id="${esc(plan.id)}">نسخ</button>
+      <button class="btn sm danger" data-mai-action="cancel" data-mai-id="${esc(plan.id)}" ${!canCancel ? 'disabled' : ''}>إلغاء</button>
+    </div>
+    <div class="note small">الذكاء الاصطناعي لا يعتمد ولا يرسل. Live يحتاج اعتماد الخطة + اعتماد المحتوى + تأكيدًا مستقلًا. القبول لا يعني التسليم.</div>
+  </div>`;
+}
+
+function marketingAiHtml() {
+  const ai = marketingState.ai || {};
+  const capabilities = ai.capabilities;
+  const performance = ai.performance;
+  const plans = Array.isArray(ai.plans) ? ai.plans : [];
+  const perfHtml = performance?.available === false
+    ? `<div class="note danger">أداء المبيعات غير متاح: ${esc(performance.reason || '')}</div>`
+    : `<div class="grid cards">
+        <div class="card stat"><div><div class="num">${esc(performance?.orders ?? '—')}</div><div class="lbl">طلبات آخر 7 أيام</div></div><div class="ico">🧾</div></div>
+        <div class="card stat"><div><div class="num">${esc(performance?.revenue ?? '—')}</div><div class="lbl">إيراد ${esc(performance?.currency || '')}</div></div><div class="ico">💰</div></div>
+        <div class="card stat"><div><div class="num">${esc(performance?.aov == null ? '—' : Math.round(performance.aov))}</div><div class="lbl">متوسط الطلب</div></div><div class="ico">📊</div></div>
+      </div>`;
+  return `<div class="card"><h3>محرك التسويق بالذكاء الاصطناعي</h3>
+    <div class="note">${esc(capabilities?.engine || 'Marketing AI Engine')} · ${capabilities ? 'الحد الأقصى للمستلمين: ' + esc(capabilities.limits?.maxRecipients ?? '—') + ' · الوضع الافتراضي: ' + esc(capabilities.limits?.defaultMode ?? '—') : 'تعذر تحميل القدرات'}</div>
+    <label class="field" style="margin-top:10px">اطلب حملة بالعربية<textarea id="mai-text" rows="3" placeholder="مثال: جهز حملة تسويق SMS للعملاء المسجلين لزيادة المبيعات على منتج عطر"></textarea></label>
+    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="mai-create">إنشاء خطة</button></div>
+    <div class="note small" style="margin-top:8px">المحرك يقرأ الجمهور والأسعار والمخزون من Laravel. لا يرسل ولا يعتمد. أي تغيّر في Laravel يُبطل الاعتماد.</div>
+    ${perfHtml}
+    <h4>الخطط</h4>
+    <div>${plans.map(marketingAiPlanHtml).join('') || '<div class="empty">لا خطط بعد</div>'}</div>
+  </div>`;
+}
 
 function marketingStatusBadge(status) {
   const labels = { verified: 'مؤكد', confirmed: 'مؤكد', estimated: 'تقديري', unverified: 'غير متحقق', unavailable: 'غير متاح', stale: 'قديم', failed: 'فشل', pending_confirmation: 'بانتظار التأكيد' };
@@ -1588,6 +1653,18 @@ async function renderMarketing() {
   marketingState.eventSources = Array.isArray(eventSources.items) ? eventSources.items : [];
   marketingState.events = Array.isArray(events.items) ? events.items : [];
   marketingState.templates = Array.isArray(templates.items) ? templates.items : [];
+  if (marketingTab === 'ai') {
+    const [capabilities, plans, performance] = await Promise.all([
+      safeData('/api/marketing-ai/engine/capabilities', null),
+      safeData('/api/marketing-ai/engine/plans', { items: [] }),
+      safeData('/api/marketing-ai/performance?days=7', null)
+    ]);
+    marketingState.ai = {
+      capabilities,
+      plans: Array.isArray(plans?.items) ? plans.items : [],
+      performance
+    };
+  }
   if (marketingTab === 'ops') {
     const [stats, movements, backInStock, demand, sources, opsEvents, unnotified, notifications] = await Promise.all([
       safeData('/api/marketing/ops/inventory/stats'),
@@ -1612,7 +1689,7 @@ async function renderMarketing() {
       unavailable: !statsOk
     };
   }
-  const tabs = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير', audience: 'الجمهور والمجموعات', reminders: 'التذكيرات', events: 'المناسبات والمصادر', calendar: 'التقويم', templates: 'القوالب', ops: 'المخزون والتقويم الرسمي', tasks: 'سجل التنفيذ' };
+  const tabs = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير', audience: 'الجمهور والمجموعات', reminders: 'التذكيرات', events: 'المناسبات والمصادر', calendar: 'التقويم', templates: 'القوالب', ops: 'المخزون والتقويم الرسمي', ai: 'الذكاء التسويقي', tasks: 'سجل التنفيذ' };
   const channelCards = marketingState.channels.map((channel) => `<div class="card stat"><div><div class="num">${channel.status === 'ready' ? '✓' : '!'}</div><div class="lbl">${esc(channel.label)}<br><span class="small muted">${esc(channel.status)}</span></div></div><div class="ico">${channel.code === 'firebase' ? '🔔' : channel.code === 'whatsapp' ? '💬' : '📩'}</div></div>`).join('');
   const showBuilder = marketingTab === 'audience';
   const showTasks = marketingTab === 'tasks';
@@ -1621,13 +1698,15 @@ async function renderMarketing() {
   const showCalendar = marketingTab === 'calendar';
   const showTemplates = marketingTab === 'templates';
   const showOps = marketingTab === 'ops';
+  const showAi = marketingTab === 'ai';
   const showQuick = marketingTab === 'quick';
   const showMessageForm = marketingTab === 'campaign' || marketingTab === 'occasion';
   const serviceType = marketingTab === 'occasion' ? 'occasion' : 'campaign';
   $('#content').innerHTML = `<div class="grid cards">${channelCards}</div>
     <div class="tabs" style="display:flex;gap:8px;margin:16px 0">${Object.entries(tabs).map(([key, label]) => `<button class="btn sm ${marketingTab === key ? 'primary' : ''}" data-mkt-tab="${key}">${label}</button>`).join('')}</div>
     ${showQuick ? quickSendHtml() : ''}
-    ${(showTasks || showReminders || showEvents || showCalendar || showTemplates || showOps || showQuick) ? '' : `<div class="card"><h3>${showBuilder ? 'بناء الجمهور والمجموعات' : 'الرسالة والقناة'}</h3>
+    ${showAi ? marketingAiHtml() : ''}
+    ${(showTasks || showReminders || showEvents || showCalendar || showTemplates || showOps || showAi || showQuick) ? '' : `<div class="card"><h3>${showBuilder ? 'بناء الجمهور والمجموعات' : 'الرسالة والقناة'}</h3>
       ${showBuilder ? `
       <div class="form-grid">
         <label class="field">طريقة الاختيار<select id="mkt-mode">${[['all', 'كل العملاء'], ['customers', 'المسجلون فقط'], ['guests', 'الضيوف فقط'], ['segment', 'شريحة ديناميكية'], ['group', 'مجموعة محفوظة'], ['selected', 'أرقام عملاء محددة'], ['product_buyers', 'مشترو منتج محدد'], ['inactive', 'غير نشطين'], ['repeat', 'متكررون'], ['cart_abandoners', 'أصحاب سلال متروكة'], ['high_value', 'حسب قيمة المشتريات']].map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
@@ -1719,6 +1798,31 @@ async function renderMarketing() {
       const task = await api('/api/marketing/tasks', { method: 'POST', body: { preflightId: marketingState.preflight.id, serviceType: $('#mkt-service').value, mode: $('#mkt-mode').value } });
       toast(`أُنشئت المهمة #${task.id}؛ لم يُرسل شيء`, 'ok');
       marketingTab = 'tasks'; renderMarketing();
+    });
+  }
+  if (showAi) {
+    $('#mai-create').onclick = guard(async () => {
+      const text = $('#mai-text').value.trim();
+      if (!text) throw new Error('اكتب طلب الحملة أولًا');
+      const result = await api('/api/marketing-ai/engine/plans', { method: 'POST', body: { text, sessionId: 'dashboard' } });
+      if (!result.plan) {
+        toast(result.clarification || 'لم تُنشأ خطة؛ وضّح الهدف والجمهور والقناة', 'error');
+        return;
+      }
+      toast(`أُنشئت خطة #${result.plan.id} · ${MARKETING_AI_STATE_LABELS[result.plan.state] || result.plan.state}`, result.plan.state === 'needs_clarification' ? 'error' : 'ok');
+      renderMarketing();
+    });
+    $$('[data-mai-action]').forEach((button) => {
+      button.onclick = guard(async () => {
+        const plan = marketingState.ai.plans.find((item) => String(item.id) === String(button.dataset.maiId));
+        const action = button.dataset.maiAction;
+        if (!plan) throw new Error('الخطة غير موجودة');
+        if (action === 'execute' && plan.mode === 'live' && !confirm('تنفيذ خطة Live عبر نظام الحملات الحالي؟')) return;
+        const body = action === 'confirm-live' ? { confirmLive: true, approvalFingerprint: plan.approvalFingerprint } : {};
+        await api(`/api/marketing-ai/engine/plans/${plan.id}/${action}`, { method: 'POST', body });
+        toast('تم تحديث الخطة', 'ok');
+        renderMarketing();
+      });
     });
   }
   if (showQuick) bindQuickSend();
