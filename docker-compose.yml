@@ -1,0 +1,33 @@
+name: alalamia
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: alalamia-ai-commerce:local
+    restart: unless-stopped
+    ports:
+      - "4711:4711"
+    environment:
+      ALALAMIA_DATA_DIR: /data
+      ALALAMIA_HOST: 0.0.0.0
+      ALALAMIA_PORT: "4711"
+      # يُستخدم عند أول تشغيل فقط لإنشاء حساب admin؛ اتركه فارغًا لتوليد كلمة مرور في /data/INITIAL_ADMIN_PASSWORD.txt
+      ALALAMIA_ADMIN_PASSWORD: ${ALALAMIA_ADMIN_PASSWORD:-}
+    volumes:
+      - alalamia-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4711/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  alalamia-data:

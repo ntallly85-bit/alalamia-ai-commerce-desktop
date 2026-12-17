@@ -17,11 +17,15 @@
 ## البدء السريع (تطوير)
 
 ```bash
-npm install
+npm ci
+npm run up         # أمر موحد: فحص المتطلبات ثم تشغيل الخادم والواجهة على 4711
+npm run up:check   # فحص المتطلبات فقط دون تشغيل
 npm start          # Electron
-npm run server     # Backend فقط على 4711
-npm test           # 17 اختبارًا
+npm test           # اختبارات الوحدة
+docker compose up -d --build   # مسار معزول بـDocker
 ```
+
+أوامر التشغيل لكل خدمة (Termux، SSH، CMD، Docker، الجسر، Ollama) في [docs/RUNNING_SERVICES.md](docs/RUNNING_SERVICES.md).
 
 ## البناء لـ Windows
 
@@ -80,6 +84,7 @@ docs/              الوثائق
 | [PROJECT_STATUS.md](PROJECT_STATUS.md) | حالة كل وظيفة |
 | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | القيود المعروفة |
 | [docs/SETUP.md](docs/SETUP.md) | التثبيت والإعداد |
+| [docs/RUNNING_SERVICES.md](docs/RUNNING_SERVICES.md) | تشغيل كل خدمة بأمر جاهز للنسخ |
 | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | النسخ والاستعادة |
 | [docs/BRIDGE_DEPLOYMENT.md](docs/BRIDGE_DEPLOYMENT.md) | نشر الجسر والسر |
 | [docs/LARAVEL_DISCOVERY.md](docs/LARAVEL_DISCOVERY.md) | ما اكتُشف فعليًا في Laravel |

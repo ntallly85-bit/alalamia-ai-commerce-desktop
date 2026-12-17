@@ -14,7 +14,12 @@
     "test:e2e": "node --test tests/e2e/*.e2e.test.js",
     "test:bridge": "node --test tests/bridge-php.test.js",
     "package:win": "node scripts/package-win.js",
-    "build:installer": "bash scripts/build-installer.sh"
+    "build:installer": "bash scripts/build-installer.sh",
+    "up": "node scripts/up.js",
+    "up:check": "node scripts/up.js --check",
+    "up:worker": "node scripts/up.js --service worker",
+    "up:docker": "docker compose up -d --build",
+    "down:docker": "docker compose down"
   },
   "engines": {
     "node": ">=22.12.0"
