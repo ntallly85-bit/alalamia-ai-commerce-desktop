@@ -122,6 +122,8 @@ test('preflight reports exclusions and WhatsApp template policy without sending'
   assert.equal(ready.readiness.ready, true);
   assert.equal(ready.eligibleCount, 2);
   assert.equal(ready.preview.items[0].content, 'مرحبا عميل سبعة');
+  assert.equal(ready.channel.status, 'ready');
+  assert.equal(ready.channel.adapterStatus.requirements.every((item) => item.ok), true);
 });
 
 test('preflight test-send uses the administrator phone, not the audience', async (t) => {

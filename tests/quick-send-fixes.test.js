@@ -1,8 +1,9 @@
 'use strict';
 
-// Fixes verified against the real Laravel bridge (read-only):
-// - StoreAudienceQueryService ignores filters.rules -> rules are enforced locally.
-// - Rows carry no data_status -> live quick send needs an explicit acknowledgement.
+// Regression coverage for legacy/older bridge responses:
+// - A bridge that ignores filters.rules still gets local rule enforcement.
+// - Rows without provenance/data_status stay unverified; live quick send needs
+//   an explicit acknowledgement and the audit keeps the real unverified status.
 // - Free-text channels receive the message rendered for each recipient.
 // Mock bridge and mock providers only; nothing is sent for real.
 

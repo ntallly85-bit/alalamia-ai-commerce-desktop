@@ -46,6 +46,13 @@ class FirebaseAdapter {
       mode: this.fcmSender?.mode || 'mock',
       status: bridgeReady && liveEnabled ? 'ready' : bridgeReady ? 'preview_only' : 'not_configured',
       errors,
+      requirements: [
+        { code: 'bridge_fcm_send', ok: bridgeReady, label: 'إجراء notifications.fcm.send متاح في جسر Laravel' },
+        { code: 'fcm_live_enabled', ok: liveEnabled, label: 'وضع FCM = live مع allowLive = true صراحةً' }
+      ],
+      detail: liveEnabled
+        ? 'FCM Live مفعّل؛ الإرسال الحقيقي يبقى مشروطًا بموافقة الخطة وتأكيد Live.'
+        : `وضع FCM الحالي ${this.fcmSender?.mode || 'mock'}; لذلك القناة للمعاينة وDry Run فقط.`,
       capabilities: ['preview', 'dry_run', 'live_when_enabled'],
       accounts: []
     };
@@ -133,6 +140,11 @@ class WhatsAppAdapter {
       configured,
       status: configured ? 'ready' : 'not_configured',
       errors: configured ? [] : ['whatsapp_cloud_not_configured'],
+      requirements: [
+        { code: 'whatsapp_phone_number_id', ok: Boolean(selected?.phoneNumberId), label: 'Phone Number ID محفوظ في القناة' },
+        { code: 'whatsapp_access_token', ok: Boolean(selected?.configured), label: 'Access Token صالح وقناة نشطة' }
+      ],
+      detail: configured ? 'WhatsApp Cloud مهيأ؛ القالب المعتمد أو السماح الصريح بالنص الحر مطلوب.' : 'أضف Phone Number ID وAccess Token وفعّل القناة.',
       capabilities: ['template', 'free_text_when_explicitly_enabled'],
       accounts
     };
@@ -272,6 +284,10 @@ class SmsAdapter {
       configured,
       status: configured ? 'ready' : 'not_configured',
       errors: configured ? [] : ['android_sms_device_not_available'],
+      requirements: [
+        { code: 'sms_active_device', ok: devices.length > 0, label: 'هاتف أندرويد نشط وموافَق عليه' },
+        { code: 'sms_recent_connection', ok: devices.some((device) => device.connected), label: 'اتصال حديث خلال 5 دقائق' }
+      ],
       capabilities: ['android_sms', 'multipart_sms', 'device_result_reconciliation'],
       accounts: devices,
       detail: configured

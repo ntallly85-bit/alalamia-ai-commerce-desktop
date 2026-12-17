@@ -160,7 +160,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     }
     if (!allowUnverifiedData) blockers.push(...dataStatusBlockers);
     const report = {
-      channel: { code, label: adapter.label, accountId: accountId ? Number(accountId) : null, status: adapterStatus },
+      channel: { code, label: adapter.label, accountId: accountId ? Number(accountId) : null, status: adapterStatus.status, adapterStatus },
       audience: {
         snapshotId,
         persisted: persist === true,

@@ -96,7 +96,10 @@ function quickFixture(overrides = {}) {
   const state = { previewCalls: 0, sendCalls: 0, logCalls: 0, products: 0 };
   fixture.setApi((route, options = {}) => {
     const body = options.body || {};
-    if (route === '/api/marketing/channels') return { items: [{ code: 'whatsapp', label: 'WhatsApp Cloud', status: 'ready', accounts: [{ id: 3, name: 'رقم المتجر', configured: true }] }] };
+    if (route === '/api/marketing/channels') return { items: [
+      { code: 'whatsapp', label: 'WhatsApp Cloud', status: 'ready', accounts: [{ id: 3, name: 'رقم المتجر', configured: true }], requirements: [{ code: 'whatsapp_ready', ok: true, label: 'WhatsApp Cloud مهيأ' }] },
+      { code: 'firebase', label: 'Firebase Cloud Messaging', status: 'preview_only', accounts: [], requirements: [{ code: 'fcm_live_enabled', ok: false, label: 'وضع FCM = live مع allowLive = true صراحةً' }], detail: 'وضع FCM الحالي mock; لذلك القناة للمعاينة وDry Run فقط.' }
+    ] };
     if (route === '/api/marketing/audience/segments') return { items: [{ id: 'vip', name: 'VIP' }, { id: 'custom', name: 'مخصصة' }] };
     if (route === '/api/marketing/audience/groups') return { items: [{ id: 4, name: 'عملاء دائمون', kind: 'static' }] };
     if (route === '/api/marketing/templates') return { items: [{ id: 1, templateKey: 'vip_promo', name: 'عرض VIP', channel: 'whatsapp', body: 'مرحبًا {{name}}، عرض VIP', variables: ['name'], status: 'active' }] };
@@ -113,9 +116,9 @@ function quickFixture(overrides = {}) {
     if (route === '/api/marketing/quick-send/preview') {
       state.previewCalls += 1;
       return {
-        previewHash: 'b'.repeat(64), mode: body.mode || 'live', channel: body.channel, sendType: body.productId ? 'product' : 'message',
+        previewHash: 'b'.repeat(64), mode: body.mode || 'live', channel: { code: body.channel, label: body.channel === 'whatsapp' ? 'WhatsApp Cloud' : 'Firebase Cloud Messaging', status: 'ready', requirements: [{ code: 'channel_ready', ok: true, label: 'القناة مهيأة' }] }, sendType: body.productId ? 'product' : 'message',
         product: body.productId ? { id: 55, name: 'ساعة ذكية' } : null, template: body.templateKey ? { key: 'vip_promo', name: 'عرض VIP', variables: ['name'] } : null,
-        selection: { mode: body.audience.mode, label: 'عميل سبعة', source: 'Laravel' }, audience: { total: 2, dataStatus: 'verified' },
+        selection: { mode: body.audience.mode, label: 'عميل سبعة', source: 'Laravel' }, audience: { total: 2, dataStatus: { verified: 2, unverified: 0 } },
         eligibleCount: 1, excludedCount: 1, excluded: { opted_out: 1 }, eligible: [{ customerKey: 'user:7', name: 'عميل سبعة', phone: '+967700000007' }],
         excludedItems: [{ customerKey: 'user:8', name: 'عميل ثمانية', phone: '+967700000008', reason: 'opted_out' }],
         preview: { items: [{ customerKey: 'user:7', name: 'عميل سبعة', content: 'مرحبًا عميل سبعة، ساعة ذكية', missing: [] }], missingVariables: [] },
@@ -198,6 +201,9 @@ test('quick send resolves customers and product from real searches, previews, re
   assert.equal(previewCall.body.productId, 55);
   assert.equal(previewCall.body.templateKey, 'vip_promo');
   assert.match(nodes.get('qs-preview').innerHTML, /المستلمون المقبولون: <strong>1<\/strong> · المستبعدون: <strong>1<\/strong>/);
+  assert.match(nodes.get('qs-preview').innerHTML, /WhatsApp Cloud/);
+  assert.match(nodes.get('qs-preview').innerHTML, /مؤكد/);
+  assert.doesNotMatch(nodes.get('qs-preview').innerHTML, /\[object Object\]/);
   assert.match(nodes.get('qs-preview').innerHTML, /انسحب العميل من الاستلام/);
   assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0, 'nothing is sent before approval');
   // Without approval nothing is posted
@@ -289,6 +295,31 @@ test('a blocked preview cannot be sent live, and dry run requires approval too',
   await nodes.get('qs-send-btn').onclick();
   assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0);
   assert.match(nodes.get('toast').textContent, /غير جاهزة/);
+});
+
+test('preview-only channel explains the missing live requirements without enabling send', async () => {
+  const fixture = quickFixture({ preview: {
+    channel: { code: 'firebase', label: 'Firebase Cloud Messaging', status: 'preview_only', requirements: [{ code: 'fcm_live_enabled', ok: false, label: 'وضع FCM = live مع allowLive = true صراحةً' }], detail: 'وضع FCM الحالي mock; لذلك القناة للمعاينة وDry Run فقط.' },
+    readiness: { ready: false, blockers: ['channel_preview_only'] }, mode: 'live'
+  } });
+  fixture.ui.setMarketingTab('quick');
+  await fixture.ui.renderMarketing();
+  await tick();
+  const { nodes } = fixture;
+  nodes.get('qs-channel').value = 'firebase';
+  nodes.get('qs-recipient-mode').value = 'single';
+  nodes.get('qs-product-link').value = 'message';
+  await addCustomer(fixture, 'user:7', 7, 'عميل سبعة', '+967700000007');
+  nodes.get('qs-body').value = 'مرحبًا';
+  await nodes.get('qs-preview-btn').onclick();
+  const html = nodes.get('qs-preview').innerHTML;
+  assert.match(html, /Firebase Cloud Messaging/);
+  assert.match(html, /معاينة فقط/);
+  assert.match(html, /وضع FCM = live مع allowLive = true/);
+  assert.match(html, /القناة في وضع المعاينة فقط/);
+  assert.doesNotMatch(html, /\[object Object\]/);
+  assert.ok(nodes.get('qs-send-btn').disabled, 'preview-only channel keeps live send disabled');
+  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0);
 });
 
 test('campaign, occasion and reminder tabs reuse the same customer and product pickers', async () => {

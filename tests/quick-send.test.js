@@ -166,6 +166,9 @@ test('single customer: preview resolves one real Laravel recipient without stori
   assert.equal(preview.eligibleCount, 1);
   assert.equal(preview.excludedCount, 0);
   assert.equal(preview.readiness.ready, true);
+  assert.equal(preview.audience.provenance.data_status, 'verified');
+  assert.equal(preview.audience.provenance.source_reference, 'crm.audience.query');
+  assert.equal(preview.readiness.blockers.includes('audience_data_unverified'), false);
   assert.equal(preview.sendAttempted, false);
   assert.equal(preview.storedAudience, false);
   assert.equal(preview.storedCampaign, false);
@@ -174,6 +177,19 @@ test('single customer: preview resolves one real Laravel recipient without stori
   assert.equal(f.whatsappCalls, 0);
   assertNoStoredAudienceOrCampaign(f);
   assert.equal(f.count('quick_sends'), 0, 'a preview alone is not an operation');
+});
+
+test('single guest by customer key resolves the real guest order row', async (t) => {
+  const f = await fixture(t);
+  const input = whatsappInput({ mode: 'single', customerKeys: ['guest:+967700000011'] });
+  const preview = await f.quickSend.preview(input, f.employeeId);
+  assert.equal(preview.eligibleCount, 1);
+  assert.equal(preview.eligible[0].customerKey, 'guest:+967700000011');
+  assert.equal(preview.eligible[0].isGuest, true);
+  assert.equal(preview.audience.provenance.data_status, 'verified');
+  assert.equal(f.audienceRequests[0].mode, 'specific');
+  assert.deepEqual(f.audienceRequests[0].customer_keys, ['guest:+967700000011']);
+  assert.equal(f.whatsappCalls, 0);
 });
 
 test('several customers selected manually: each one is sent once and logged with source references', async (t) => {
@@ -548,9 +564,23 @@ test('definite provider rejection fails only that recipient and the whole channe
   const input = { ...whatsappInput({ mode: 'single', customerIds: [7] }), channel: 'firebase', templateKey: undefined, message: { title: 'عرض', body: 'مرحبًا {{name}}' } };
   const preview = await g.quickSend.preview(input, g.employeeId);
   assert.ok(preview.readiness.blockers.includes('channel_preview_only'), 'FCM live is disabled: preview is not ready');
+  assert.equal(preview.channel.status, 'preview_only');
+  assert.equal(preview.channel.adapterStatus.requirements.find((item) => item.code === 'fcm_live_enabled').ok, false);
   await assert.rejects(g.quickSend.send({ ...input, confirm: true, approvalFingerprint: preview.previewHash }, g.employeeId), /غير جاهزة/);
   assert.equal(g.store.fcmSends.length, 0);
   assert.equal(g.count('quick_sends'), 0, 'a refused send writes no operation');
+
+  // A data-status acknowledgement cannot override a preview-only channel.
+  const acked = await g.quickSend.preview({ ...input, acknowledgeDataStatus: true }, g.employeeId);
+  assert.ok(acked.readiness.blockers.includes('channel_preview_only'));
+  await assert.rejects(g.quickSend.send({ ...input, acknowledgeDataStatus: true, confirm: true, approvalFingerprint: acked.previewHash }, g.employeeId), /غير جاهزة/);
+  assert.equal(g.store.fcmSends.length, 0);
+
+  g.fcmSender.liveEnabled = true;
+  const ready = await g.quickSend.preview(input, g.employeeId);
+  assert.equal(ready.channel.status, 'ready');
+  assert.equal(ready.channel.adapterStatus.requirements.find((item) => item.code === 'fcm_live_enabled').ok, true);
+  assert.equal(ready.readiness.blockers.includes('channel_preview_only'), false);
 });
 
 test('adapter crash during live send records failure without retry', async (t) => {

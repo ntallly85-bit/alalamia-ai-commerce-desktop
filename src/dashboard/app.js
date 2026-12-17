@@ -902,8 +902,38 @@ const MARKETING_STATUS_LABELS = {
   uncertain: 'غير مؤكدة', cancelled: 'ملغاة', dry_run: 'Dry Run'
 };
 
+const MARKETING_DATA_STATUS_PRIORITY = ['failed', 'unavailable', 'pending_confirmation', 'stale', 'unverified', 'estimated', 'verified'];
+const MARKETING_CHANNEL_STATUS_LABELS = { ready: 'مهيأة للإرسال', preview_only: 'معاينة فقط — لا إرسال حي', not_configured: 'غير مهيأة' };
+
+function marketingChannelLabel(channel) {
+  if (!channel) return '—';
+  if (typeof channel === 'string') return channel;
+  return channel.label || channel.code || '—';
+}
+
+function marketingChannelStatusLabel(status) {
+  const code = status && typeof status === 'object' ? status.status : status;
+  return MARKETING_CHANNEL_STATUS_LABELS[code] || code || 'غير معروفة';
+}
+
+function marketingDataStatus(value) {
+  if (typeof value === 'string') return value;
+  if (value && typeof value === 'object') {
+    for (const status of MARKETING_DATA_STATUS_PRIORITY) if (Number(value[status] || 0) > 0) return status;
+  }
+  return 'unverified';
+}
+
 function marketingChannelOptions() {
-  return marketingState.channels.map((channel) => `<option value="${esc(channel.code)}">${esc(channel.label)} — ${channel.status === 'ready' ? 'مهيأة' : channel.status === 'preview_only' ? 'معاينة فقط' : 'غير مهيأة'}</option>`).join('');
+  return marketingState.channels.map((channel) => `<option value="${esc(channel.code)}">${esc(channel.label)} — ${esc(marketingChannelStatusLabel(channel.status))}</option>`).join('');
+}
+
+function marketingChannelRequirementsHtml(channel) {
+  const details = channel?.adapterStatus || (channel?.status && typeof channel.status === 'object' ? channel.status : null);
+  const requirements = Array.isArray(channel?.requirements) ? channel.requirements : Array.isArray(details?.requirements) ? details.requirements : [];
+  const detail = channel?.detail || details?.detail;
+  if (!requirements.length && !detail) return '';
+  return `${requirements.length ? `<ul class="small muted" style="margin:6px 0 0;padding-inline-start:18px">${requirements.map((requirement) => `<li>${requirement.ok ? '✓' : '✗'} ${esc(requirement.label || requirement.code)}</li>`).join('')}</ul>` : ''}${detail ? `<div class="small muted">${esc(detail)}</div>` : ''}`;
 }
 
 function marketingAccountOptions(channelCode) {
@@ -962,7 +992,7 @@ function marketingAudienceHtml(audience) {
   const page = Number(pagination.page || 1);
   const pages = Number(pagination.pages || 1);
   return `<div class="note"><strong>${esc(audience.label)}</strong> · الإجمالي المطابق: ${esc(matching)} · مسجلون: ${esc(summary.registered ?? 0)} · ضيوف: ${esc(summary.guests ?? 0)} · مكرر: ${esc(summary.duplicates ?? 0)}<br>
-    <span class="small muted">${esc(audience.source || '')} · حالة البيانات: ${marketingStatusBadge(audience.provenance?.data_status || 'unverified')} · في الصفحة: ${esc(pageCount)} · صفحة ${esc(page)} من ${esc(pages)}${pagination.supported === false ? ' · المصدر لا يدعم الترقيم' : ''}</span></div>
+    <span class="small muted">${esc(audience.source || '')} · حالة البيانات: ${marketingDataStatusDetail(audience.summary?.dataStatus || audience.provenance?.data_status || 'unverified')} · في الصفحة: ${esc(pageCount)} · صفحة ${esc(page)} من ${esc(pages)}${pagination.supported === false ? ' · المصدر لا يدعم الترقيم' : ''}</span></div>
     ${pages > 1 ? `<div class="toolbar" style="margin-top:8px"><button class="btn sm" data-mkt-page="prev" ${page <= 1 ? 'disabled' : ''}>السابق</button><button class="btn sm" data-mkt-page="next" ${page >= pages ? 'disabled' : ''}>التالي</button></div>` : ''}
     <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>العميل</th><th>الهاتف</th><th>الطلبات</th><th>الإنفاق</th><th>آخر نشاط</th><th>القنوات</th></tr></thead><tbody>
     ${(audience.items || []).slice(0, 25).map((item) => `<tr><td>${esc(item.name || item.customerKey)}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(item.metrics?.ordersCount ?? 0)}</td><td>${money(item.metrics?.totalSpent)}</td><td>${fmt(item.metrics?.lastActivityAt)}</td><td>${['firebase', 'whatsapp', 'sms'].filter((code) => item.channels?.[code]).map((code) => esc(code)).join('، ') || '—'} · ${esc(item.provenance?.data_status || '—')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">لا عملاء مطابقون</td></tr>'}
@@ -986,16 +1016,21 @@ function bindAudiencePagination() {
 function marketingPreflightHtml(preflight) {
   if (!preflight) return '<div class="empty">لم يُشغّل ما قبل الإرسال بعد</div>';
   const blockers = preflight.readiness?.blockers || [];
-  return `<div class="note ${preflight.readiness?.ready ? '' : 'danger'}"><strong>${preflight.readiness?.ready ? 'جاهز للمراجعة' : 'غير جاهز'}</strong> · القناة: ${esc(preflight.channel?.label || preflight.channel || '')} · مؤهلون: ${esc(preflight.eligibleCount ?? 0)} · مستبعدون: ${esc(preflight.excludedCount ?? 0)}
-    ${blockers.length ? `<br><span class="small">المانع: ${esc(blockers.join('، '))}</span>` : ''}</div>
+  const channel = preflight.channel || {};
+  const excludedSample = Array.isArray(preflight.excludedSample) ? preflight.excludedSample : [];
+  return `<div class="note ${preflight.readiness?.ready ? '' : 'danger'}"><strong>${preflight.readiness?.ready ? 'جاهز للمراجعة' : 'غير جاهز'}</strong> · القناة: ${esc(marketingChannelLabel(channel))} · ${esc(marketingChannelStatusLabel(channel.status))} · مؤهلون: ${esc(preflight.eligibleCount ?? 0)} · مستبعدون: ${esc(preflight.excludedCount ?? 0)}
+    ${blockers.length ? `<br><span class="small">الموانع: ${esc(blockers.map(marketingReasonLabel).join('، '))}</span>` : ''}
+    ${marketingChannelRequirementsHtml(channel)}</div>
     <dl class="kv"><dt>الجمهور المطابق</dt><dd>${esc(preflight.audience?.matchingTotal ?? preflight.audience?.total ?? 0)} · في الصفحة ${esc(preflight.audience?.pageCount ?? preflight.audience?.total ?? 0)} (مسجلون ${esc(preflight.audience?.registered ?? 0)} · ضيوف ${esc(preflight.audience?.guests ?? 0)})</dd>
-    <dt>حالة البيانات</dt><dd>${marketingStatusBadge(preflight.audience?.provenance?.data_status || 'unverified')}</dd>
-    <dt>الاستبعادات</dt><dd>${esc(Object.entries(preflight.excluded || {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'لا يوجد')}</dd>
+    <dt>حالة البيانات</dt><dd>${marketingDataStatusDetail(preflight.audience?.dataStatus || preflight.audience?.provenance?.data_status || 'unverified')}</dd>
+    <dt>مصدر البيانات</dt><dd>${esc(preflight.audience?.source || '—')}${preflight.audience?.provenance?.source_reference ? ` · ${esc(preflight.audience.provenance.source_reference)}` : ''}</dd>
+    <dt>الاستبعادات</dt><dd>${esc(Object.entries(preflight.excluded || {}).map(([key, value]) => `${marketingReasonLabel(key)}: ${value}`).join(' · ') || 'لا يوجد')}</dd>
     <dt>الموافقات</dt><dd>${esc(Object.entries(preflight.consent || {}).map(([key, value]) => `${key}: ${value}`).join(' · '))}</dd>
     <dt>متغيرات مفقودة</dt><dd>${esc((preflight.preview?.missingVariables || []).join('، ') || 'لا يوجد')}</dd></dl>
     <div class="table-wrap"><table><thead><tr><th>المعاينة</th><th>المستلم</th><th>الحالة</th></tr></thead><tbody>
     ${(preflight.preview?.items || []).slice(0, 20).map((item) => `<tr><td class="dialogue-copy">${esc(item.content)}</td><td>${esc(item.name || item.customerKey)}</td><td>${item.eligible ? 'مؤهل' : 'مستبعد'}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا معاينات</td></tr>'}
-    </tbody></table></div>`;
+    </tbody></table></div>
+    ${excludedSample.length ? `<h4>المستبعدون وأسبابهم</h4><div class="table-wrap"><table><thead><tr><th>المستلم</th><th>سبب الاستبعاد</th><th>تفاصيل</th></tr></thead><tbody>${excludedSample.slice(0, 50).map((item) => `<tr><td>${esc(item.customerKey)}</td><td>${esc(marketingReasonLabel(item.reason))}</td><td>${esc((item.detail || '').split(',').map((reason) => marketingReasonLabel(reason.trim())).join('، ') || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
 }
 
 function marketingTaskHtml(task) {
@@ -1034,7 +1069,7 @@ function marketingAiPlanHtml(plan) {
     <div class="approval-title">خطة تسويق ذكية #${esc(plan.id)} · ${esc(MARKETING_AI_STATE_LABELS[state] || state)} · ${plan.mode === 'live' ? 'Live' : 'Dry Run'}</div>
     <dl class="kv">
       <dt>الهدف</dt><dd>${esc(plan.goal || plan.summary || '—')}</dd>
-      <dt>القناة</dt><dd>${esc(channel.label || channel.code || '—')} · ${esc(channel.status || '—')}</dd>
+      <dt>القناة</dt><dd>${esc(marketingChannelLabel(channel))} · ${esc(marketingChannelStatusLabel(channel.status))}</dd>
       <dt>الجمهور</dt><dd>${esc(audience.label || '—')} · مؤهل ${esc(audience.eligibleCount ?? 0)}</dd>
       <dt>المنتج</dt><dd>${esc(product?.name || '—')} ${product ? `· ${esc(product.priceLabel || product.price || '')} · مخزون ${esc(product.stock ?? '—')}` : ''}</dd>
       <dt>المحتوى</dt><dd class="dialogue-copy">${esc(content.body || content.text || '—')}</dd>
@@ -1083,7 +1118,16 @@ function marketingAiHtml() {
 
 function marketingStatusBadge(status) {
   const labels = { verified: 'مؤكد', confirmed: 'مؤكد', estimated: 'تقديري', unverified: 'غير متحقق', unavailable: 'غير متاح', stale: 'قديم', failed: 'فشل', pending_confirmation: 'بانتظار التأكيد' };
-  return `<span class="badge ${status === 'verified' || status === 'confirmed' ? 'ok' : status === 'failed' || status === 'unavailable' ? 'error' : ''}">${esc(labels[status] || status || '—')}</span>`;
+  const normalized = marketingDataStatus(status);
+  return `<span class="badge ${normalized === 'verified' || normalized === 'confirmed' ? 'ok' : normalized === 'failed' || normalized === 'unavailable' ? 'error' : ''}">${esc(labels[normalized] || normalized || '—')}</span>`;
+}
+
+function marketingDataStatusDetail(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return marketingStatusBadge(value || 'unverified');
+  const parts = Object.entries(value)
+    .filter(([, count]) => Number(count) > 0)
+    .map(([status, count]) => `${marketingStatusBadge(status)} ${esc(count)}`);
+  return parts.join(' · ') || marketingStatusBadge('unverified');
 }
 
 /* ---- shared customer/product pickers (quick send, campaigns, reminders) ---- */
@@ -1096,10 +1140,14 @@ const QUICK_STATUS_LABELS = { sending: 'جارٍ الإرسال', awaiting_chann
 const QUICK_RESULT_LABELS = { pending: 'لم تُرسل بعد', queued: 'في طابور الهاتف', accepted: 'قبله المزود — ليس وصولًا', sent: 'أرسله الهاتف', failed: 'فشل', uncertain: 'غير مؤكد', not_sent: 'لم يُرسل (مستبعد)', dry_run: 'Dry Run' };
 const QUICK_REASON_LABELS = {
   phone_invalid: 'هاتف غير صالح أو مفقود', opted_out: 'انسحب العميل من الاستلام', channel_not_available: 'القناة غير متاحة لهذا العميل',
-  channel_not_configured: 'القناة غير مهيأة', whatsapp_template_required: 'واتساب التسويقي يتطلب قالبًا معتمدًا', guest_not_fcm: 'الضيف غير مسجل في التطبيق',
+  channel_not_configured: 'القناة غير مهيأة', channel_preview_only: 'القناة في وضع المعاينة فقط؛ الإرسال الحي غير مفعّل',
+  no_eligible_recipients: 'لا يوجد مستلم مؤهل', whatsapp_template_required: 'واتساب التسويقي يتطلب قالبًا معتمدًا', guest_not_fcm: 'الضيف غير مسجل في التطبيق',
   fcm_target_missing: 'لا يوجد جهاز مسجل للعميل', fcm_ineligible: 'العميل غير مؤهل لإشعارات التطبيق', product_inactive: 'المنتج غير نشط',
   phone_not_allowed: 'الرقم غير مسموح به من مزود القناة',
   audience_truncated: 'الجمهور أكبر من الحد المسموح؛ ضيّق الشروط',
+  audience_data_unverified: 'بيانات الجمهور غير متحقق منها', audience_data_estimated: 'بيانات الجمهور تقديرية',
+  audience_data_stale: 'بيانات الجمهور قديمة', audience_data_unavailable: 'بيانات الجمهور غير متاحة',
+  audience_data_failed: 'فشل مصدر بيانات الجمهور', audience_data_pending_confirmation: 'بيانات الجمهور بانتظار التأكيد',
   whatsapp_template_mapping_required: 'اربط متغيرات قالب WhatsApp بقالب محفوظ مطابق قبل الإرسال',
   missing_variables: 'توجد متغيرات بلا قيم لبعض المستلمين',
   data_estimated: 'بيانات تقديرية', data_unverified: 'بيانات غير متحقق منها', data_stale: 'بيانات قديمة', data_unavailable: 'بيانات غير متاحة', data_pending_confirmation: 'بانتظار تأكيد البيانات'
@@ -1107,7 +1155,10 @@ const QUICK_REASON_LABELS = {
 
 function marketingReasonLabel(reason) {
   if (!reason) return '—';
-  return QUICK_REASON_LABELS[reason] || (String(reason).startsWith('data_') ? `حالة البيانات: ${String(reason).slice(5)}` : reason);
+  if (QUICK_REASON_LABELS[reason]) return QUICK_REASON_LABELS[reason];
+  if (String(reason).startsWith('audience_data_')) return `حالة بيانات الجمهور: ${String(reason).slice('audience_data_'.length)}`;
+  if (String(reason).startsWith('data_')) return `حالة البيانات: ${String(reason).slice(5)}`;
+  return String(reason);
 }
 
 function pickerItems(id) { return Array.isArray(marketingState.pickers[id]) ? marketingState.pickers[id] : []; }
@@ -1279,10 +1330,14 @@ function quickPreviewHtml(preview) {
   if (!preview) return '<div class="empty">لم تُشغَّل المعاينة بعد</div>';
   const blockers = preview.readiness?.blockers || [];
   const excludedEntries = Object.entries(preview.excluded || {});
-  return `<div class="note ${preview.readiness?.ready ? '' : 'danger'}"><strong>${preview.readiness?.ready ? 'جاهزة للإرسال بعد موافقتك' : 'غير جاهزة'}</strong> · القناة: ${esc(preview.channel)} · نوع الإرسال: ${preview.sendType === 'product' ? 'مرتبط بمنتج' : 'رسالة عامة'}${preview.product ? ` · المنتج: ${esc(preview.product.name)} (#${esc(preview.product.id)})` : ''}
+  const channel = preview.channel || {};
+  const dataStatus = preview.audience?.dataStatus || preview.audience?.provenance?.data_status || 'unverified';
+  const dataSource = preview.selection?.source || preview.audience?.provenance?.source_system || 'Laravel';
+  return `<div class="note ${preview.readiness?.ready ? '' : 'danger'}"><strong>${preview.readiness?.ready ? 'جاهزة للإرسال بعد موافقتك' : 'غير جاهزة'}</strong> · القناة: ${esc(marketingChannelLabel(channel))} · ${esc(marketingChannelStatusLabel(channel.status))} · نوع الإرسال: ${preview.sendType === 'product' ? 'مرتبط بمنتج' : 'رسالة عامة'}${preview.product ? ` · المنتج: ${esc(preview.product.name)} (#${esc(preview.product.id)})` : ''}
     ${preview.template ? ` · القالب: ${esc(preview.template.name)}` : ''}<br>
-    المستلمون المقبولون: <strong>${esc(preview.eligibleCount)}</strong> · المستبعدون: <strong>${esc(preview.excludedCount)}</strong> · طريقة الاختيار: ${esc(preview.selection?.label || '')} · المصدر: ${esc(preview.selection?.source || 'Laravel')} · حالة البيانات: ${marketingStatusBadge(preview.audience?.dataStatus || 'unverified')}
+    المستلمون المقبولون: <strong>${esc(preview.eligibleCount)}</strong> · المستبعدون: <strong>${esc(preview.excludedCount)}</strong> · طريقة الاختيار: ${esc(preview.selection?.label || '')} · المصدر: ${esc(dataSource)} · حالة البيانات: ${marketingDataStatusDetail(dataStatus)}
     ${blockers.length ? `<br><span class="small">الموانع: ${esc(blockers.map(marketingReasonLabel).join('، '))}</span>` : ''}
+    ${marketingChannelRequirementsHtml(channel)}
     ${preview.audience?.rulesAppliedLocally ? '<br><span class="small muted">شروط AND/OR طُبّقت محليًا على صفوف Laravel.</span>' : ''}
     ${preview.readiness?.requiresDataAcknowledgement ? `<div class="note danger" style="margin-top:8px">بيانات المصدر غير متحقق منها (${esc((preview.readiness.dataStatusBlockers || []).map(marketingReasonLabel).join('، '))})، لذلك استُبعد كل المستلمين. أقرّ أدناه لإعادة المعاينة مع اعتبارهم مؤهلين، ويُسجل الإقرار مع العملية.
       <label class="check" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="qs-data-ack"> أقرّ بالإرسال رغم أن بيانات المصدر غير متحقق منها، وأتحمل مسؤولية الإرسال إلى هذه المستلمين.</label></div>` : ''}
@@ -1292,7 +1347,7 @@ function quickPreviewHtml(preview) {
     <dl class="kv"><dt>أسباب الاستبعاد</dt><dd>${esc(excludedEntries.map(([key, value]) => `${marketingReasonLabel(key)}: ${value}`).join(' · ') || 'لا يوجد')}</dd>
     <dt>متغيرات مفقودة</dt><dd>${esc((preview.preview?.missingVariables || []).join('، ') || 'لا يوجد')}</dd></dl>
     ${(preview.preview?.items || []).length ? `<h4>معاينة الرسالة بعد الاستبدال</h4><div class="table-wrap"><table><thead><tr><th>النص</th><th>معاملات القالب</th><th>المستلم</th></tr></thead><tbody>${preview.preview.items.slice(0, 10).map((item) => `<tr><td class="dialogue-copy">${esc(item.content)}</td><td class="small">${esc((item.templateComponents || []).flatMap((component) => (component.parameters || []).map((parameter) => parameter.text)).join(' · ') || '—')}</td><td>${esc(item.name || item.customerKey)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    ${(preview.excludedItems || []).length ? `<h4>المستبعدون وأسبابهم</h4><div class="table-wrap"><table><thead><tr><th>المستلم</th><th>الهاتف</th><th>سبب الاستبعاد</th></tr></thead><tbody>${preview.excludedItems.slice(0, 50).map((item) => `<tr><td>${esc(item.name || item.customerKey)}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(marketingReasonLabel(item.reason))}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${(preview.excludedItems || []).length ? `<h4>المستبعدون وأسبابهم</h4><div class="table-wrap"><table><thead><tr><th>المستلم</th><th>الهاتف</th><th>سبب الاستبعاد</th><th>تفاصيل</th></tr></thead><tbody>${preview.excludedItems.slice(0, 50).map((item) => `<tr><td>${esc(item.name || item.customerKey)}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(marketingReasonLabel(item.reason))}</td><td>${esc((item.detail || '').split(',').map((reason) => marketingReasonLabel(reason.trim())).join('، ') || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <label class="check" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="qs-approve"> وافقت على المعاينة النهائية: إرسال هذه الرسالة ${preview.mode === 'live' ? 'فعليًا الآن' : 'كـ Dry Run'} إلى ${esc(preview.eligibleCount)} مستلمًا فقط، دون المستبعدين.</label>
     <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="qs-send-btn" ${preview.mode === 'live' && (!preview.readiness?.ready || preview.readiness?.requiresDataAcknowledgement) ? 'disabled' : ''}>إرسال فوري الآن (${esc(preview.eligibleCount)})</button></div>`;
 }
@@ -1572,7 +1627,7 @@ function marketingOpsHtml() {
   const scheduleNote = '<div class="note">الجدولة التلقائية تعمل داخل مشروع Laravel على السيرفر: لقطة مخزون كل ساعة، ومزامنة التقويم يوميًا 03:00. تستمر حتى لو كانت نافذة Desktop مغلقة، ويمكن دائمًا تشغيل لقطة يدوية من الزر أدناه.</div>';
   const notifyChannels = [...marketingState.channels].sort((a, b) => (a.status === 'ready' ? 0 : 1) - (b.status === 'ready' ? 0 : 1));
   const defaultNotifyChannel = notifyChannels.find((channel) => channel.status === 'ready')?.code || notifyChannels[0]?.code || '';
-  const notifyChannelOptions = notifyChannels.map((channel) => `<option value="${esc(channel.code)}" ${channel.code === defaultNotifyChannel ? 'selected' : ''}>${esc(channel.label)} — ${channel.status === 'ready' ? 'مهيأة' : channel.status === 'preview_only' ? 'معاينة فقط' : 'غير مهيأة'}</option>`).join('');
+  const notifyChannelOptions = notifyChannels.map((channel) => `<option value="${esc(channel.code)}" ${channel.code === defaultNotifyChannel ? 'selected' : ''}>${esc(channel.label)} — ${esc(marketingChannelStatusLabel(channel.status))}</option>`).join('');
   const notifyAccountOptions = marketingAccountOptions(defaultNotifyChannel);
   const movementRows = movements.slice(0, 100).map((row) => `<tr><td>${esc(row.product_id)}</td><td>${esc(row.variant || '—')}</td><td>${esc(row.quantity_before ?? '—')}</td><td>${esc(row.quantity_after ?? '—')}</td><td>${esc(row.quantity_delta ?? 0)}</td><td>${esc(row.movement_type)}</td><td>${esc(fmt(row.occurred_at))}</td></tr>`).join('');
   const backRows = backInStock.slice(0, 100).map((row) => `<tr><td>${esc(row.product_id)}</td><td>${esc(row.variant || '—')}</td><td>${esc(row.quantity_before ?? '—')}</td><td>${esc(row.quantity_after ?? '—')}</td><td>${esc(fmt(row.occurred_at))}</td></tr>`).join('');
@@ -1694,7 +1749,7 @@ async function renderMarketing() {
     };
   }
   const tabs = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير', audience: 'الجمهور والمجموعات', reminders: 'التذكيرات', events: 'المناسبات والمصادر', calendar: 'التقويم', templates: 'القوالب', ops: 'المخزون والتقويم الرسمي', ai: 'الذكاء التسويقي', tasks: 'سجل التنفيذ' };
-  const channelCards = marketingState.channels.map((channel) => `<div class="card stat"><div><div class="num">${channel.status === 'ready' ? '✓' : '!'}</div><div class="lbl">${esc(channel.label)}<br><span class="small muted">${esc(channel.status)}</span></div></div><div class="ico">${channel.code === 'firebase' ? '🔔' : channel.code === 'whatsapp' ? '💬' : '📩'}</div></div>`).join('');
+  const channelCards = marketingState.channels.map((channel) => `<div class="card stat"><div><div class="num">${channel.status === 'ready' ? '✓' : '!'}</div><div class="lbl">${esc(channel.label)}<br><span class="small muted">${esc(marketingChannelStatusLabel(channel.status))}</span>${marketingChannelRequirementsHtml(channel)}</div></div><div class="ico">${channel.code === 'firebase' ? '🔔' : channel.code === 'whatsapp' ? '💬' : '📩'}</div></div>`).join('');
   const showBuilder = marketingTab === 'audience';
   const showTasks = marketingTab === 'tasks';
   const showReminders = marketingTab === 'reminders';
