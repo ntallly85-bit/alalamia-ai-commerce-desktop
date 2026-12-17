@@ -46,7 +46,7 @@ const LOG_LEVELS = ['debug', 'info', 'warn', 'error'];
 
 const API_VERSION = 'v1';
 const APP_NAME = 'Alalamia AI Commerce System';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.2.0';
 
 module.exports = {
   ROLES,
