@@ -68,7 +68,7 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
     ]);
     const id = db.lastId();
     for (const recipient of eligible) {
-      db.run('INSERT INTO marketing_recipients (task_id, customer_key, status, created_at, updated_at) VALUES (?,?,?,?,?)', [id, recipient.customerKey, 'pending', at, at]);
+      db.run('INSERT INTO marketing_recipients (task_id, customer_key, phone, name, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?)', [id, recipient.customerKey, recipient.phone || null, recipient.name || null, 'pending', at, at]);
     }
     audit(id, 'task.created', employeeId, { serviceType, channel, mode, snapshotId: Number(snapshotId), preflightId: Number(preflightData.id) });
     logs?.info('marketing_tasks', 'إنشاء مهمة تسويق مركزية', { taskId: id, serviceType, channel, mode, recipients: eligible.length });
@@ -153,7 +153,13 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
     const adapterStatus = adapter.status(task.accountId);
     if (task.mode === 'live' && adapterStatus.status !== 'ready') throw Object.assign(badRequest(`القناة غير مهيأة: ${adapterStatus.errors.join('، ')}`), { retryable: false, sendAttempted: false });
 
-    const pending = task.recipients.filter((item) => item.status === 'pending');
+    const snapshot = loadSnapshotAudience(task.snapshotId);
+    const snapshotByKey = new Map((snapshot.items || []).map((item) => [item.customerKey, item]));
+    const pending = task.recipients.filter((item) => item.status === 'pending').map((item) => ({
+      ...item,
+      phone: item.phone || snapshotByKey.get(item.customerKey)?.phone || null,
+      name: item.name || snapshotByKey.get(item.customerKey)?.name || null
+    }));
     if (task.mode !== 'live') {
       for (const recipient of pending) updateRecipient(task.id, recipient.customerKey, { status: 'dry_run', providerStatus: 'not_sent' });
       const result = { mode: task.mode, sendAttempted: false, provider: null, results: pending.map((item) => ({ customerKey: item.customerKey, status: 'dry_run' })) };
@@ -188,25 +194,31 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
     }
     const results = Array.isArray(response?.results) ? response.results : [];
     for (const result of results) {
-      const status = result.status === 'sent' || result.status === 'accepted' ? 'sent' : result.status === 'uncertain' ? 'uncertain' : 'failed';
+      const status = result.status === 'sent' || result.status === 'accepted' ? 'sent' : result.status === 'queued' ? 'queued' : result.status === 'uncertain' ? 'uncertain' : 'failed';
       updateRecipient(task.id, result.customerKey, {
         status,
         providerMessageId: result.providerMessageId || null,
         providerStatus: result.providerStatus || null,
-        error: result.error || null
+        error: result.error || null,
+        providerResponse: result.commandId ? JSON.stringify({ commandId: result.commandId, deviceId: result.deviceId || null, deviceName: result.deviceName || null }) : undefined
       });
     }
+    const queued = results.filter((item) => item.status === 'queued').length;
     const uncertain = results.some((item) => item.status === 'uncertain');
     const sent = results.filter((item) => item.status === 'sent' || item.status === 'accepted').length;
-    const status = uncertain ? 'uncertain' : sent === pending.length ? 'completed' : sent > 0 ? 'partially_succeeded' : 'failed';
-    const result = { mode: 'live', sendAttempted: true, provider: response?.provider || null, providerMessageId: response?.providerMessageId || null, providerStatus: response?.providerStatus || 'unknown', delivered: false, sent, failed: pending.length - sent, results };
+    const status = queued > 0 ? 'running' : uncertain ? 'uncertain' : sent === pending.length ? 'completed' : sent > 0 ? 'partially_succeeded' : 'failed';
+    const result = { mode: 'live', sendAttempted: true, provider: response?.provider || null, providerMessageId: response?.providerMessageId || null, providerStatus: response?.providerStatus || 'unknown', delivered: false, sent, queued, failed: pending.length - sent - queued, uncertain: results.filter((item) => item.status === 'uncertain').length, results };
     finish(task.id, status, result);
+    if (status === 'running') enqueueSmsReconcile(task.id);
     if (uncertain) return { status: 'uncertain', uncertain: true, result };
+    if (queued > 0) return { status: 'succeeded', result };
     return { status: status === 'completed' ? 'succeeded' : status === 'partially_succeeded' ? 'partially_succeeded' : 'failed', result };
   }
 
   function cancel(id, employeeId) {
     const task = get(id);
+    const adapter = adapters.get(task.channel);
+    if (typeof adapter.cancelTask === 'function') adapter.cancelTask(task.id);
     if (['completed', 'cancelled'].includes(task.status)) throw badRequest('المهمة منتهية أو ملغاة');
     if (task.execution_job_id) {
       try { execution.cancel(task.execution_job_id); } catch { /* terminal job */ }
@@ -223,7 +235,7 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
   function retry(id, employeeId) {
     const task = get(id);
     if (task.status !== 'failed') throw badRequest('إعادة المحاولة مسموحة للمهام الفاشلة فقط');
-    db.run("UPDATE marketing_recipients SET status='pending', error=NULL, updated_at=? WHERE task_id=? AND status='failed'", [now(), task.id]);
+    db.run("UPDATE marketing_recipients SET status='pending', error=NULL, provider_response=NULL, updated_at=? WHERE task_id=? AND status='failed'", [now(), task.id]);
     const job = execution.enqueue('marketing.send', { taskId: task.id, mode: task.mode }, { idempotencyKey: `marketing:task:${task.id}:retry:${Date.now()}` });
     db.run("UPDATE marketing_tasks SET status='queued', execution_job_id=?, updated_at=? WHERE id=?", [job.id, now(), task.id]);
     audit(task.id, 'task.retried', employeeId, { jobId: job.id });
@@ -239,15 +251,57 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
   function updateRecipient(taskId, customerKey, patch) {
     const current = db.get('SELECT * FROM marketing_recipients WHERE task_id=? AND customer_key=?', [taskId, customerKey]);
     if (!current) return;
-    db.run('UPDATE marketing_recipients SET status=?, provider_message_id=?, provider_status=?, error=?, attempts=attempts+1, sent_at=?, delivered_at=NULL, read_at=NULL, updated_at=? WHERE id=?', [
+    db.run('UPDATE marketing_recipients SET status=?, provider_message_id=?, provider_status=?, error=?, provider_response=?, attempts=attempts+1, sent_at=?, delivered_at=NULL, read_at=NULL, updated_at=? WHERE id=?', [
       patch.status ?? current.status,
       patch.providerMessageId ?? current.provider_message_id,
       patch.providerStatus ?? current.provider_status,
       patch.error ?? current.error,
+      patch.providerResponse ?? current.provider_response,
       patch.status === 'sent' ? now() : current.sent_at,
       now(),
       current.id
     ]);
+  }
+
+  function enqueueSmsReconcile(taskId, delayMs = 45000) {
+    if (!execution) return null;
+    const runAt = new Date(Date.now() + delayMs).toISOString();
+    return execution.enqueue('marketing.sms.reconcile', { taskId: Number(taskId) }, {
+      runAt,
+      idempotencyKey: `marketing:sms:reconcile:${Number(taskId)}:${Math.floor(Date.now() / delayMs)}`
+    });
+  }
+
+  async function reconcileSms(taskId) {
+    const task = get(taskId);
+    if (task.status === 'cancelled') return { status: 'cancelled' };
+    if (task.status !== 'running') return { status: 'not_running', taskStatus: task.status };
+    const adapter = adapters.get(task.channel);
+    if (typeof adapter.reconcile !== 'function') return { status: 'unsupported' };
+    const results = await adapter.reconcile(task);
+    for (const result of results) {
+      updateRecipient(task.id, result.customerKey, {
+        status: result.status === 'sent' ? 'sent' : result.status === 'queued' ? 'queued' : result.status === 'uncertain' ? 'uncertain' : 'failed',
+        providerMessageId: result.providerMessageId || null,
+        providerStatus: result.providerStatus || null,
+        error: result.error || null,
+        providerResponse: result.commandId ? JSON.stringify({ commandId: result.commandId, deviceId: result.deviceId || null }) : undefined
+      });
+    }
+    const recipients = db.all('SELECT * FROM marketing_recipients WHERE task_id=?', [task.id]);
+    const sent = recipients.filter((item) => item.status === 'sent').length;
+    const queued = recipients.filter((item) => item.status === 'queued').length;
+    const uncertain = recipients.filter((item) => item.status === 'uncertain').length;
+    const failed = recipients.filter((item) => item.status === 'failed').length;
+    const result = { mode: 'live', sendAttempted: true, provider: 'android_sms', sent, queued, failed, uncertain, delivered: false, reconciledAt: now(), results };
+    if (queued > 0) {
+      db.run('UPDATE marketing_tasks SET result_json=?, updated_at=? WHERE id=?', [JSON.stringify(result), now(), task.id]);
+      enqueueSmsReconcile(task.id);
+      return { status: 'running', result };
+    }
+    const status = uncertain > 0 ? 'uncertain' : sent === recipients.length ? 'completed' : sent > 0 ? 'partially_succeeded' : 'failed';
+    finish(task.id, status, result);
+    return { status: status === 'completed' ? 'succeeded' : status === 'partially_succeeded' ? 'partially_succeeded' : status };
   }
 
   function loadSnapshotAudience(snapshotId) {
@@ -312,9 +366,12 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
       }),
       recipients: recipients.map((recipient) => ({
         customerKey: recipient.customer_key,
+        phone: recipient.phone || null,
+        name: recipient.name || null,
         status: recipient.status,
         providerMessageId: recipient.provider_message_id,
         providerStatus: recipient.provider_status,
+        providerResponse: parseJson(recipient.provider_response, null),
         error: recipient.error,
         attempts: Number(recipient.attempts) || 0,
         sentAt: recipient.sent_at,
@@ -334,7 +391,7 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
     return db.all('SELECT * FROM marketing_audit WHERE task_id=? ORDER BY id DESC LIMIT ?', [Number(taskId), Math.min(200, Math.max(1, Number(limit) || 100))]).map((row) => ({ ...row, details: parseJson(row.details_json) }));
   }
 
-  return { create, get, list, approve, confirmLive, schedule, enqueue, execute, cancel, retry, auditList, SERVICE_TYPES, MODES };
+  return { create, get, list, approve, confirmLive, schedule, enqueue, execute, reconcileSms, cancel, retry, auditList, SERVICE_TYPES, MODES };
 }
 
 module.exports = { createMarketingTasksService, SERVICE_TYPES, MODES };

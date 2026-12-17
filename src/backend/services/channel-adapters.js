@@ -15,6 +15,14 @@ function safeError(error) {
   return String(error?.message || error || 'خطأ غير معروف').slice(0, 300);
 }
 
+function safeJson(value) {
+  try { return JSON.parse(value); } catch { return null; }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 class FirebaseAdapter {
   constructor({ store, fcmSender, logs }) {
     this.code = 'firebase';
@@ -216,97 +224,201 @@ class WhatsAppAdapter {
 }
 
 class SmsAdapter {
-  constructor({ channels, logs, fetchImpl = global.fetch }) {
+  constructor({ channels, db, logs, getCapabilities }) {
     this.code = 'sms';
-    this.label = CHANNEL_CODES.sms;
+    this.label = 'SMS عبر هواتف Android';
     this.channels = channels;
+    this.db = db;
     this.logs = logs;
-    this.fetchImpl = fetchImpl;
+    this.getCapabilities = getCapabilities;
+    this.cursor = 0;
+  }
+
+  waitMilliseconds() {
+    const seconds = this.channels?.listChannels?.().find((channel) => channel.type === 'sms')?.config?.waitSeconds;
+    return Math.min(60000, Math.max(3000, (Number(seconds) || 5) * 1000));
+  }
+
+  devices() {
+    if (!this.db) return [];
+    return this.db.all("SELECT id, device_name, status, approval_status, last_seen_at FROM android_devices WHERE status='active' AND approval_status='approved' ORDER BY id ASC");
   }
 
   accounts() {
-    return this.channels.listChannels()
-      .filter((channel) => channel.type === 'sms')
-      .map((channel) => ({
-        id: channel.id,
-        name: channel.name,
-        provider: channel.config?.provider || null,
-        senderId: channel.config?.senderId || null,
-        configured: Boolean(channel.config?.provider && channel.config?.endpoint && channel.config?.apiKey && channel.config?.senderId),
-        status: channel.status
-      }));
+    const configuredDevice = this.channels?.listChannels?.().find((channel) => channel.type === 'sms')?.config?.deviceId;
+    return this.devices().map((device) => ({
+      id: device.id,
+      name: device.device_name,
+      status: device.status,
+      connected: Boolean(device.last_seen_at && Date.now() - Date.parse(device.last_seen_at) <= 5 * 60 * 1000),
+      lastSeenAt: device.last_seen_at || null,
+      configured: device.status === 'active' && device.approval_status === 'approved',
+      default: configuredDevice ? Number(configuredDevice) === Number(device.id) : false
+    }));
   }
 
   status(accountId = null) {
-    const accounts = this.accounts();
-    const selected = accountId ? accounts.find((account) => Number(account.id) === Number(accountId)) : accounts.find((account) => account.configured && account.status === 'active');
+    const devices = this.accounts();
+    const selected = accountId ? devices.find((device) => Number(device.id) === Number(accountId)) : devices[0];
     const configured = Boolean(selected?.configured);
     return {
       code: this.code,
       label: this.label,
       configured,
       status: configured ? 'ready' : 'not_configured',
-      errors: configured ? [] : ['sms_provider_not_configured'],
-      capabilities: ['generic_http_provider'],
-      accounts
+      errors: configured ? [] : ['android_sms_device_not_available'],
+      capabilities: ['android_sms', 'multipart_sms', 'device_result_reconciliation'],
+      accounts: devices,
+      detail: configured
+        ? `${devices.length} هاتف أندرويد نشط ومعتمد؛ ${devices.filter((device) => device.connected).length} متصل حديثًا`
+        : 'لا يوجد هاتف أندرويد نشط ومعتمد. اعتمد جهازًا وامنحه صلاحية إرسال SMS.'
     };
   }
 
   validate(message, accountId = null) {
     const status = this.status(accountId);
-    if (!status.configured) return { ok: false, errors: ['sms_provider_not_configured'] };
-    return { ok: true, message: { body: cleanText(message?.body, 'نص SMS', 1600) } };
+    if (!status.configured) return { ok: false, errors: ['android_sms_device_not_available'] };
+    return { ok: true, message: { body: cleanText(message?.body, 'نص SMS', 1000) } };
   }
 
-  async sendTest({ recipient, message, confirmTest, accountId }) {
+  capabilities() {
+    const capabilities = this.getCapabilities?.();
+    if (!capabilities || typeof capabilities.dispatch !== 'function') throw Object.assign(badRequest('خدمة أوامر الهاتف غير متاحة'), { retryable: false });
+    return capabilities;
+  }
+
+  selectDevice(accountId = null) {
+    const devices = this.devices();
+    if (!devices.length) throw Object.assign(badRequest('لا يوجد هاتف أندرويد نشط ومعتمد لإرسال SMS'), { retryable: false });
+    if (accountId) {
+      const selected = devices.find((device) => Number(device.id) === Number(accountId));
+      if (!selected) throw Object.assign(badRequest('هاتف SMS المحدد غير نشط أو غير معتمد'), { retryable: false });
+      return selected;
+    }
+    const preferred = this.channels?.listChannels?.().find((channel) => channel.type === 'sms')?.config?.deviceId;
+    const preferredDevice = preferred ? devices.find((device) => Number(device.id) === Number(preferred)) : null;
+    if (preferredDevice) return preferredDevice;
+    return devices[this.cursor++ % devices.length];
+  }
+
+  normalizePhone(phone) {
+    const value = String(phone || '').trim().replace(/[^\d+]/g, '');
+    if (!/^\+?\d{6,15}$/.test(value)) throw Object.assign(badRequest('رقم الهاتف غير صالح لإرسال SMS'), { retryable: false });
+    return value;
+  }
+
+  dispatchOne({ recipient, message, accountId, approvedBy, liveConfirmedBy }) {
+    const device = this.selectDevice(accountId);
+    const command = this.capabilities().dispatch({
+      capability: 'device.send_sms',
+      params: { to: this.normalizePhone(recipient.phone), text: String(message.body || '').slice(0, 1000) },
+      deviceId: device.id,
+      employeeId: approvedBy || null,
+      approvedBy: liveConfirmedBy || approvedBy || null
+    });
+    return {
+      customerKey: recipient.customerKey,
+      commandId: command.commandId,
+      deviceId: device.id,
+      deviceName: device.device_name,
+      status: 'queued',
+      providerStatus: 'queued'
+    };
+  }
+
+  mapCommand(command) {
+    if (!command) return { status: 'failed', error: 'android_command_not_found' };
+    const data = command.result?.data || {};
+    if (command.status === 'succeeded') return { status: 'sent', providerMessageId: data.messageId || null, providerStatus: data.delivery || 'dispatched' };
+    if (command.status === 'failed') {
+      const mayHaveSent = command.result?.error?.mayHaveSent === true || /TIMEOUT|mayHaveSent/i.test(String(command.error || ''));
+      return { status: mayHaveSent ? 'uncertain' : 'failed', error: command.error || 'فشل إرسال SMS على الهاتف' };
+    }
+    if (['expired', 'cancelled', 'rejected'].includes(command.status)) return { status: 'failed', error: command.error || `أمر الهاتف ${command.status}` };
+    return { status: 'queued', providerStatus: command.status };
+  }
+
+  async pollOne(item) {
+    if (!item.commandId) return { ...item, status: 'failed', error: 'android_command_id_missing' };
+    return { ...item, ...this.mapCommand(this.capabilities().getCommand(item.commandId)) };
+  }
+
+  async sendTest({ recipient, message, confirmTest, accountId, employeeId }) {
     if (confirmTest !== true) throw badRequest('إرسال اختبار SMS يتطلب تأكيدًا صريحًا');
     if (!recipient?.phone) throw badRequest('رقم المسؤول غير مسجل لإرسال الاختبار');
-    return this.sendOne({ phone: recipient.phone, message, accountId });
+    const item = this.dispatchOne({ recipient, message, accountId, approvedBy: employeeId, liveConfirmedBy: employeeId });
+    const deadline = Date.now() + Math.max(25000, this.waitMilliseconds());
+    let current = item;
+    while (Date.now() < deadline && current.status === 'queued') {
+      await sleep(1000);
+      current = await this.pollOne(item);
+    }
+    return { ...current, provider: 'android_sms' };
   }
 
-  async sendBatch({ recipients, message, accountId }) {
+  async sendBatch({ recipients, message, accountId, task }) {
     const results = [];
     for (const recipient of recipients) {
       try {
-        const result = await this.sendOne({ phone: recipient.phone, message, accountId });
-        results.push({ customerKey: recipient.customerKey, status: 'sent', providerMessageId: result.providerMessageId || null, providerStatus: 'accepted' });
+        results.push(this.dispatchOne({ recipient, message, accountId, approvedBy: task?.approvedBy, liveConfirmedBy: task?.liveConfirmedBy }));
       } catch (error) {
         results.push({ customerKey: recipient.customerKey, status: error.uncertain ? 'uncertain' : 'failed', error: safeError(error) });
       }
     }
-    return { sent: results.some((item) => item.status === 'sent'), provider: 'sms_generic_http', results };
+    const deadline = Date.now() + this.waitMilliseconds();
+    while (Date.now() < deadline && results.some((item) => item.status === 'queued')) {
+      await sleep(1000);
+      for (let index = 0; index < results.length; index += 1) {
+        if (results[index].status !== 'queued') continue;
+        results[index] = await this.pollOne(results[index]);
+      }
+    }
+    return {
+      sent: results.some((item) => item.status === 'sent'),
+      provider: 'android_sms',
+      results: results.map((item) => ({
+        customerKey: item.customerKey,
+        status: item.status,
+        commandId: item.commandId || null,
+        deviceId: item.deviceId || null,
+        deviceName: item.deviceName || null,
+        providerMessageId: item.providerMessageId || null,
+        providerStatus: item.providerStatus || null,
+        error: item.error || null
+      }))
+    };
   }
 
-  async sendOne({ phone, message, accountId }) {
-    const channel = this.channels.listChannels().find((item) => item.type === 'sms' && (!accountId || Number(item.id) === Number(accountId)));
-    if (!channel) throw Object.assign(badRequest('مزود SMS غير مهيأ'), { retryable: false });
-    const cfg = channel.config || {};
-    if (!cfg.provider || !cfg.endpoint || !cfg.apiKey || !cfg.senderId) throw Object.assign(badRequest('مزود SMS غير مهيأ؛ حدد المزود وبياناته أولًا'), { retryable: false });
-    let response;
-    try {
-      response = await this.fetchImpl(cfg.endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-        body: JSON.stringify({ to: String(phone).replace(/[^0-9]/g, ''), message: String(message?.body || '').slice(0, 1600), sender: cfg.senderId }),
-        signal: AbortSignal.timeout(15000)
-      });
-    } catch (error) {
-      throw Object.assign(new Error('نتيجة SMS غير مؤكدة؛ لا تعد الإرسال تلقائيًا'), { uncertain: true, retryable: false, cause: error });
+  async reconcile(task) {
+    const rows = this.db.all("SELECT * FROM marketing_recipients WHERE task_id=? AND status='queued' ORDER BY id", [Number(task.id)]);
+    const results = [];
+    for (const row of rows) {
+      const response = safeJson(row.provider_response) || {};
+      if (!response.commandId) {
+        results.push({ customerKey: row.customer_key, status: 'failed', error: 'android_command_id_missing' });
+        continue;
+      }
+      const mapped = this.mapCommand(this.capabilities().getCommand(response.commandId));
+      results.push({ customerKey: row.customer_key, commandId: response.commandId, deviceId: response.deviceId || null, ...mapped });
     }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const definite = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429;
-      throw Object.assign(new Error(definite ? 'رفض مزود SMS الرسالة' : 'نتيجة SMS غير مؤكدة'), { uncertain: !definite, retryable: false, status: response.status });
+    return results;
+  }
+
+  cancelTask(taskId) {
+    const rows = this.db.all("SELECT * FROM marketing_recipients WHERE task_id=? AND status='queued'", [Number(taskId)]);
+    for (const row of rows) {
+      const response = safeJson(row.provider_response) || {};
+      if (!response.commandId) continue;
+      try { this.capabilities().cancelCommand(response.commandId, null); } catch { /* terminal */ }
     }
-    return { provider: cfg.provider, providerMessageId: data?.id || data?.message_id || null, providerStatus: 'accepted' };
   }
 }
 
-function createChannelAdapterRegistry({ channels, store, fcmSender, logs, fetchImpl } = {}) {
+function createChannelAdapterRegistry({ channels, store, fcmSender, logs, fetchImpl, db, getCapabilities } = {}) {
   const adapters = new Map([
     ['firebase', new FirebaseAdapter({ store, fcmSender, logs })],
     ['whatsapp', new WhatsAppAdapter({ channels, logs, fetchImpl })],
-    ['sms', new SmsAdapter({ channels, logs, fetchImpl })]
+    ['sms', new SmsAdapter({ channels, db, logs, getCapabilities })]
   ]);
   function get(code) {
     const adapter = adapters.get(String(code || ''));

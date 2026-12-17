@@ -746,8 +746,14 @@ const MIGRATIONS = [
       FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE SET NULL
     );
     CREATE INDEX IF NOT EXISTS idx_marketing_audit_task ON marketing_audit(task_id, id);
+  ` },
+  { version: 24, name: 'marketing-android-sms-command-links', sql: `
+    ALTER TABLE marketing_recipients ADD COLUMN provider_response TEXT;
+  ` },
+  { version: 25, name: 'marketing-recipient-contact-fields', sql: `
+    ALTER TABLE marketing_recipients ADD COLUMN phone TEXT;
+    ALTER TABLE marketing_recipients ADD COLUMN name TEXT;
   ` }
-
 ];
 
 class Database {
