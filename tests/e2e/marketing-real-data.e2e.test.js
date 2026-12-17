@@ -26,6 +26,9 @@ test('browser: marketing real-data tabs render without invented content or page 
   await page.locator('[data-view="marketing"]').click();
 
   const tabs = [
+    ['quick', '#qs-recipient-mode'],
+    ['campaign', '#mktCampaignProduct-product-search'],
+    ['occasion', '#mkt-service'],
     ['audience', '#mkt-audience-preview'],
     ['reminders', '#mkt-reminder-save'],
     ['events', '#mkt-source-save'],
@@ -38,6 +41,14 @@ test('browser: marketing real-data tabs render without invented content or page 
     await page.locator(`[data-mkt-tab="${tab}"]`).click();
     await page.locator(selector).first().waitFor();
   }
+  // Quick send: every recipient mode renders with the shared pickers, without page errors.
+  await page.locator('[data-mkt-tab="quick"]').click();
+  for (const mode of ['selected', 'group', 'segment', 'product_buyers', 'single']) {
+    await page.locator('#qs-recipient-mode').selectOption(mode);
+  }
+  await page.locator('#qs-search').waitFor();
+  await page.locator('#qs-product-link').selectOption('product');
+  await page.locator('#qs-product-search').waitFor();
   assert.deepEqual(errors, []);
   assert.equal(await page.locator('#content').getByText('لا توجد تواريخ مضمّنة').count(), 0);
 });

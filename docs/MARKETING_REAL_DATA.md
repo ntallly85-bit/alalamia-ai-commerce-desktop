@@ -30,6 +30,22 @@ Laravel (قراءة حقيقية)
   → نتيجة كل مستلم (sent/failed/uncertain)
 ```
 
+## الإرسال السريع
+
+```text
+Laravel (قراءة حقيقية وقت الإرسال)
+  → حل المجموعة/الشريحة إلى مستلمين فعليين (دون حفظ نسخة)
+  → preflight في الذاكرة (persist=false: لا snapshot ولا تقرير دائم)
+  → معاينة + استبعادات + موافقة صريحة (approvalFingerprint)
+  → quick_sends (سجل تشغيلي + مفتاح idempotency)
+  → channel adapter مباشرة (بلا marketing_task وبلا محرك التنفيذ للـ WhatsApp/FCM)
+  → نتيجة كل مستلم في quick_send_recipients
+```
+
+- لا جمهور محفوظ ولا حملة ولا مهمة تسويق عند الإرسال السريع.
+- الهاتف SMS: تُجدول قراءة حالة الأمر فقط (`marketing.quick_send.reconcile`) ولا يُعاد الإرسال أبدًا.
+- التفاصيل: [QUICK_SEND.md](QUICK_SEND.md).
+
 ## التذكيرات
 
 - `product_repurchase`: آخر شراء فعلي للمنتج، ويُستبعد من اشترى المنتج مرة أخرى بعد الفترة.

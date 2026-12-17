@@ -867,6 +867,75 @@ const MIGRATIONS = [
       updated_at TEXT NOT NULL
     );
   ` }
+  ,{ version: 27, name: 'quick-send-operational-log', sql: `
+    CREATE TABLE IF NOT EXISTS quick_sends (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      operation_id TEXT NOT NULL UNIQUE,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      fingerprint TEXT NOT NULL,
+      preview_hash TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      account_id INTEGER,
+      send_type TEXT NOT NULL DEFAULT 'message',
+      product_id INTEGER,
+      product_json TEXT NOT NULL DEFAULT '{}',
+      message_json TEXT NOT NULL DEFAULT '{}',
+      message_text TEXT NOT NULL DEFAULT '',
+      template_json TEXT NOT NULL DEFAULT '{}',
+      variables_json TEXT NOT NULL DEFAULT '{}',
+      selection_json TEXT NOT NULL DEFAULT '{}',
+      selection_label TEXT,
+      selection_source TEXT,
+      mode TEXT NOT NULL DEFAULT 'live',
+      status TEXT NOT NULL DEFAULT 'sending',
+      approval_hash TEXT NOT NULL,
+      approved_by INTEGER,
+      approved_at TEXT NOT NULL,
+      counts_json TEXT NOT NULL DEFAULT '{}',
+      result_json TEXT NOT NULL DEFAULT '{}',
+      provider_refs_json TEXT NOT NULL DEFAULT '{}',
+      error TEXT,
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      completed_at TEXT,
+      FOREIGN KEY (approved_by) REFERENCES employees(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_quick_sends_created ON quick_sends(created_at DESC, id);
+    CREATE INDEX IF NOT EXISTS idx_quick_sends_status ON quick_sends(status, id);
+    CREATE TABLE IF NOT EXISTS quick_send_recipients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      send_id INTEGER NOT NULL,
+      customer_key TEXT NOT NULL,
+      customer_id INTEGER,
+      contact_id INTEGER,
+      external_type TEXT,
+      name TEXT,
+      phone TEXT,
+      source_system TEXT,
+      source_record_id TEXT,
+      source_reference TEXT,
+      data_status TEXT,
+      eligibility TEXT NOT NULL DEFAULT 'eligible',
+      exclusion_reason TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      failure_reason TEXT,
+      provider_message_id TEXT,
+      provider_status TEXT,
+      provider_refs_json TEXT NOT NULL DEFAULT '{}',
+      rendered_text TEXT,
+      missing_variables_json TEXT NOT NULL DEFAULT '[]',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      sent_at TEXT,
+      delivered_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(send_id, customer_key),
+      FOREIGN KEY (send_id) REFERENCES quick_sends(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_quick_send_recipients_send ON quick_send_recipients(send_id, status);
+  ` }
 ];
 
 class Database {

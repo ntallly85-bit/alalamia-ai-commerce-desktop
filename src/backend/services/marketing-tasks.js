@@ -44,6 +44,7 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
         channel: input.channel,
         accountId: input.accountId || null,
         message: input.message || {},
+        productId: input.message?.productId || null,
         employeeId
       });
       if (preflightData.readiness.ready !== true) throw badRequest(`ما قبل الإرسال غير جاهز: ${preflightData.readiness.blockers.join('، ')}`);

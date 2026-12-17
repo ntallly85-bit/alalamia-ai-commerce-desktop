@@ -404,6 +404,16 @@ class SmsAdapter {
     return results;
   }
 
+  // Used by quick send, which keeps its own operational log instead of
+  // marketing_recipients. Reads the phone's command result only; never re-sends.
+  async reconcileItems(items = []) {
+    return items.map((item) => {
+      if (!item.commandId) return { customerKey: item.customerKey, status: 'failed', error: 'android_command_id_missing' };
+      const mapped = this.mapCommand(this.capabilities().getCommand(item.commandId));
+      return { customerKey: item.customerKey, commandId: item.commandId, deviceId: item.deviceId || null, ...mapped };
+    });
+  }
+
   cancelTask(taskId) {
     const rows = this.db.all("SELECT * FROM marketing_recipients WHERE task_id=? AND status='queued'", [Number(taskId)]);
     for (const row of rows) {

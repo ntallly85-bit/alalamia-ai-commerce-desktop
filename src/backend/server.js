@@ -239,6 +239,11 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/marketing\/templates$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.templates.save(body || {}, employee?.id));
   route('PATCH', /^\/api\/marketing\/templates\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.templates.save({ ...(body || {}), id: Number(params[0]) }, employee?.id));
   route('DELETE', /^\/api\/marketing\/templates\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.templates.remove(Number(params[0])));
+  route('POST', /^\/api\/marketing\/quick-send\/preview$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ body, employee }) => services.quickSend.preview(body || {}, employee?.id));
+  route('POST', /^\/api\/marketing\/quick-send$/, PERMISSIONS.AI_MANAGE, async ({ body, employee }) => services.quickSend.send(body || {}, employee?.id));
+  route('GET', /^\/api\/marketing\/quick-sends$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.quickSend.list(query.limit) }));
+  route('GET', /^\/api\/marketing\/quick-sends\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.quickSend.get(Number(params[0])));
+  route('POST', /^\/api\/marketing\/quick-sends\/(\d+)\/reconcile$/, PERMISSIONS.AI_MANAGE, async ({ params }) => services.quickSend.reconcile(Number(params[0])));
   route('GET', /^\/api\/marketing\/ops\/inventory\/stats$/, PERMISSIONS.CUSTOMERS_VIEW, () => services.ops.stats());
   route('GET', /^\/api\/marketing\/ops\/inventory\/movements$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.movements({ product_id: query.product_id ? Number(query.product_id) : undefined, limit: Number(query.limit) || 100 }) }));
   route('GET', /^\/api\/marketing\/ops\/inventory\/back-in-stock$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.backInStock({ product_id: query.product_id ? Number(query.product_id) : undefined, limit: Number(query.limit) || 100 }) }));

@@ -405,11 +405,11 @@ const CAPABILITIES = [
     id: 'marketing.campaign.prepare',
     scope: 'desktop',
     name: 'تجهيز حملة تسويقية للمراجعة',
-    description: 'يبني الجمهور ويعمل Preflight وينشئ مهمة Dry Run بانتظار الموافقة؛ لا يرسل ولا يجدول.',
+    description: 'يبني الجمهور ويعمل Preflight وينشئ مهمة Dry Run بانتظار الموافقة؛ لا يرسل ولا يجدول. الإرسال السريع المباشر يتم من شاشة التسويق بعد موافقة صريحة ولا يُحوَّل إلى حملة.',
     risk: 'medium',
     approval: true,
     inputs: {
-      serviceType: { type: 'enum', values: ['campaign', 'occasion', 'reminder', 'quick'], default: 'campaign' },
+      serviceType: { type: 'enum', values: ['campaign', 'occasion', 'reminder'], default: 'campaign' },
       audienceMode: { type: 'enum', values: ['all', 'customers', 'guests', 'product_buyers', 'inactive', 'repeat', 'cart_abandoners', 'high_value'], default: 'all' },
       productId: { type: 'integer', min: 1, max: 1000000000 },
       minSpend: { type: 'number', min: 0, max: 1000000000 },

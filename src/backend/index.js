@@ -44,6 +44,7 @@ const { createEventsService } = require('./services/events');
 const { createTemplateService } = require('./services/templates');
 const { createOpsService } = require('./services/ops');
 const { createRestockNotificationsService } = require('./services/restock-notifications');
+const { createQuickSendService } = require('./services/quick-send');
 
 async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const root = path.join(__dirname, '..', '..');
@@ -125,9 +126,14 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const eventCalendar = createEventsService({ db, logs });
   const reminders = createReminderService({ db, store, audience, preflight: marketingPreflight, marketingTasks, scheduler, logs });
   const templates = createTemplateService({ db });
+  const quickSend = createQuickSendService({ db, audience, preflight: marketingPreflight, adapters: channelAdapters, templates, execution, logs });
   const ops = createOpsService({ admin, logs, config });
   const restockNotifications = createRestockNotificationsService({ ops, adapters: channelAdapters, logs });
   execution.register('marketing.reminder.evaluate', async (payload) => reminders.runScheduled(Number(payload.reminderId), payload.mode || 'dry_run'));
+  execution.register('marketing.quick_send.reconcile', async (payload) => {
+    const outcome = await quickSend.reconcile(Number(payload.sendId));
+    return { status: outcome.status === 'failed' ? 'failed' : 'succeeded', sendId: Number(payload.sendId), sendStatus: outcome.status };
+  });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
@@ -148,7 +154,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     provisioning,
     channelManager,

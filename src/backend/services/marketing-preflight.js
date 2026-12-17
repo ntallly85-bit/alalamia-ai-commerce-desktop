@@ -21,7 +21,10 @@ function messageHash(message) {
   return fingerprint(message || {});
 }
 
-function renderTemplate(template, recipient) {
+// Product-bound messages fill their variables from the real product returned by
+// Laravel (products.get). Recipient metrics (reminders) take precedence, and the
+// product context fills anything the recipient row does not carry.
+function renderTemplate(template, recipient, context = {}) {
   const missing = new Set();
   const values = {
     name: recipient.name,
@@ -43,6 +46,9 @@ function renderTemplate(template, recipient) {
     event_name: recipient.metrics?.event_name,
     event_date: recipient.metrics?.event_date
   };
+  for (const [key, value] of Object.entries(context || {})) {
+    if (values[key] === undefined || values[key] === null || values[key] === '') values[key] = value;
+  }
   const rendered = String(template || '').replace(VARIABLE_PATTERN, (_, variable) => {
     const value = values[variable];
     if (value === undefined || value === null || value === '') {
@@ -54,8 +60,51 @@ function renderTemplate(template, recipient) {
   return { rendered, missing: [...missing] };
 }
 
+function normalizeProduct(product) {
+  if (!product || typeof product !== 'object') return null;
+  const id = Number(product.id);
+  if (!Number.isSafeInteger(id) || id <= 0 || !String(product.name || '').trim()) return null;
+  const price = product.discounted_price ?? product.unit_price ?? product.price ?? null;
+  const stockRaw = product.current_stock ?? product.stock ?? product.quantity ?? null;
+  const stock = stockRaw === null || stockRaw === undefined || stockRaw === '' || Number.isNaN(Number(stockRaw)) ? null : Number(stockRaw);
+  const currency = product.currency || product.currency_code || null;
+  return {
+    id,
+    name: String(product.name).trim(),
+    price: price === null ? null : Number(price),
+    priceLabel: product.discounted_price_formatted || product.unit_price_formatted || (price === null ? null : `${price}${currency ? ` ${currency}` : ''}`),
+    currency,
+    stock,
+    status: product.status || null,
+    slug: product.slug || null,
+    sourceSystem: 'Laravel',
+    sourceReference: `products.get:${id}`
+  };
+}
+
+function productContext(product) {
+  if (!product) return {};
+  return {
+    product_id: product.id,
+    product_name: product.name,
+    product_price: product.priceLabel || product.price,
+    product_stock: product.stock,
+    product_currency: product.currency
+  };
+}
+
 function createMarketingPreflightService({ db, audience, adapters, store, logs } = {}) {
-  async function build({ audience: audienceInput, channel, accountId = null, message = {}, employeeId = null } = {}) {
+  async function resolveProduct(productId) {
+    const id = Number(productId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw badRequest('معرّف المنتج غير صالح');
+    if (typeof store?.getProduct !== 'function') throw badRequest('قراءة المنتجات من المتجر غير متاحة');
+    const raw = await store.getProduct(id);
+    const product = normalizeProduct(raw?.product || raw);
+    if (!product || product.id !== id) throw badRequest(`المنتج ${id} غير موجود في المتجر`);
+    return product;
+  }
+
+  async function build({ audience: audienceInput, channel, accountId = null, message = {}, employeeId = null, productId = null, persist = true, fullLists = false } = {}) {
     const code = String(channel || '');
     if (!CHANNELS.has(code)) throw badRequest('قناة ما قبل الإرسال غير مدعومة');
     if (!audienceInput) throw badRequest('جمهور الحملة مطلوب');
@@ -63,7 +112,11 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     const adapter = adapters.get(code);
     const adapterStatus = adapter.status(accountId);
     const validation = adapter.validate(message, accountId);
-    const snapshotId = persistSnapshot(audienceData, employeeId);
+    const product = productId != null && productId !== '' ? await resolveProduct(productId) : null;
+    const context = productContext(product);
+    // Quick send never persists the resolved audience: persist=false skips the
+    // snapshot and the marketing_preflights row entirely.
+    const snapshotId = persist ? persistSnapshot(audienceData, employeeId) : null;
 
     let fcmTargets = new Map();
     if (code === 'firebase') {
@@ -79,7 +132,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     const excluded = checked.filter((item) => !item.eligible);
     const previewItems = checked.slice(0, 100).map((item) => {
       const template = code === 'firebase' ? `${message.title || ''}\n${message.body || ''}` : String(message.body || '');
-      const rendered = renderTemplate(template, item.recipient);
+      const rendered = renderTemplate(template, item.recipient, context);
       return { customerKey: item.recipient.customerKey, name: item.recipient.name, phone: item.recipient.phone, content: rendered.rendered, missing: rendered.missing, eligible: item.eligible };
     });
     const missingVariables = [...new Set(previewItems.flatMap((item) => item.missing))];
@@ -90,6 +143,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     if (validation.ok !== true) blockers.push(...(validation.errors || ['message_invalid']));
     if (eligible.length === 0) blockers.push('no_eligible_recipients');
     if (missingVariables.length) blockers.push('missing_variables');
+    if (product && product.status && product.status !== 'active') blockers.push('product_inactive');
     if (adapterStatus.status !== 'ready') blockers.push(`channel_${adapterStatus.status}`);
     const dataStatusCounts = audienceData.summary?.dataStatus || {};
     const nonVerifiedStatuses = Object.entries(dataStatusCounts)
@@ -103,6 +157,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
       channel: { code, label: adapter.label, accountId: accountId ? Number(accountId) : null, status: adapterStatus },
       audience: {
         snapshotId,
+        persisted: persist === true,
         fingerprint: audienceData.fingerprint,
         mode: audienceData.mode,
         label: audienceData.label,
@@ -119,6 +174,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
         dataStatus: audienceData.summary?.dataStatus || null
       },
       message: { ...message, hash: messageHash(message) },
+      product,
       eligible: eligible.map((item) => ({ customerKey: item.recipient.customerKey, customerId: item.recipient.customerId, name: item.recipient.name, phone: item.recipient.phone, isGuest: item.recipient.isGuest })),
       eligibleCount: eligible.length,
       excludedCount: excluded.length,
@@ -127,23 +183,29 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
       consent: consentSummary(checked),
       preview: { template: code === 'firebase' ? `${message.title || ''}\n${message.body || ''}` : String(message.body || ''), items: previewItems, missingVariables },
       readiness: { ready: blockers.length === 0, blockers: [...new Set(blockers)] },
+      ...(fullLists ? { excludedItems: excluded.map((item) => ({ customerKey: item.recipient.customerKey, reason: item.reason, detail: item.detail || null })) } : {}),
       sendAttempted: false,
-      localOnly: true,
+      localOnly: persist === true,
       generatedAt: now()
     };
     const reportHash = fingerprint({ ...report, generatedAt: null });
-    const createdAt = now();
-    db.run(`INSERT INTO marketing_preflights (snapshot_id, channel, account_id, message_json, report_json, report_hash, status, created_by, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`, [snapshotId, code, accountId ? Number(accountId) : null, JSON.stringify(message), JSON.stringify({ ...report, reportHash }), reportHash, report.readiness.ready ? 'ready' : 'blocked', employeeId || null, createdAt]);
-    const id = db.lastId();
-    logs?.info('marketing_preflight', 'تقرير اختبار جمهور بدون إرسال', { preflightId: id, channel: code, eligible: eligible.length, excluded: excluded.length, ready: report.readiness.ready });
+    let id = null;
+    if (persist) {
+      const createdAt = now();
+      db.run(`INSERT INTO marketing_preflights (snapshot_id, channel, account_id, message_json, report_json, report_hash, status, created_by, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?)`, [snapshotId, code, accountId ? Number(accountId) : null, JSON.stringify(message), JSON.stringify({ ...report, reportHash }), reportHash, report.readiness.ready ? 'ready' : 'blocked', employeeId || null, createdAt]);
+      id = db.lastId();
+      logs?.info('marketing_preflight', 'تقرير اختبار جمهور بدون إرسال', { preflightId: id, channel: code, eligible: eligible.length, excluded: excluded.length, ready: report.readiness.ready });
+    } else {
+      logs?.info('marketing_preflight', 'معاينة إرسال سريع من دون حفظ جمهور أو تقرير دائم', { channel: code, eligible: eligible.length, excluded: excluded.length, ready: report.readiness.ready, productId: product?.id || null });
+    }
     return { id, reportHash, ...report };
   }
 
   function checkRecipient({ item, code, adapterStatus, validation, fcmTargets }) {
     const reasons = [];
     if (item.provenance?.data_status && item.provenance.data_status !== 'verified') reasons.push(`data_${item.provenance.data_status}`);
-    if (!item.phone) reasons.push('phone_invalid');
+    if (!item.phone && code !== 'firebase') reasons.push('phone_invalid');
     if (item.optOut?.status === 'opted_out') reasons.push('opted_out');
     if (item.channels?.[code] !== true) reasons.push(item.exclusions?.[code] || 'channel_not_available');
     if (!adapterStatus.configured) reasons.push('channel_not_configured');
@@ -240,11 +302,11 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     return { preflightId: Number(id), channel: current.channel, recipient: current.channel === 'firebase' ? { customerId: Number(testCustomerId) } : { employeeId: Number(employee.id) }, result };
   }
 
-  return { build, get, assertCurrent, testSend, messageHash };
+  return { build, get, assertCurrent, testSend, messageHash, resolveProduct };
 }
 
 function parseJson(value, fallback = {}) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
 }
 
-module.exports = { createMarketingPreflightService, renderTemplate, messageHash };
+module.exports = { createMarketingPreflightService, renderTemplate, messageHash, normalizeProduct, productContext };
