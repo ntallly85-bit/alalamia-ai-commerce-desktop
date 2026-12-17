@@ -14,7 +14,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const stamp = () => new Date().toISOString();
 const digits = (text) => normalizeDigits(String(text || ''));
 
-function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs } = {}) {
+function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter } = {}) {
   if (!commandCenter || !capabilities) throw new Error('Admin dialogue requires commandCenter and capabilities');
   const contexts = dialogueStore || createDialogueStore({ db });
   const chatTools = createAdminChatTools({ admin, scheduler });
@@ -132,6 +132,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     const device = n.match(/(?:الجهاز|الهاتف|device)\s*(?:رقم|#)?\s*(\d{1,9})(?!\d)/);
     const deviceId = device ? Number(device[1]) : undefined;
     const id = productId(n);
+    if (/(?:termux|ترمكس|تيرمكس|ترموكس)/i.test(n) && /حاله|افحص|اعرض|status/.test(n)) return action('worker.termux.status', {}, raw, { deviceId, contextual: true });
     if (scheduled(text)) return { question: 'المهام المجدولة تستخدم محرك المهام الحالي. هل تريد مراجعة البيانات الآن دون جدولة؟' };
     if (/(?:ارسل|ابعث|ابعت|send).*(?:رساله|رسالة|رسائل).*(?:العميل|عميل)/.test(n)) return { messageRequest: true, text: raw };
     if (/(?:ارسل|ابعث|ابعت|send).*(?:sms|رساله نصيه)/.test(n)) {
@@ -339,6 +340,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       item.status = current.state === 'completed_verified' ? 'completed_verified' : current.status;
       item.result = compactResult(current.result);
     }
+    if (state.plan.cancelled) { state.plan.status = 'cancelled'; return; }
     state.plan.status = state.plan.tasks.length && state.plan.tasks.every((item) => item.status === 'completed_verified') ? 'completed_verified'
       : state.plan.tasks.some((item) => ['failed', 'rejected', 'cancelled', 'uncertain'].includes(item.status)) ? 'failed'
         : state.plan.tasks.some((item) => item.status === 'awaiting_approval') ? 'awaiting_approval'
@@ -385,7 +387,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       // Keep existing submit return shape and its guard for complete, direct commands.
       result = direct || a.capability.startsWith('command:')
         ? await commandCenter.submit({ text: a.text, employeeId: Number(state.owner), execute, freshRead: !!readOnly })
-        : await commandCenter.submitCapability({ capability: a.capability, params: a.params, deviceId: a.deviceId, employeeId: Number(state.owner), execute });
+        : await (executionRouter ? executionRouter.submit({ capability: a.capability, params: a.params, deviceId: a.deviceId, employeeId: Number(state.owner), execute }) : commandCenter.submitCapability({ capability: a.capability, params: a.params, deviceId: a.deviceId, employeeId: Number(state.owner), execute }));
     } catch (error) { return answer(state, `تعذر تنفيذ الطلب: ${error.message}`, 'failed'); }
     state.pending = null;
     state.lastAction = { fingerprint, commandId: result.id, action: a, status: result.status, state: result.state, result: compactResult(result.result) };
@@ -394,6 +396,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   }
   async function executeInternal(state, planId) {
     const plan = checkPlan(state, planId);
+    if (plan.cancelled) throw badRequest('الخطة ملغاة؛ راجع مسودة جديدة قبل التنفيذ');
     if (!plan.tasks.length) return answer(state, 'الخطة فارغة. ما المهمة التي تريد إضافتها؟');
     plan.executionRequested = true;
     for (const item of plan.tasks) {
@@ -406,8 +409,9 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         validate(action(item.capability, item.params, item.text, { deviceId: item.deviceId }));
         const result = item.capability.startsWith('command:')
           ? await commandCenter.submit({ text: item.text, employeeId: Number(state.owner), execute: true, freshRead: true })
-          : await commandCenter.submitCapability({ capability: item.capability, params: item.params, deviceId: item.deviceId, employeeId: Number(state.owner), execute: true });
+          : await (executionRouter ? executionRouter.submit({ capability: item.capability, params: item.params, deviceId: item.deviceId, employeeId: Number(state.owner), execute: true }) : commandCenter.submitCapability({ capability: item.capability, params: item.params, deviceId: item.deviceId, employeeId: Number(state.owner), execute: true }));
         item.commandId = result.id;
+        if (result.id) db?.setSetting(`admin.command.context.${result.id}`, JSON.stringify({ employeeId: Number(state.owner), sessionId: state.sessionId }));
         item.status = result.state === 'completed_verified' ? 'completed_verified' : result.status;
         item.result = compactResult(result.result);
       } catch (error) { item.status = 'failed'; item.result = { message: error.message }; }
@@ -489,7 +493,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
           name: commandCenter.prepareTask(text).commandText,
           taskType: prepared.schedule.taskType,
           jobType: 'admin.command',
-          payload: { text: prepared.schedule.commandText || prepared.commandText, employeeId: Number(state.owner) },
+          payload: { text: prepared.schedule.commandText || prepared.commandText, employeeId: Number(state.owner), sessionId: state.sessionId },
           scheduleKind: prepared.schedule.scheduleKind,
           runAt: prepared.schedule.runAt,
           intervalMinutes: prepared.schedule.intervalMinutes,
@@ -539,6 +543,23 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         const a = clone(state.lastAction.action);
         a.params.days = extractPeriod(text).days; a.text = String(text); a.contextual = true;
         response = await runAction(state, a, execute, false);
+      }
+      else if (state.plan && /^(?:الغ|الغي|اوقف)\s+الخطه[.!؟?]*$/.test(n)) {
+        if (!execute) response = answer(state, 'هذه معاينة؛ لم ألغ الخطة.', 'planned');
+        else {
+          const plan = checkPlan(state, state.plan.id);
+          for (const item of plan.tasks) {
+            if (item.status === 'submitting' || (item.commandId && ['queued', 'delivered', 'running', 'approved'].includes(ownedCommand(state, item.commandId).status))) throw badRequest('بدأ تنفيذ أمر؛ يجب انتظار نتيجته قبل إلغاء الخطة');
+          }
+          const previous = clone(plan);
+          for (const item of plan.tasks) {
+            if (item.status === 'completed_verified') continue;
+            cancelUnexecuted(state, item); item.status = 'cancelled';
+          }
+          plan.cancelled = true; plan.status = 'cancelled'; plan.executionRequested = false;
+          chatTools.remember(state, { kind: 'plan', previous, expected: chatTools.hash(plan) });
+          response = answer(state, 'ألغيت المهام غير المنفذة في الخطة، وأبقيت نتائج المهام المكتملة. لم أتراجع عن إرسال أو تعديل خارجي.', 'cancelled');
+        }
       }
       else if (analysis.isConfirmation && state.plan) response = execute ? await executeInternal(state, state.plan.id) : answer(state, planReply(state.plan), 'planned');
       else if (state.plan && /^(?:اعرض|وريني|شوف|ما هي|ايش)?\s*(?:الخطه|خطه التنفيذ|الخطة الحاليه)[.!؟?]*$/.test(n)) response = answer(state, planReply(state.plan), 'planned');

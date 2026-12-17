@@ -58,6 +58,13 @@ function validateParams(spec, params) {
 
 const CAPABILITIES = [
   {
+    id: 'worker.termux.status', scope: 'android', name: 'حالة عامل Termux',
+    description: 'حالة Node والنظام والذاكرة من عامل Termux المعتمد؛ لا تنفيذ Shell أو SSH.',
+    risk: 'low', approval: false, ttlSeconds: 120, inputs: {},
+    plan: ['توجيه إلى عامل Termux المعتمد', 'قراءة حالة النظام الفعلية', 'التحقق من النتيجة'],
+    verify: (result) => result?.ok === true && result.data?.worker === 'termux' && typeof result.data.runtime === 'string'
+  },
+  {
     id: 'device.status',
     scope: 'android',
     name: 'حالة الهاتف',
@@ -485,10 +492,16 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     return row;
   }
 
-  function resolveDevice(deviceId) {
-    if (deviceId) return activeDevice(deviceId);
-    const rows = db.all("SELECT * FROM android_devices WHERE status = 'active' AND approval_status = 'approved' ORDER BY id ASC");
-    if (!rows.length) throw new AppError(ERROR_CODES.VALIDATION, 'لا يوجد جهاز Android معتمد ومتصل', 400);
+  function resolveDevice(deviceId, capabilityId) {
+    const termux = capabilityId.startsWith('worker.termux.');
+    const compatible = (row) => /^termux-worker\//.test(row.app_version || '') === termux;
+    if (deviceId) {
+      const row = activeDevice(deviceId);
+      if (!compatible(row)) throw badRequest('القدرة لا تتوافق مع نوع منفذ الجهاز المحدد');
+      return row;
+    }
+    const rows = db.all("SELECT * FROM android_devices WHERE status = 'active' AND approval_status = 'approved' ORDER BY id ASC").filter(compatible);
+    if (!rows.length) throw new AppError(ERROR_CODES.VALIDATION, termux ? 'لا يوجد عامل Termux معتمد' : 'لا يوجد جهاز Android معتمد ومتصل', 400);
     if (rows.length > 1) {
       const error = new AppError(ERROR_CODES.VALIDATION, 'أكثر من جهاز متاح؛ حدد الجهاز المطلوب', 400);
       error.devices = rows.map((row) => ({ id: row.id, name: row.device_name }));
@@ -500,7 +513,7 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
   function plan(capabilityId, params, deviceId) {
     const capability = requireCapability(capabilityId);
     const clean = validateParams(capability.inputs, params);
-    const device = capability.scope === 'android' ? resolveDevice(deviceId) : null;
+    const device = capability.scope === 'android' ? resolveDevice(deviceId, capabilityId) : null;
     if (capability.scope === 'android' && !device.command_secret) {
       throw new AppError(ERROR_CODES.CONFLICT, 'مفتاح أوامر الجهاز غير مهيأ. افتح التطبيق على الهاتف لتوليده.', 409);
     }
@@ -671,6 +684,7 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
   }
 
   function reportResult(deviceId, commandId, payload = {}) {
+    expireStale(deviceId);
     const command = db.get('SELECT * FROM android_commands WHERE id = ? AND device_id = ?', [String(commandId), Number(deviceId)]);
     if (!command) throw notFound('الأمر غير موجود لهذا الجهاز');
     if (['succeeded', 'failed', 'expired', 'cancelled', 'rejected'].includes(command.status)) {
@@ -703,6 +717,7 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
   }
 
   function describeResult(capability, result) {
+    if (capability === 'worker.termux.status') return `حالة عامل Termux: ${result?.data?.runtime || 'غير معروفة'} — ${result?.data?.platform || ''}.`;
     if (capability === 'device.status' && result?.data) {
       const data = result.data;
       return `حالة ${data.model || 'الهاتف'}: البطارية ${data.battery?.level ?? 'غير معروفة'}%${data.battery?.charging ? ' (تشحن)' : ''}، الشبكة ${data.network?.type || 'غير معروفة'}، التخزين المتاح ${data.storage?.freeMb ?? 'غير معروف'}MB.`;

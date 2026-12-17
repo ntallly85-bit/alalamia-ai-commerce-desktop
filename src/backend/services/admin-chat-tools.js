@@ -13,6 +13,7 @@ function createAdminChatTools({ admin, scheduler } = {}) {
   const result = (reply, status = 'planned', extra = {}) => ({ reply, status, state: status, result: { message: reply }, ...extra });
   function remember(state, entry) {
     state.undo = [...(state.undo || []), entry].slice(-10);
+    while (state.undo.length > 1 && JSON.stringify(state.undo).length > 40000) state.undo.shift();
   }
   function compare(from, to) {
     const old = String(from || '').split('\n');

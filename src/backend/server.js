@@ -280,11 +280,16 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/ai\/understand$/, PERMISSIONS.AI_VIEW, ({ body }) => services.commandCenter.understand(body.text));
   route('GET', /^\/api\/ai\/commands$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.commandCenter.list(Number(query.limit) || 50) }));
   route('POST', /^\/api\/ai\/commands$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.commandCenter.submit({ text: body.text, execute: body.execute !== false, employeeId: employee.id }));
+  const commandTrace = (id, employeeId, operation) => {
+    let trace;
+    try { trace = JSON.parse(db.getSetting(`admin.command.context.${id}`) || 'null'); } catch { trace = null; }
+    return logs.withContext(trace || { employeeId, sessionId: 'default', aiCommandId: Number(id) }, operation);
+  };
   route('GET', /^\/api\/ai\/commands\/(\d+)$/, PERMISSIONS.AI_VIEW, ({ params }) => services.commandCenter.get(Number(params[0])));
   route('GET', /^\/api\/ai\/approvals$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.commandCenter.approvals(Number(query.limit) || 50) }));
-  route('POST', /^\/api\/ai\/commands\/(\d+)\/approve$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.commandCenter.approve(Number(params[0]), employee.id));
-  route('POST', /^\/api\/ai\/commands\/(\d+)\/reject$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.commandCenter.reject(Number(params[0]), employee.id, body.reason));
-  route('POST', /^\/api\/ai\/commands\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.commandCenter.cancel(Number(params[0]), employee.id));
+  route('POST', /^\/api\/ai\/commands\/(\d+)\/approve$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => commandTrace(params[0], employee.id, () => services.commandCenter.approve(Number(params[0]), employee.id)));
+  route('POST', /^\/api\/ai\/commands\/(\d+)\/reject$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => commandTrace(params[0], employee.id, () => services.commandCenter.reject(Number(params[0]), employee.id, body.reason)));
+  route('POST', /^\/api\/ai\/commands\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => commandTrace(params[0], employee.id, () => services.commandCenter.cancel(Number(params[0]), employee.id)));
   route('GET', /^\/api\/ai\/chat$/, PERMISSIONS.AI_VIEW, ({ query, employee }) => ({
     messages: services.commandCenter.list(Number(query.limit) || 40).filter((item) => item.employeeId === employee.id),
     tasks: [...services.automation.list(), ...services.scheduler.list(200).filter((task) => task.createdBy === employee.id)],
@@ -298,6 +303,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/ai\/chat\/plan\/execute$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.executePlan({ planId: body.planId, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
   route('GET', /^\/api\/ai\/chat\/logs$/, PERMISSIONS.AI_VIEW, ({ query, employee }) => services.logs.chat(employee.id, dialogueSession(query.sessionId), query.after));
   route('POST', /^\/api\/ai\/chat\/prompts\/review$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.reviewPrompt({ employeeId: employee.id, sessionId: dialogueSession(body.sessionId), reviewId: body.reviewId, approve: body.approve }));
+  route('POST', /^\/api\/ai\/chat\/route$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => body.execute === true ? services.executionRouter.submit({ capability: body.capability, params: body.params, deviceId: body.deviceId, employeeId: employee.id }) : services.executionRouter.route(body));
   const scheduledTaskOrNull = (id) => { try { return services.scheduler?.get(Number(id)) || null; } catch { return null; } };
   const adminTasks = (status) => {
     const legacy = services.automation.list({ status: status || null });

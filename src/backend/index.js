@@ -34,6 +34,7 @@ const { createApiServer } = require('./server');
 const { createBackground } = require('./background');
 const { createExecutionEngine } = require('./services/execution-engine');
 const { createScheduler } = require('./services/scheduler');
+const { createExecutionRouter } = require('./services/execution-router');
 const { createAudienceService } = require('./services/audience');
 const { createChannelAdapterRegistry } = require('./services/channel-adapters');
 const { createMarketingPreflightService } = require('./services/marketing-preflight');
@@ -119,9 +120,15 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
-  execution.register('admin.command', async (payload) => commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true }));
+  const executionRouter = createExecutionRouter({ capabilities, commandCenter, logs });
+  execution.register('admin.command', async (payload, job) => logs.withContext({ employeeId: payload.employeeId, sessionId: payload.sessionId || 'default', jobId: job.id }, async () => {
+    const result = await commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true, freshRead: true });
+    if (result.id) db.setSetting(`admin.command.context.${result.id}`, JSON.stringify({ employeeId: payload.employeeId, sessionId: payload.sessionId || 'default', jobId: job.id }));
+    if (result.status === 'failed') throw Object.assign(new Error('فشل أمر المهمة المجدولة'), { retryable: false });
+    return result;
+  }));
   const dialogueStore = createDialogueStore({ db });
-  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs });
+  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
@@ -131,7 +138,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
 
   const services = {
     db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, devices, agent, commandCenter, automation, capabilities,
-    dialogueStore, adminDialogue,
+    dialogueStore, adminDialogue, executionRouter,
     provisioning,
     channelManager,
     bridgeStatus() {

@@ -165,3 +165,32 @@ test('HTTP/WS: real capability output streams live, is redacted, durable and iso
   assert.equal((await app.request('/api/ai/chat/logs', undefined, supportToken)).status, 403);
   assert.ok(support.id);
 });
+
+test('HTTP: plan cancellation is reversible before execution and cannot silently rearm cancelled approvals', async (t) => {
+  const app = await setup(t);
+  await app.send('اعرض طلبات اليوم ثم اعرض مبيعات الأسبوع');
+  const preview = await app.send('ألغ الخطة', { execute: false });
+  assert.equal(preview.dialogue.plan.status, 'draft');
+  const cancelled = await app.send('ألغ الخطة');
+  assert.equal(cancelled.dialogue.plan.status, 'cancelled');
+  assert.equal((await app.request('/api/ai/chat/plan/execute', { planId: cancelled.dialogue.plan.id })).status, 400);
+  const restored = await app.send('تراجع');
+  assert.equal(restored.dialogue.plan.status, 'draft');
+  assert.ok(restored.dialogue.plan.tasks.every((task) => task.status === 'planned' && !task.commandId));
+});
+
+test('HTTP: exact approval executes once and its real service result stays in the originating chat logs', async (t) => {
+  const app = await setup(t);
+  let updates = 0;
+  app.services.store.updateProduct = async (params) => { updates += 1; return { updated: true, product: params, changed: Object.keys(params) }; };
+  const proposed = await app.send('غير سعر المنتج 8 إلى 18', { sessionId: 'approval-chat' });
+  assert.equal(proposed.status, 'awaiting_approval');
+  assert.equal(updates, 0);
+  const accepted = await app.request(`/api/ai/commands/${proposed.id}/approve`, {});
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.data.state, 'completed_verified');
+  assert.equal(updates, 1);
+  assert.ok(app.services.logs.chat(1, 'approval-chat').items.some((row) => row.source === 'capability' && row.meta?.status === 'succeeded'));
+  await app.request(`/api/ai/commands/${proposed.id}/approve`, {});
+  assert.equal(updates, 1);
+});
