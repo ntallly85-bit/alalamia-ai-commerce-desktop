@@ -51,6 +51,11 @@
       "allowLive": false
     }
   },
+  "marketingAi": {
+    "approvalTtlMinutes": 60,
+    "defaultMode": "dry_run",
+    "maxRecipients": 5000
+  },
   "ai": {
     "enabled": true,
     "provider": "auto",

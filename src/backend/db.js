@@ -936,6 +936,56 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_quick_send_recipients_send ON quick_send_recipients(send_id, status);
   ` }
+  ,{ version: 28, name: 'marketing-ai-engine-plans-decisions', sql: `
+    CREATE TABLE IF NOT EXISTS marketing_ai_plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'draft',
+      goal TEXT,
+      request_text TEXT,
+      intent_json TEXT NOT NULL DEFAULT '{}',
+      plan_json TEXT NOT NULL DEFAULT '{}',
+      audience_json TEXT NOT NULL DEFAULT '{}',
+      product_json TEXT NOT NULL DEFAULT '{}',
+      content_json TEXT NOT NULL DEFAULT '{}',
+      channel_json TEXT NOT NULL DEFAULT '{}',
+      missing_json TEXT NOT NULL DEFAULT '[]',
+      provenance_json TEXT NOT NULL DEFAULT '{}',
+      approval_fingerprint TEXT,
+      approval_expires_at TEXT,
+      approved_by INTEGER,
+      approved_at TEXT,
+      content_approved_by INTEGER,
+      content_approved_at TEXT,
+      live_confirmed_by INTEGER,
+      live_confirmed_at TEXT,
+      live_fingerprint TEXT,
+      execution_task_id INTEGER,
+      execution_key TEXT UNIQUE,
+      result_json TEXT NOT NULL DEFAULT '{}',
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (approved_by) REFERENCES employees(id) ON DELETE SET NULL,
+      FOREIGN KEY (content_approved_by) REFERENCES employees(id) ON DELETE SET NULL,
+      FOREIGN KEY (live_confirmed_by) REFERENCES employees(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_marketing_ai_plans_state ON marketing_ai_plans(state, id);
+    CREATE INDEX IF NOT EXISTS idx_marketing_ai_plans_session ON marketing_ai_plans(session_id, id);
+    CREATE TABLE IF NOT EXISTS marketing_ai_decisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plan_id INTEGER,
+      session_id TEXT,
+      action TEXT NOT NULL,
+      actor_type TEXT NOT NULL,
+      actor_id INTEGER,
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (plan_id) REFERENCES marketing_ai_plans(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_marketing_ai_decisions_plan ON marketing_ai_decisions(plan_id, id);
+  ` }
 ];
 
 class Database {

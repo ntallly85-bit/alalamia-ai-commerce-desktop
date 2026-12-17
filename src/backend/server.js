@@ -218,6 +218,29 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/marketing\/tasks\/(\d+)\/queue$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.enqueue(Number(params[0]), employee?.id));
   route('POST', /^\/api\/marketing\/tasks\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.cancel(Number(params[0]), employee?.id));
   route('POST', /^\/api\/marketing\/tasks\/(\d+)\/retry$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.retry(Number(params[0]), employee?.id));
+
+  route('POST', /^\/api\/marketing-ai\/engine\/understand$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.marketingAi.understand({ text: body.text, sessionId: body.sessionId }));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.marketingAi.createPlan({ text: body.text, sessionId: body.sessionId, employeeId: employee?.id, overrides: body.overrides || {} }));
+  route('GET', /^\/api\/marketing-ai\/engine\/plans$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.marketingAi.list(query.limit) }));
+  route('GET', /^\/api\/marketing-ai\/engine\/plans\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.marketingAi.get(Number(params[0])));
+  route('PATCH', /^\/api\/marketing-ai\/engine\/plans\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.marketingAi.updatePlan(Number(params[0]), body || {}, employee?.id));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/clarify$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.marketingAi.clarify(Number(params[0]), body.text, employee?.id));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/submit$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingAi.submit(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/approve$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingAi.approvePlan(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/approve-content$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingAi.approveContent(Number(params[0]), employee?.id));
+  route('GET', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/confirmation$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.marketingAi.confirmation(Number(params[0])));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/confirm-live$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.marketingAi.confirmLive(Number(params[0]), body || {}, employee?.id));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/execute$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingAi.execute(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/sync$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingAi.syncExecution(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingAi.cancel(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/clone$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingAi.clonePlan(Number(params[0]), employee?.id));
+  route('GET', /^\/api\/marketing-ai\/engine\/plans\/(\d+)\/decisions$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, query }) => ({ items: services.marketingAi.decisions(Number(params[0]), query.limit) }));
+  route('GET', /^\/api\/marketing-ai\/engine\/context\/([A-Za-z0-9_-]+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.marketingAi.context(params[0]));
+  route('GET', /^\/api\/marketing-ai\/engine\/capabilities$/, PERMISSIONS.AI_VIEW, () => services.marketingAi.capabilities());
+  route('GET', /^\/api\/marketing-ai\/intelligence$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.marketingAi.intelligence({ days: Number(query.days) || 7, productQuery: query.productQuery || query.q || null, lowStockThreshold: Number(query.lowStockThreshold) || 5 }));
+  route('GET', /^\/api\/marketing-ai\/performance$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.marketingAi.performance.report({ days: Number(query.days) || 7, taskId: query.taskId ? Number(query.taskId) : null }));
+  route('POST', /^\/api\/marketing-ai\/optimizer\/recommend$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.marketingAi.optimizer.recommend({ performance: body.performance, plan: body.planId ? services.marketingAi.get(Number(body.planId)) : null }));
+
   route('GET', /^\/api\/marketing\/reminders$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.reminders.list(query.limit) }));
   route('POST', /^\/api\/marketing\/reminders$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.reminders.save(body || {}, employee?.id));
   route('GET', /^\/api\/marketing\/reminders\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.reminders.get(Number(params[0])));
