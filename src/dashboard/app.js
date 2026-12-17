@@ -130,7 +130,7 @@ $('#logout-btn').onclick = () => logout();
 function logout() {
   if (S.token) api('/api/auth/logout', { method: 'POST' }).catch(() => {});
   S.token = null; S.user = null; S.perms = [];
-  S.adminDraft = ''; S.adminDialogue = null; S.adminCommands = []; S.planEditor = null;
+  S.adminDraft = ''; S.adminDialogue = null; S.adminCommands = []; S.planEditor = null; S.adminLogs = [];
   S.lastCommandStatus = ''; S.simulatorDiagnostics = false; S.simulatorDrafts = {};
   S.customerRenderGeneration += 1; S.adminRenderGeneration += 1;
   localStorage.removeItem('alalamia_token');
@@ -195,7 +195,8 @@ function connectWs() {
   };
   ws.onmessage = (event) => {
     try {
-      const { event: name } = JSON.parse(event.data);
+      const { event: name, data } = JSON.parse(event.data);
+      if (name === 'log.created' && isAdmin()) receiveAdminLog(data);
       if (name === 'message.created' || name === 'conversation.updated') {
         if (S.view === 'conversations') renderConversations().catch(() => {});
         if (S.view === 'dashboard') renderDashboard().catch(() => {});
@@ -1219,7 +1220,22 @@ function adminDialogueHistory(chat) {
 
 function adminDialogueMessage(message) {
   const role = message.role === 'user' ? 'user' : message.role === 'assistant' ? 'assistant' : 'system';
-  return `<div class="msg ${role}">${esc(message.text ?? message.content)}<div class="meta">${role === 'user' ? 'المدير' : role === 'assistant' ? 'المساعد الإداري' : 'نظام'} · ${fmt(message.createdAt)}</div></div>`;
+  return `<div class="msg ${role}">${esc(message.text ?? message.content)}<div class="meta">${role === 'user' ? 'المدير' : role === 'assistant' ? 'المساعد الإداري' : 'نظام'} · ${fmt(message.at || message.createdAt)}</div></div>`;
+}
+
+function adminTerminalText(items) {
+  return items.map((row) => `[${row.created_at}] ${row.level} ${row.source}: ${row.message}${row.meta ? '\n' + JSON.stringify(row.meta, null, 2) : ''}`).join('\n');
+}
+function receiveAdminLog(row) {
+  if (!row?.id || row.meta?.sessionId !== 'default') return;
+  S.adminLogs = [...(S.adminLogs || []).filter((item) => item.id !== row.id), row].sort((a, b) => a.id - b.id).slice(-100);
+  const output = $('#admin-terminal-output');
+  if (output && isAdmin()) { output.textContent = adminTerminalText(S.adminLogs); output.scrollTop = output.scrollHeight; }
+}
+function promptChatHtml(dialogue) {
+  const review = dialogue?.promptReview;
+  const comparison = dialogue?.promptComparison;
+  return `${review ? `<section class="approval-card" id="chat-prompt-review"><h3>مراجعة تعليمات AI · الإصدار ${esc(review.version)}</h3><div class="small">الحالة: ${esc(DIALOGUE_STATES[review.status] || review.status)}</div><pre class="dialogue-copy">${esc(review.content)}</pre><details open><summary>مقارنة مع الإصدار النشط ${esc(review.baseActive || 'لا يوجد')}</summary><pre>${esc(JSON.stringify(review.diff, null, 2))}</pre></details>${review.status === 'awaiting_approval' ? `<div class="actions"><button type="button" class="btn sm primary" data-approve-prompt="${esc(review.id)}">موافقة وتفعيل</button><button type="button" class="btn sm danger" data-reject-prompt="${esc(review.id)}">رفض التفعيل</button></div>` : ''}</section>` : ''}${comparison ? `<details id="chat-prompt-comparison" open><summary>مقارنة التعليمات ${esc(comparison.from)} ← ${esc(comparison.to)}</summary><pre>${esc(JSON.stringify(comparison, null, 2))}</pre></details>` : ''}`;
 }
 
 function draftPlanHtml(dialogue) {
@@ -1395,7 +1411,6 @@ async function renderCommandCenter() {
   const deviceRows = deviceCommands.items.map((item) => `<div class="list-row"><div><strong>${esc(item.capability)}</strong><div class="small muted">${esc(item.deviceName)} · ${fmt(item.createdAt)}${item.error ? ` · ${esc(item.error)}` : ''}</div></div><div class="actions"><span class="badge ${item.status === 'succeeded' ? 'active' : ['failed','expired','cancelled','rejected'].includes(item.status) ? 'error' : 'pending'}">${esc(item.status)}</span>${['queued','delivered'].includes(item.status) ? `<button class="btn sm danger" data-cancel-device-command="${item.id}">إلغاء</button>` : ''}</div></div>`).join('');
   $('#content').innerHTML = `<div class="admin-chat-layout">
     <aside class="card admin-side">
-      ${draftPlanHtml(chat.dialogue)}
       ${fcmPlansHtml(fcmPlans, fcmData == null)}
       <div class="toolbar"><div><h3>المهام</h3><p class="muted small">إنشاء وتشغيل ومتابعة المهام</p></div><button class="btn sm primary" id="new-automation">مهمة</button></div>
       <div class="list">${taskRows || '<div class="empty">لا توجد مهام بعد. اكتب في المحادثة: أنشئ مهمة لمراجعة الطلبات كل يوم.</div>'}</div>
@@ -1408,16 +1423,25 @@ async function renderCommandCenter() {
       <div class="chat-head"><div><strong>المحادثة الإدارية</strong><div class="small muted">ناقش طلبك والخطة بالعربية. الإجراءات الحساسة تظهر كبطاقة موافقة قبل التنفيذ.</div></div><div class="actions"><button class="btn sm" id="refresh-commands">تحديث</button><button class="btn sm" id="reset-admin-chat">محادثة جديدة</button></div></div>
       ${chat.dialogue?.expired && !chat.dialogue?.plan ? '<div class="note">انتهى سياق الحوار. ابدأ محادثة جديدة لاستعادة سياق واضح.</div>' : ''}
       <div class="admin-chat-body" id="admin-chat-body" role="log" aria-label="سجل الحوار الإداري">${history.map(adminDialogueMessage).join('') || '<div class="empty">ابدأ بسؤال أو طلب؛ سيجمع المساعد المعلومات الناقصة معك.</div>'}
+        ${draftPlanHtml(chat.dialogue)}${promptChatHtml(chat.dialogue)}
         ${messages.length ? `<div class="command-records"><h3>الأوامر والنتائج الفعلية والموافقات</h3>${messages.map(messageHtml).join('')}</div>` : ''}</div>
       <form class="admin-composer" id="admin-chat-form">
         <textarea id="command-text" rows="3" aria-label="رسالة المساعد الإداري" placeholder="مثال: اعرض مبيعات آخر سبعة أيام… أو أنشئ مهمة لمراجعة الطلبات كل يوم">${esc(S.adminDraft)}</textarea>
         <div class="actions"><button class="btn primary" type="submit" id="run-command">إرسال</button><button class="btn" type="button" id="plan-command">عرض الخطة فقط</button><button class="btn" type="button" id="understand-command">اختبار الفهم</button></div>
         <div id="command-result" class="note" style="margin-top:10px;${S.lastCommandStatus ? '' : 'display:none'}">${esc(S.lastCommandStatus)}</div>
       </form>
+      <section class="admin-terminal" aria-label="Terminal Live Logs"><div class="toolbar"><strong>Terminal Live Logs</strong><span class="small muted">سجلات فعلية للمحادثة · عبر WebSocket</span><button type="button" class="btn sm" id="undo-chat-change">تراجع محلي</button></div><pre id="admin-terminal-output" role="log" aria-live="polite">${esc(adminTerminalText(S.adminLogs || []))}</pre></section>
     </section>
   </div>`;
   const chatBody = $('#admin-chat-body');
   chatBody.scrollTop = chatBody.scrollHeight;
+  api('/api/ai/chat/logs').then((data) => {
+    if (generation !== S.adminRenderGeneration || !isAdmin() || S.view !== 'command-center') return;
+    for (const row of data.items || []) receiveAdminLog(row);
+  }).catch(() => {});
+  $('#undo-chat-change').onclick = () => adminChatRequest('/api/ai/chat', { method: 'POST', body: { text: 'تراجع', execute: true } });
+  $$('[data-approve-prompt]').forEach((button) => { button.onclick = () => adminChatRequest('/api/ai/chat/prompts/review', { method: 'POST', body: { reviewId: button.dataset.approvePrompt, approve: true } }); });
+  $$('[data-reject-prompt]').forEach((button) => { button.onclick = () => adminChatRequest('/api/ai/chat/prompts/review', { method: 'POST', body: { reviewId: button.dataset.rejectPrompt, approve: false } }); });
   async function submitCommand(execute) {
     if (S.adminBusy || !isAdmin()) return;
     const input = $('#command-text');

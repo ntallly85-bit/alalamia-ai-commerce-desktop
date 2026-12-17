@@ -70,6 +70,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     if (name !== 'broadcast') rawEmit('broadcast', name, payload);
     return true;
   };
+  logs.setEvents(events);
 
   const tasks = createTaskService({ db, logs });
   const auth = createAuthService({ db, config, logs, events, key });
@@ -118,7 +119,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
   execution.register('admin.command', async (payload) => commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true }));
   const dialogueStore = createDialogueStore({ db });
-  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler });
+  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);

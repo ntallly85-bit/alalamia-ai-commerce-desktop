@@ -1,16 +1,21 @@
 'use strict';
 
+const { AsyncLocalStorage } = require('async_hooks');
 const { now } = require('../db');
 const { LOG_LEVELS } = require('../../shared/constants');
 
-function createLogService({ db, retentionDays = 30 }) {
+function createLogService({ db, retentionDays = 30, events } = {}) {
+  const context = new AsyncLocalStorage();
   function write(level, source, message, meta) {
     const safeLevel = LOG_LEVELS.includes(level) ? level : 'info';
     const safeMessage = redact(String(message));
-    const safeMeta = meta ? redact(meta) : null;
+    let safeMeta = meta || context.getStore() ? redact({ ...(meta || {}), ...(context.getStore() || {}) }) : null;
+    if (safeMeta && JSON.stringify(safeMeta).length > 8000) safeMeta = { employeeId: safeMeta.employeeId, sessionId: safeMeta.sessionId, aiCommandId: safeMeta.aiCommandId, truncated: true };
     try {
       db.run('INSERT INTO logs (level, source, message, meta, created_at) VALUES (?,?,?,?,?)',
         [safeLevel, source, safeMessage.slice(0, 2000), safeMeta ? JSON.stringify(safeMeta).slice(0, 8000) : null, now()]);
+      const id = db.lastId();
+      events?.emit('log.created', { id, level: safeLevel, source, message: safeMessage.slice(0, 2000), meta: safeMeta, created_at: now() });
     } catch (error) {
       console.error('[log]', source, safeMessage, error.message);
     }
@@ -18,6 +23,11 @@ function createLogService({ db, retentionDays = 30 }) {
   }
 
   return {
+    setEvents: (value) => { events = value; },
+    withContext: (meta, fn) => context.run({ ...(context.getStore() || {}), ...meta }, fn),
+    chat: (employeeId, sessionId = 'default', after = 0) => ({ items: db.all('SELECT * FROM logs WHERE id > ? ORDER BY id DESC LIMIT 1000', [Number(after) || 0])
+      .map((row) => ({ ...row, meta: row.meta ? JSON.parse(row.meta) : null }))
+      .filter((row) => Number(row.meta?.employeeId) === Number(employeeId) && row.meta?.sessionId === sessionId).slice(0, 100).reverse() }),
     debug: (source, message, meta) => write('debug', source, message, meta),
     info: (source, message, meta) => write('info', source, message, meta),
     warn: (source, message, meta) => write('warn', source, message, meta),
@@ -44,4 +54,4 @@ function redact(value) {
   return value;
 }
 
-module.exports = { createLogService };
+module.exports = { createLogService, redact };

@@ -287,7 +287,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/ai\/commands\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.commandCenter.cancel(Number(params[0]), employee.id));
   route('GET', /^\/api\/ai\/chat$/, PERMISSIONS.AI_VIEW, ({ query, employee }) => ({
     messages: services.commandCenter.list(Number(query.limit) || 40).filter((item) => item.employeeId === employee.id),
-    tasks: services.automation.list(),
+    tasks: [...services.automation.list(), ...services.scheduler.list(200).filter((task) => task.createdBy === employee.id)],
     capabilities: services.capabilities.list(),
     devices: services.devices.list({ status: 'active' }),
     dialogue: services.adminDialogue.getHistory(employee.id, dialogueSession(query.sessionId))
@@ -296,6 +296,8 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/ai\/chat\/reset$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.reset(employee.id, dialogueSession(body.sessionId)));
   route('PATCH', /^\/api\/ai\/chat\/plan$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.editPlan({ planId: body.planId, action: body.action, taskId: body.taskId, text: body.text, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
   route('POST', /^\/api\/ai\/chat\/plan\/execute$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.executePlan({ planId: body.planId, employeeId: employee.id, sessionId: dialogueSession(body.sessionId) }));
+  route('GET', /^\/api\/ai\/chat\/logs$/, PERMISSIONS.AI_VIEW, ({ query, employee }) => services.logs.chat(employee.id, dialogueSession(query.sessionId), query.after));
+  route('POST', /^\/api\/ai\/chat\/prompts\/review$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.adminDialogue.reviewPrompt({ employeeId: employee.id, sessionId: dialogueSession(body.sessionId), reviewId: body.reviewId, approve: body.approve }));
   const scheduledTaskOrNull = (id) => { try { return services.scheduler?.get(Number(id)) || null; } catch { return null; } };
   const adminTasks = (status) => {
     const legacy = services.automation.list({ status: status || null });
@@ -589,6 +591,8 @@ function createApiServer({ config, db, services, logs, events }) {
       const token = url.searchParams.get('token');
       const employee = services.auth.authenticate(token);
       ws.employee = employee;
+      ws.authToken = token;
+      ws.dialogueSession = dialogueSession(url.searchParams.get('sessionId') || 'default');
       clients.add(ws);
       ws.send(JSON.stringify({ event: 'hello', data: { user: employee.name, time: new Date().toISOString() } }));
       ws.on('close', () => clients.delete(ws));
@@ -616,6 +620,13 @@ function createApiServer({ config, db, services, logs, events }) {
 
   events.on('broadcast', (event, data) => {
     for (const ws of clients) {
+      if (event === 'log.created') {
+        try {
+          const current = services.auth.authenticate(ws.authToken);
+          if (current.role !== 'admin' || current.id !== Number(data?.meta?.employeeId) || ws.dialogueSession !== data?.meta?.sessionId) continue;
+          services.auth.requirePermission(current, PERMISSIONS.AI_VIEW);
+        } catch { continue; }
+      }
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ event, data }));
     }
     if (!event.startsWith('android.') || !data?.deviceId) return;

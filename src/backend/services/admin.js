@@ -244,7 +244,8 @@ function createAdminService({ db, config, key, logs, events }) {
 
   function listAiPrompts() {
     const config = readJsonSetting('ai.prompts') || { active: 1, versions: [] };
-    return { active: config.active || null, versions: config.versions || [] };
+    const versions = config.versions || [];
+    return { active: versions.some((row) => row.version === config.active) ? config.active : null, versions };
   }
 
   function saveAiPrompt({ content, version, activate }) {
@@ -257,7 +258,7 @@ function createAdminService({ db, config, key, logs, events }) {
     // Only one version is active at a time: saving a new version activates it unless
     // the caller explicitly asks to keep the previous one active.
     const keepActive = activate === false || (activate === undefined && !isNew && current.active !== nextVersion);
-    const active = keepActive ? (current.active || nextVersion) : nextVersion;
+    const active = keepActive ? current.active : nextVersion;
     db.setSetting('ai.prompts', JSON.stringify({ active, versions }));
     logs.info('ai', 'حفظ إصدار تعليمات AI', { version: nextVersion, active });
     return listAiPrompts();

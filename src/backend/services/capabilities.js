@@ -604,6 +604,7 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
         throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'تم التنفيذ لكن فشل التحقق من النتيجة', 502);
       }
       events?.emit('capability.executed', { capability: descriptor.id, ok: true });
+      logs?.info('capability', 'نتيجة القدرة الفعلية', { capability: descriptor.id, aiCommandId, status: 'succeeded', output: descriptor.approval ? { verified: true } : result });
       return { status: 'succeeded', capability: descriptor.id, result, summary: planned.summary, plan: planned.steps };
     } catch (error) {
       events?.emit('capability.executed', { capability: descriptor.id, ok: false, error: error.message });
@@ -696,7 +697,8 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
       source: `الهاتف: ${deviceName(command.device_id)}`
     });
     events?.emit('android.command.finished', { id: command.id, deviceId: command.device_id, status });
-    logs?.info('android_command', 'استلام نتيجة أمر Android', { commandId: command.id, deviceId: command.device_id, status });
+    const trace = safeJson(db.getSetting(`admin.command.context.${command.ai_command_id}`)) || {};
+    logs?.info('android_command', 'استلام نتيجة أمر Android', { ...trace, commandId: command.id, aiCommandId: command.ai_command_id, deviceId: command.device_id, status, output: command.capability === 'device.send_sms' ? { providerAccepted: status === 'succeeded' } : result });
     return { accepted: true, duplicate: false, status, commandId: command.id };
   }
 

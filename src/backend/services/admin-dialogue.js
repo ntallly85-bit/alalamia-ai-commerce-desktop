@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { badRequest, notFound } = require('../../shared/errors');
 const { normalizeText, splitRequests, analyzeMessage, createDialogueStore } = require('../../ai-engine/dialogue');
 const { normalizeDigits, extractPeriod } = require('../../ai-engine/command-intents');
+const { createAdminChatTools } = require('./admin-chat-tools');
 
 // These command-center operations have actual executors; campaign_prepare deliberately does not.
 const COMMAND_ACTIONS = new Set(['sales_analysis', 'weekly_report', 'top_products', 'unanswered_messages',
@@ -13,9 +14,10 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const stamp = () => new Date().toISOString();
 const digits = (text) => normalizeDigits(String(text || ''));
 
-function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler } = {}) {
+function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs } = {}) {
   if (!commandCenter || !capabilities) throw new Error('Admin dialogue requires commandCenter and capabilities');
   const contexts = dialogueStore || createDialogueStore({ db });
+  const chatTools = createAdminChatTools({ admin, scheduler });
   // admin/store/messaging stay behind the registered read/execute paths. No customer dialogue is read.
   void admin; void store; void messaging;
 
@@ -50,6 +52,8 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     while (state.history.length > 1 && JSON.stringify(state.history).length > 24000) state.history.shift();
   }
   function finish(state, response) {
+    if (response.id) db?.setSetting(`admin.command.context.${response.id}`, JSON.stringify({ employeeId: Number(state.owner), sessionId: state.sessionId }));
+    logs?.withContext?.({ employeeId: Number(state.owner), sessionId: state.sessionId }, () => logs.info('admin_chat', 'نتيجة المحادثة', { status: response.state || response.status, aiCommandId: response.id || null }));
     turn(state, 'assistant', response.reply, { status: response.status, commandId: response.id || null });
     save(state);
     return { ...response, dialogue: dialogue(state) };
@@ -454,6 +458,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       if (item.commandId && ['queued', 'delivered', 'running', 'approved'].includes(ownedCommand(state, item.commandId).status)) throw badRequest('بدأ تنفيذ أمر؛ انتظر نتيجته قبل تغيير الخطة');
       if (item.status === 'submitting') throw badRequest('حالة إرسال مهمة غير مؤكدة؛ تحقق من مركز الأوامر قبل التعديل');
     }
+    const previousPlan = clone(plan);
     for (const item of plan.tasks) {
       if (item.status === 'completed_verified') continue;
       cancelUnexecuted(state, item);
@@ -464,6 +469,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     else plan.tasks.splice(plan.tasks.indexOf(target), 1, task(replacement));
     plan.revision += 1; plan.status = 'draft'; plan.executionRequested = false;
     reindex(plan); state.pending = null;
+    chatTools.remember(state, { kind: 'plan', previous: previousPlan, expected: chatTools.hash(plan) });
     return answer(state, `عدّلت الخطة وألغيت طلبات الموافقة غير المنفذة السابقة.\n${planReply(plan)}`, 'planned');
   }
 
@@ -491,6 +497,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
           timezone: 'UTC'
         }, Number(state.owner));
         state.pending = null;
+        state.managedTasks = [...new Set([...(state.managedTasks || []), task.id])].slice(-100);
         const message = `تم إنشاء المهمة المجدولة «${task.name}». الموعد القادم: ${task.nextRunAt || 'بانتظار الموافقة'}.`;
         return { id: null, status: 'completed_verified', state: 'completed_verified', result: { message, data: { task } }, plan: [], agent: null, reply: message, dialogue: dialogue(state) };
       }
@@ -510,8 +517,9 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       const n = analysis.normalized;
       turn(state, 'user', text);
       refresh(state);
-      let response;
-      if (analysis.isReset) {
+      let response = chatTools.handle(state, text, execute);
+      if (response) { /* Management commands use existing prompt/scheduler stores. */ }
+      else if (analysis.isReset) {
         if (state.plan) for (const item of state.plan.tasks) cancelUnexecuted(state, item);
         if (state.lastAction?.commandId) cancelUnexecuted(state, state.lastAction);
         state = contexts.reset('admin', who.owner, who.sessionId);
@@ -524,8 +532,13 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         const combined = pending.field === 'action' ? `أنشئ مهمة ${text} ${schedule}` : `${pending.text} ${text}`;
         response = await scheduledTask(state, combined, execute);
       }
-      else if (!state.plan && !state.pending && splitRequests(text).length === 1 && scheduled(text)) {
+      else if ((!state.plan || /^(?:انشئ|اعمل|سجل|ذكرني)\s/.test(n)) && !state.pending && splitRequests(text).length === 1 && scheduled(text)) {
         response = await scheduledTask(state, text, execute);
+      }
+      else if (state.lastAction?.action && /sales|orders.today/.test(state.lastAction.action.capability) && /^(?:و|طيب\s*)?(?:اليوم|الاسبوع|الشهر)[.!؟?]*$/.test(n) && extractPeriod(text)) {
+        const a = clone(state.lastAction.action);
+        a.params.days = extractPeriod(text).days; a.text = String(text); a.contextual = true;
+        response = await runAction(state, a, execute, false);
       }
       else if (analysis.isConfirmation && state.plan) response = execute ? await executeInternal(state, state.plan.id) : answer(state, planReply(state.plan), 'planned');
       else if (state.plan && /^(?:اعرض|وريني|شوف|ما هي|ايش)?\s*(?:الخطه|خطه التنفيذ|الخطة الحاليه)[.!؟?]*$/.test(n)) response = answer(state, planReply(state.plan), 'planned');
@@ -636,7 +649,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
           if (a.messageRequest) {
             state.pending = { kind: 'message_request', channel: messageChannel(text), conversationId: messageConversation(text), recipient: phone(text), text: body(text), original: a.text };
             response = answer(state, 'ما القناة المطلوبة، ومن المستلم تحديدًا، وما نص الرسالة؟ لن أرسل شيئًا قبل اكتمال البيانات والموافقة.');
-          } else if (!a.capability) response = answer(state, `${state.expired ? 'انتهى السياق السابق. ' : ''}${a.question}`);
+          } else if (!a.capability) response = a.unavailable || state.expired ? answer(state, `${state.expired ? 'انتهى السياق السابق. ' : ''}${a.question}`) : await chatTools.converse(state, a.question);
           else {
             try {
               a = validate(await resolveProduct(state, a));
@@ -671,7 +684,12 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     const who = identity(employeeId, sessionId);
     return contexts.run('admin', who.owner, who.sessionId, async (state) => finish(state, await executeInternal(state, planId)));
   }
-  return { send, getHistory, reset, editPlan, executePlan };
+  async function reviewPrompt({ employeeId, sessionId = 'default', reviewId, approve } = {}) {
+    const who = identity(employeeId, sessionId);
+    return contexts.run('admin', who.owner, who.sessionId, (state) => finish(state, chatTools.approvePrompt(state, reviewId, approve === true)));
+  }
+  const traced = (fn) => (input = {}) => logs?.withContext ? logs.withContext({ employeeId: input.employeeId, sessionId: input.sessionId || 'default' }, () => fn(input)) : fn(input);
+  return { send: traced(send), getHistory, reset, editPlan: traced(editPlan), executePlan: traced(executePlan), reviewPrompt: traced(reviewPrompt) };
 }
 
 module.exports = { createAdminDialogue };
