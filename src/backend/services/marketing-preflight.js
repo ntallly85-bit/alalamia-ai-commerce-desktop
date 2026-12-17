@@ -91,6 +91,14 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     if (eligible.length === 0) blockers.push('no_eligible_recipients');
     if (missingVariables.length) blockers.push('missing_variables');
     if (adapterStatus.status !== 'ready') blockers.push(`channel_${adapterStatus.status}`);
+    const dataStatusCounts = audienceData.summary?.dataStatus || {};
+    const nonVerifiedStatuses = Object.entries(dataStatusCounts)
+      .filter(([status, count]) => status !== 'verified' && Number(count) > 0)
+      .map(([status]) => status);
+    if (nonVerifiedStatuses.length) blockers.push(...nonVerifiedStatuses.map((status) => `audience_data_${status}`));
+    else if (audienceData.provenance?.data_status && audienceData.provenance.data_status !== 'verified') {
+      blockers.push(`audience_data_${audienceData.provenance.data_status}`);
+    }
     const report = {
       channel: { code, label: adapter.label, accountId: accountId ? Number(accountId) : null, status: adapterStatus },
       audience: {
@@ -98,7 +106,10 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
         fingerprint: audienceData.fingerprint,
         mode: audienceData.mode,
         label: audienceData.label,
-        total: audienceData.summary?.total ?? audienceData.items.length,
+        total: audienceData.summary?.matchingTotal ?? audienceData.summary?.total ?? audienceData.items.length,
+        matchingTotal: audienceData.summary?.matchingTotal ?? audienceData.summary?.total ?? audienceData.items.length,
+        pageCount: audienceData.summary?.pageCount ?? audienceData.items.length,
+        pagination: audienceData.pagination || null,
         registered: audienceData.summary?.registered ?? 0,
         guests: audienceData.summary?.guests ?? 0,
         duplicates: audienceData.summary?.duplicates ?? 0,
@@ -131,6 +142,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
 
   function checkRecipient({ item, code, adapterStatus, validation, fcmTargets }) {
     const reasons = [];
+    if (item.provenance?.data_status && item.provenance.data_status !== 'verified') reasons.push(`data_${item.provenance.data_status}`);
     if (!item.phone) reasons.push('phone_invalid');
     if (item.optOut?.status === 'opted_out') reasons.push('opted_out');
     if (item.channels?.[code] !== true) reasons.push(item.exclusions?.[code] || 'channel_not_available');

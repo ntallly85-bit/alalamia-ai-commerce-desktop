@@ -51,7 +51,18 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
     const report = preflightData.report || preflightData;
     const blockers = report.readiness?.blockers || [];
     const dryRunChannelBlockers = new Set(['channel_not_configured', 'channel_preview_only']);
-    const hardBlockers = mode === 'live' ? blockers : blockers.filter((blocker) => !dryRunChannelBlockers.has(blocker));
+    const hardBlockers = mode === 'live' ? [...blockers] : blockers.filter((blocker) => !dryRunChannelBlockers.has(blocker));
+    const dataStatusCounts = report.audience?.dataStatus || {};
+    const nonVerifiedStatuses = Object.entries(dataStatusCounts)
+      .filter(([status, count]) => status !== 'verified' && Number(count) > 0)
+      .map(([status]) => status);
+    if (!nonVerifiedStatuses.length && report.audience?.provenance?.data_status && report.audience.provenance.data_status !== 'verified') {
+      nonVerifiedStatuses.push(report.audience.provenance.data_status);
+    }
+    for (const status of nonVerifiedStatuses) {
+      const blocker = `audience_data_${status}`;
+      if (!hardBlockers.includes(blocker)) hardBlockers.push(blocker);
+    }
     if (hardBlockers.length) throw badRequest(`تقرير ما قبل الإرسال غير جاهز: ${hardBlockers.join('، ')}`);
     const channel = typeof report.channel === 'string' ? report.channel : report.channel?.code;
     const accountId = preflightData.accountId ?? report.channel?.accountId ?? null;

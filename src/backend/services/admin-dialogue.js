@@ -136,7 +136,8 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     if (/(?:متى|موعد|تاريخ|اعرض|عرض|وريني|شوف).*(?:عيد|رمضان|حج|عرفه|عرفة|مولد|عاشوراء|مناسبه|مناسبة)|(?:المناسبات|مناسبات).*(?:قادمه|قادمة|مؤكده|مؤكدة)/.test(n)) {
       const country = /السعودية|سعودي|saudi/.test(n) ? 'SA' : /اليمن|يمني|yemen/.test(n) ? 'YE' : /الامارات|الإمارات|امارات|uae/.test(n) ? 'AE' : null;
       const type = /وطني|وطنية|استقلال|تأسيس|national/.test(n) ? 'national' : /تجاري|تجارية|black friday|cyber monday/.test(n) ? 'commercial' : /ديني|دينية|رمضان|عيد|حج|عرفه|عرفة|مولد|عاشوراء|religious/.test(n) ? 'religious' : null;
-      return action('marketing.events.upcoming', { ...(country ? { country } : {}), ...(type ? { type } : {}), ...(/مؤكد|مؤكدة|confirmed/.test(n) ? { confirmedOnly: true } : {}) }, raw);
+      const dateQuestion = /(?:متى|موعد|تاريخ)/.test(n);
+      return action('marketing.events.upcoming', { ...(country ? { country } : {}), ...(type ? { type } : {}), ...(dateQuestion || /مؤكد|مؤكدة|confirmed/.test(n) ? { confirmedOnly: true } : {}) }, raw);
     }
     const reminderType = /سلة|سلال|cart/.test(n) ? 'abandoned_cart' : /عودة المخزون|عاد.*المخزون|back.*stock/.test(n) ? 'back_in_stock' : /اعادة شراء|إعادة شراء|repurchase/.test(n) ? 'product_repurchase' : null;
     if (reminderType && /(?:انشئ|أنشئ|اضف|أضف|اعمل|جهز|ذكرني)/.test(n)) {

@@ -52,6 +52,77 @@ test('audience rules are sent to Laravel and provenance is preserved, never inve
   assert.equal(result.summary.dataStatus.verified, 1);
 });
 
+test('audience pagination keeps matching totals and saved segment/group criteria', async (t) => {
+  const db = await tempDb(t);
+  const payloads = [];
+  const store = {
+    async audienceQuery(payload) {
+      payloads.push(payload);
+      return {
+        source: 'Laravel', generated_at: '2026-12-14T10:00:00Z', recipients: [],
+        summary: { total: 0, registered: 0, guests: 0, duplicates: 0, invalid_phones: 0, total_matching: 25 },
+        pagination: { page: payload.page || 1, pageSize: payload.page_size || 1000, total: 25, pages: 25 }
+      };
+    }
+  };
+  const audience = createAudienceService({ db, store, logs });
+  const page = await audience.build({ mode: 'all', pageSize: 1 });
+  assert.equal(page.summary.pageCount, 0);
+  assert.equal(page.summary.matchingTotal, 25);
+  assert.equal(page.pagination.total, 25);
+
+  await audience.build({ mode: 'segment', segment: 'vip' });
+  assert.equal(payloads[1].filters.spend_min, 100000);
+
+  const group = audience.saveGroup({
+    name: 'مشترون متكررون',
+    kind: 'dynamic',
+    criteria: {
+      mode: 'all',
+      filters: { orders_min: 3 },
+      rules: { operator: 'OR', conditions: [{ field: 'total_spent', operator: 'gte', value: 500 }] }
+    }
+  });
+  await audience.build({ mode: 'group', groupId: group.id });
+  assert.equal(payloads[2].filters.orders_min, 3);
+  assert.equal(payloads[2].filters.rules.operator, 'OR');
+});
+
+test('unverified audience rows block preflight and change the snapshot fingerprint', async (t) => {
+  const db = await tempDb(t);
+  let phone = '+967700000007';
+  const store = {
+    async audienceQuery() {
+      return {
+        source: 'Laravel', generated_at: '2026-12-14T10:00:00Z',
+        recipients: [{
+          customer_key: 'user:7', customer_id: 7, name: 'عميل', phone, is_guest: false,
+          orders_count: 1, total_spent: 100, channels: { sms: true }, exclusions: {},
+          provenance: { source_system: 'Laravel', source_record_id: 'user:7', data_status: 'unverified' }
+        }],
+        summary: { total: 1, registered: 1, guests: 0, duplicates: 0, invalid_phones: 0, total_matching: 1 },
+        pagination: { page: 1, pageSize: 1000, total: 1, pages: 1 }
+      };
+    }
+  };
+  const adapters = {
+    get() {
+      return { label: 'SMS', status: () => ({ configured: true, status: 'ready', errors: [] }), validate: () => ({ ok: true, errors: [] }) };
+    }
+  };
+  const audience = createAudienceService({ db, store, logs });
+  const preflight = createMarketingPreflightService({ db, audience, adapters, store, logs });
+  const first = await audience.build({ mode: 'all' });
+  assert.equal(first.provenance.data_status, 'unverified');
+  const report = await preflight.build({ audience: first, channel: 'sms', message: { body: 'مرحبًا {{name}}' } });
+  assert.equal(report.readiness.ready, false);
+  assert.ok(report.readiness.blockers.includes('audience_data_unverified'));
+
+  phone = '+967700000099';
+  const second = await audience.build({ mode: 'all' });
+  assert.notEqual(second.fingerprint, first.fingerprint);
+});
+
 test('reminder evaluation uses real candidate references and reports unavailable sources honestly', async (t) => {
   const db = await tempDb(t);
   let payloadSeen = null;
@@ -154,6 +225,22 @@ test('event import stores source provenance and requires an explicit confirmatio
   assert.equal(events.assertCampaignAllowed(event.id).id, event.id);
 });
 
+test('event import never trusts a non-http source URL from a feed', async (t) => {
+  const db = await tempDb(t);
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8' });
+    response.end('BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:unsafe-1\r\nSUMMARY:مناسبة غير آمنة\r\nDTSTART;VALUE=DATE:20261220\r\nURL:javascript:alert(1)\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const events = createEventsService({ db, logs, allowPrivateSources: true });
+  const sourceUrl = `http://127.0.0.1:${server.address().port}/events.ics`;
+  const source = events.saveSource({ sourceKey: 'unsafe_test', name: 'مصدر اختبار', url: sourceUrl, kind: 'ics', defaultType: 'custom' });
+  await events.importSource(source.id);
+  const [event] = events.list();
+  assert.equal(event.sourceUrl, sourceUrl);
+});
+
 test('message templates store only admin content and expose real variables', async (t) => {
   const db = await tempDb(t);
   const templates = createTemplateService({ db });
@@ -164,4 +251,8 @@ test('message templates store only admin content and expose real variables', asy
   const updated = templates.save({ templateKey: 'repurchase_sms', name: 'إعادة شراء محدث', channel: 'sms', body: 'مرحبًا {{name}}' });
   assert.equal(updated.name, 'إعادة شراء محدث');
   assert.deepEqual(updated.variables, ['name']);
+  const updatedById = templates.save({ id: saved.id, name: 'إعادة شراء بالمعرف' });
+  assert.equal(updatedById.id, saved.id);
+  assert.equal(updatedById.name, 'إعادة شراء بالمعرف');
+  assert.equal(updatedById.body, updated.body);
 });

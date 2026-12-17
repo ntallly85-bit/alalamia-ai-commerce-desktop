@@ -22,6 +22,11 @@ function isoDate(value) {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : null;
 }
 
+function httpUrl(value) {
+  const text = String(value || '').trim();
+  return /^https?:\/\//i.test(text) ? text : null;
+}
+
 function unfold(text) {
   return String(text || '').replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '');
 }
@@ -50,7 +55,7 @@ function parseIcs(text) {
       end_date: end,
       calendar: props.CALSCALE || 'gregorian',
       source_reference: props.URL || props.UID || null,
-      source_url: props.URL || null,
+      source_url: httpUrl(props.URL),
       date_status: 'pending_confirmation',
       metadata: { description: props.DESCRIPTION || null, categories: props.CATEGORIES || null }
     });
@@ -72,7 +77,7 @@ function parseJsonEvents(text) {
       end_date: isoDate(item.end_date || item.endDate) || start,
       calendar: item.calendar || 'gregorian',
       source_reference: item.source_reference || item.reference || null,
-      source_url: item.source_url || item.url || null,
+      source_url: httpUrl(item.source_url || item.url),
       date_status: DATE_STATUSES.has(item.date_status) ? item.date_status : 'pending_confirmation',
       metadata: item.metadata && typeof item.metadata === 'object' ? item.metadata : {}
     };
@@ -91,6 +96,19 @@ function createEventsService({ db, fetchImpl = global.fetch, logs, allowPrivateS
     try { parsed = new URL(url); } catch { throw badRequest('رابط المصدر غير صالح'); }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw badRequest('رابط المصدر يجب أن يكون http(s)');
     if (privateHost(parsed.hostname)) throw badRequest('مصادر الشبكة الداخلية غير مسموحة');
+  }
+
+  async function fetchWithSafeRedirects(url, options) {
+    let current = url;
+    for (let redirects = 0; redirects <= 3; redirects++) {
+      assertFetchableSource(current);
+      const response = await fetchImpl(current, { ...options, redirect: 'manual' });
+      if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+      const location = response.headers?.get?.('location');
+      if (!location) return response;
+      current = new URL(location, current).toString();
+    }
+    throw Object.assign(new Error('عدد تحويلات المصدر كبير'), { dataStatus: 'failed' });
   }
 
   function listSources() {
@@ -135,7 +153,7 @@ function createEventsService({ db, fetchImpl = global.fetch, logs, allowPrivateS
     if (typeof fetchImpl !== 'function') throw badRequest('جلب المصادر غير متاح');
     let response;
     try {
-      response = await fetchImpl(source.url, { headers: { Accept: source.kind === 'ics' ? 'text/calendar' : 'application/json' }, signal: AbortSignal.timeout(20000) });
+      response = await fetchWithSafeRedirects(source.url, { headers: { Accept: source.kind === 'ics' ? 'text/calendar' : 'application/json' }, signal: AbortSignal.timeout(20000) });
     } catch (error) {
       db.run('UPDATE event_sources SET last_checked_at=?, updated_at=? WHERE id=?', [now(), now(), source.id]);
       throw Object.assign(new Error(`تعذر جلب المصدر: ${String(error.message || error).slice(0, 200)}`), { dataStatus: 'failed' });
@@ -154,7 +172,7 @@ function createEventsService({ db, fetchImpl = global.fetch, logs, allowPrivateS
       const externalId = item.external_id || crypto.createHash('sha256').update(`${item.name}|${item.start_date}`).digest('hex').slice(0, 32);
       const existing = db.get('SELECT id FROM marketing_events WHERE source_id=? AND external_id=?', [source.id, externalId]);
       const dateStatus = 'pending_confirmation';
-      const sourceUrl = item.source_url || source.url;
+      const sourceUrl = httpUrl(item.source_url) || source.url;
       if (existing) {
         db.run(`UPDATE marketing_events SET name=?, type=?, country=?, start_date=?, end_date=?, calendar=?, source_reference=?, source_url=?, date_status=?, verification_status=?, fetched_at=?, metadata_json=?, updated_at=? WHERE id=?`, [
           item.name, type, source.country, item.start_date, item.end_date, item.calendar || source.defaultCalendar, item.source_reference || externalId,

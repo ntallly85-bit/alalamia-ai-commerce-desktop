@@ -34,18 +34,21 @@ function createTemplateService({ db } = {}) {
   }
 
   function save(input = {}, employeeId = null) {
-    const key = String(input.templateKey || input.template_key || '').trim().toLowerCase();
-    const name = String(input.name || '').trim();
-    const channel = String(input.channel || '');
-    const body = String(input.body || '').trim();
+    const id = input.id ? Number(input.id) : null;
+    const existingById = id ? db.get('SELECT * FROM message_templates WHERE id=?', [id]) : null;
+    if (id && !existingById) throw notFound('القالب غير موجود');
+    const key = String(input.templateKey || input.template_key || existingById?.template_key || '').trim().toLowerCase();
+    const name = String(input.name || existingById?.name || '').trim();
+    const channel = String(input.channel || existingById?.channel || '');
+    const body = String(input.body || existingById?.body || '').trim();
     if (!/^[a-z0-9][a-z0-9_-]{2,80}$/.test(key)) throw badRequest('معرّف القالب غير صالح');
     if (!name) throw badRequest('اسم القالب مطلوب');
     if (!CHANNELS.has(channel)) throw badRequest('قناة القالب غير مدعومة');
     if (!body) throw badRequest('نص القالب مطلوب');
     const variables = [...new Set([...body.matchAll(VARIABLE)].map((match) => match[1]))];
     const at = now();
-    const existing = db.get('SELECT id FROM message_templates WHERE template_key=?', [key]);
-    const values = [key, name, channel, input.reminderType || null, input.eventType || null, body, JSON.stringify(variables), input.status || 'active', 'admin', employeeId || null, at, at];
+    const existing = existingById || db.get('SELECT id FROM message_templates WHERE template_key=?', [key]);
+    const values = [key, name, channel, input.reminderType ?? existingById?.reminder_type ?? null, input.eventType ?? existingById?.event_type ?? null, body, JSON.stringify(variables), input.status || existingById?.status || 'active', 'admin', employeeId || null, at, at];
     if (existing) {
       db.run(`UPDATE message_templates SET template_key=?, name=?, channel=?, reminder_type=?, event_type=?, body=?, variables_json=?, status=?, source='admin', created_by=COALESCE(created_by, ?), updated_at=? WHERE id=?`,
         [...values.slice(0, 8), values[9], at, existing.id]);

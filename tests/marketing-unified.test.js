@@ -41,7 +41,8 @@ async function fixture(t, { fetchImpl } = {}) {
             product_ids: [101], product_names: ['منتج'], category_ids: [5], abandoned_cart_count: 0,
             last_activity_at: '2026-12-01T10:00:00Z', registered_at: '2025-01-01T10:00:00Z',
             channels: { firebase: true, whatsapp: true, sms: true }, exclusions: {},
-            opt_out: { status: 'unknown', source: null, changed_at: null }
+            opt_out: { status: 'unknown', source: null, changed_at: null },
+            provenance: { source_system: 'Laravel', source_record_id: 'user:7', source_reference: 'users/7', fetched_at: '2026-12-14T10:00:00Z', verified_at: '2026-12-14T10:00:00Z', data_status: 'verified' }
           },
           {
             customer_key: 'guest:+967700000008', customer_id: null, external_type: 'guest', external_id: null,
@@ -50,13 +51,15 @@ async function fixture(t, { fetchImpl } = {}) {
             first_order_at: '2026-12-02T10:00:00Z', avg_order_value: 80, product_ids: [101], product_names: ['منتج'],
             category_ids: [5], abandoned_cart_count: 0, last_activity_at: '2026-12-02T10:00:00Z',
             channels: { firebase: false, whatsapp: true, sms: true }, exclusions: { firebase: 'guest_not_fcm' },
-            opt_out: { status: 'unknown', source: null, changed_at: null }
+            opt_out: { status: 'unknown', source: null, changed_at: null },
+            provenance: { source_system: 'Laravel', source_record_id: 'guest:+967700000008', source_reference: 'orders.guest_shipping_address', fetched_at: '2026-12-14T10:00:00Z', verified_at: '2026-12-14T10:00:00Z', data_status: 'verified' }
           },
           {
             customer_key: 'user:8', customer_id: 8, external_type: 'user', external_id: 8, name: 'عميل مكرر',
             phone: '+967700000007', is_guest: false, source: 'store_user', orders_count: 1, total_spent: 50,
             last_activity_at: '2026-12-03T10:00:00Z', channels: { firebase: true, whatsapp: true, sms: true },
-            exclusions: {}, opt_out: { status: 'unknown', source: null, changed_at: null }
+            exclusions: {}, opt_out: { status: 'unknown', source: null, changed_at: null },
+            provenance: { source_system: 'Laravel', source_record_id: 'user:8', source_reference: 'users/8', fetched_at: '2026-12-14T10:00:00Z', verified_at: '2026-12-14T10:00:00Z', data_status: 'verified' }
           }
         ],
         summary: { total: 3, registered: 2, guests: 1, duplicates: 0, invalid_phones: 0, per_channel: { firebase: 2, whatsapp: 3, sms: 3 }, excluded: { guest_not_fcm: 1 } },

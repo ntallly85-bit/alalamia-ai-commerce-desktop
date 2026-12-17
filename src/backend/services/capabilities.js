@@ -316,7 +316,9 @@ const CAPABILITIES = [
       if (!services.audience) throw badRequest('خدمة الجمهور غير متاحة');
       const data = await services.audience.build({ mode: params.mode, segment: params.segment, productId: params.productId, minSpend: params.minSpend, limit: params.limit, filters: params.filters || {}, rules: params.rules || {} });
       return {
-        total: data.summary.total,
+        total: data.summary.matchingTotal ?? data.summary.total,
+        matchingTotal: data.summary.matchingTotal ?? data.summary.total,
+        pageCount: data.summary.pageCount ?? data.summary.total,
         registered: data.summary.registered,
         guests: data.summary.guests,
         excluded: data.summary.excluded,
@@ -426,11 +428,14 @@ const CAPABILITIES = [
       const body = template?.body || params.body;
       const channel = template?.channel || params.channel;
       if (!String(body || '').trim()) throw badRequest('نص الرسالة أو قالب معتمد مطلوب');
-      const audienceData = await services.audience.build({ mode: params.audienceMode, productId: params.productId, minSpend: params.minSpend, limit: 500 });
+      const audienceData = await services.audience.build({ mode: params.audienceMode, productId: params.productId, minSpend: params.minSpend, limit: 5000 });
+      if (audienceData.summary.matchingTotal > audienceData.summary.pageCount) {
+        throw badRequest(`الجمهور المطابق ${audienceData.summary.matchingTotal} أكبر من حد التجهيز ${audienceData.summary.pageCount}؛ ضيّق الفلاتر أولًا`);
+      }
       const preflightData = await services.marketingPreflight.build({ audience: audienceData, channel, message: { title: params.title || '', body } });
       if (preflightData.readiness?.ready !== true) throw badRequest(`Preflight غير جاهز: ${preflightData.readiness.blockers.join('، ')}`);
       const task = await services.marketingTasks.create({ preflightId: preflightData.id, serviceType: params.serviceType, mode: 'dry_run', eventId: params.eventId || null });
-      return { taskId: task.id, taskStatus: task.status, preflightId: preflightData.id, audienceTotal: audienceData.summary.total, sendAttempted: false };
+      return { taskId: task.id, taskStatus: task.status, preflightId: preflightData.id, audienceTotal: audienceData.summary.matchingTotal, sendAttempted: false };
     }
   },
   {

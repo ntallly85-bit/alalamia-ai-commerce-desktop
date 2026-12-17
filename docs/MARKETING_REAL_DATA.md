@@ -51,9 +51,9 @@ Laravel (قراءة حقيقية)
 
 ## الاختبارات
 
-- `npm test`: 405 اختبارًا، منها اختبارات الخدمات الجديدة.
+- `npm test`: 408 اختبارًا، منها اختبارات الخدمات الجديدة.
 - `npm run test:e2e`: 7 اختبارات متصفح.
-- Laravel: `test-harness/vendor/bin/phpunit -c phpunit.fcm-patch.xml` — 88 اختبارًا.
+- Laravel: `test-harness/vendor/bin/phpunit -c phpunit.fcm-patch.xml` — 88 اختبارًا (اختبار واحد متجاوز).
 
 الاختبارات المحلية لا ترسل SMS/FCM/WhatsApp ولا تعدل بيانات المتجر. اختبارات `product_repurchase` و`abandoned_cart` في Laravel هي Integration على SQLite وليست اتصالًا بقاعدة الإنتاج.
 

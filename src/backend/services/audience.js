@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
-const { provenance, dataStatus } = require('./provenance');
+const { provenance, countStatuses, aggregateStatus } = require('./provenance');
 
 const MODES = Object.freeze({
   single: 'عميل واحد',
@@ -194,7 +194,7 @@ function createAudienceService({ db, store, logs } = {}) {
     let filters = normalizeFilters(input.filters || {});
     let label = MODES[mode];
     let segment = input.segment || null;
-    const rules = normalizeRules(input.rules || filters.rules || {});
+    let rulesSource = hasRules(input.rules) ? input.rules : (hasRules(input.filters?.rules) ? input.filters.rules : null);
 
     if (mode === 'single') {
       if (customerIds.length !== 1) throw badRequest('اختيار عميل واحد يتطلب معرف عميل واحد');
@@ -213,8 +213,10 @@ function createAudienceService({ db, store, logs } = {}) {
         queryMode = group.criteria.mode || 'all';
         customerIds = Array.isArray(group.criteria.customerIds) ? group.criteria.customerIds : [];
         customerKeys = Array.isArray(group.criteria.customerKeys) ? group.criteria.customerKeys : [];
-        filters = normalizeFilters({ ...(group.criteria.filters || {}), ...filters });
+        filters = mergeFilters(group.criteria.filters || {}, filters);
         segment = group.criteria.segment || segment;
+        const groupRules = group.criteria.rules || group.criteria.filters?.rules;
+        if (!rulesSource && hasRules(groupRules)) rulesSource = groupRules;
       }
     } else if (mode === 'product_buyers') {
       const productId = Number(input.productId ?? input.filters?.productId ?? filters.product_id);
@@ -243,7 +245,7 @@ function createAudienceService({ db, store, logs } = {}) {
         const definition = SEGMENTS[segment];
         if (!definition) throw badRequest('الشريحة غير معروفة');
         label = definition.label;
-        filters = normalizeFilters({ ...definition.filters, ...filters });
+        filters = mergeFilters(definition.filters, filters);
       }
       queryMode = segment === 'custom' ? 'all' : 'customers';
     }
@@ -252,6 +254,7 @@ function createAudienceService({ db, store, logs } = {}) {
     if (mode === 'guests') queryMode = 'guests';
     if (mode === 'all') queryMode = 'all';
     if (queryMode === 'registered') queryMode = 'customers';
+    const rules = normalizeRules(rulesSource || {});
 
     const payload = {
       mode: queryMode,
@@ -269,16 +272,33 @@ function createAudienceService({ db, store, logs } = {}) {
     summary.matchingTotal = Number(data.summary?.total_matching ?? data.pagination?.total ?? summary.total);
     summary.pageCount = result.items.length;
     const fetchedAt = data.generated_at || now();
+    const audienceStatus = aggregateStatus(summary.dataStatus);
     const sourceProvenance = provenance({
       sourceSystem: data.source || 'Laravel',
       sourceRecordId: null,
       sourceReference: 'crm.audience.query',
       fetchedAt,
-      verifiedAt: fetchedAt,
-      status: 'verified'
+      verifiedAt: audienceStatus === 'verified' ? fetchedAt : null,
+      status: audienceStatus,
+      note: audienceStatus === 'verified' ? null : 'audience_contains_non_verified_rows'
     });
+    const pagination = data.pagination
+      ? { ...data.pagination, supported: true }
+      : { page: payload.page, pageSize: payload.page_size, total: summary.total, pages: 1, supported: false };
     const snapshotDefinition = { mode, label, segment, queryMode, customerIds: [...customerIds].sort((a, b) => a - b), customerKeys: [...customerKeys].sort(), filters, rules, page: payload.page, pageSize: payload.page_size };
-    const snapshotFingerprint = fingerprint({ definition: snapshotDefinition, members: result.items.map((item) => item.customerKey).sort(), source: data.source || 'Laravel' });
+    const memberSnapshot = result.items
+      .map((item) => ({
+        key: item.customerKey,
+        phone: item.phone,
+        name: item.name,
+        metrics: item.metrics,
+        channels: item.channels,
+        exclusions: item.exclusions,
+        optOut: item.optOut,
+        provenance: item.provenance
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key));
+    const snapshotFingerprint = fingerprint({ definition: snapshotDefinition, members: memberSnapshot, source: data.source || 'Laravel' });
     const audience = {
       fingerprint: snapshotFingerprint,
       mode,
@@ -290,7 +310,7 @@ function createAudienceService({ db, store, logs } = {}) {
       summary,
       filters,
       rules,
-      pagination: data.pagination || { page: payload.page, pageSize: payload.page_size, total: summary.total },
+      pagination,
       provenance: sourceProvenance,
       definition: snapshotDefinition,
       sendAttempted: false,
@@ -330,15 +350,6 @@ function createAudienceService({ db, store, logs } = {}) {
   return { build, listGroups, getGroup, saveGroup, deleteGroup, listSegments, SEGMENTS, MODES };
 }
 
-function countStatuses(items) {
-  const counts = { verified: 0, estimated: 0, unverified: 0, unavailable: 0, stale: 0, failed: 0, pending_confirmation: 0 };
-  for (const item of items) {
-    const status = dataStatus(item.provenance?.data_status, 'unverified');
-    counts[status] = (counts[status] || 0) + 1;
-  }
-  return counts;
-}
-
 function normalizeRules(value = {}) {
   const operator = String(value.operator || 'AND').toUpperCase() === 'OR' ? 'OR' : 'AND';
   const allowed = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'not_contains', 'in', 'not_in', 'within_days', 'before', 'after', 'bought', 'not_bought', 'is_true', 'is_false']);
@@ -349,6 +360,18 @@ function normalizeRules(value = {}) {
     return { field, operator: op, value: condition.value ?? null, value2: condition.value2 ?? null };
   });
   return { operator, conditions };
+}
+
+function hasRules(value) {
+  return Boolean(value && typeof value === 'object' && Array.isArray(value.conditions) && value.conditions.length > 0);
+}
+
+function mergeFilters(base = {}, override = {}) {
+  const merged = { ...(base || {}) };
+  for (const [key, value] of Object.entries(override || {})) {
+    if (value !== undefined && value !== null && value !== '') merged[key] = value;
+  }
+  return normalizeFilters(merged);
 }
 
 function normalizeFilters(filters = {}) {

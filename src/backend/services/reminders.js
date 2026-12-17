@@ -3,7 +3,7 @@
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
 const { fingerprint } = require('./audience');
-const { provenance, dataStatus } = require('./provenance');
+const { provenance, dataStatus, countStatuses, aggregateStatus } = require('./provenance');
 
 const TYPES = Object.freeze({
   product_repurchase: { label: 'إعادة شراء منتج', customerFacing: true },
@@ -224,7 +224,8 @@ function createReminderService({ db, store, audience, preflight, marketingTasks,
     return db.all('SELECT * FROM reminder_runs WHERE reminder_id=? ORDER BY id DESC LIMIT ?', [Number(id), Math.min(200, Math.max(1, Number(limit) || 50))]).map(normalizeRun);
   }
 
-  function audienceFromCandidates(reminder, rows) {
+  function audienceFromCandidates(reminder, rows, sourceStatus = null) {
+    const at = now();
     const items = rows.filter((row) => row.eligible).map((row) => {
       const isGuest = row.customerKey.startsWith('guest:');
       return {
@@ -244,22 +245,64 @@ function createReminderService({ db, store, audience, preflight, marketingTasks,
         exclusions: {},
         optOut: row.evidence?.opt_out || { status: 'unknown', source: null, changed_at: null },
         provenance: row.provenance
+          ? provenance({
+            sourceSystem: row.provenance.source_system,
+            sourceRecordId: row.provenance.source_record_id || row.sourceRecordId,
+            sourceReference: row.provenance.source_reference || row.sourceReference,
+            fetchedAt: row.provenance.fetched_at,
+            verifiedAt: row.provenance.verified_at,
+            status: row.provenance.data_status,
+            note: row.provenance.note
+          })
+          : provenance({
+            sourceSystem: 'Laravel',
+            sourceRecordId: row.sourceRecordId,
+            sourceReference: row.sourceReference,
+            fetchedAt: at,
+            verifiedAt: null,
+            status: row.dataStatus || 'unverified'
+          })
       };
     });
     const eligible = rows.filter((row) => row.eligible);
+    const statusCounts = countStatuses(items);
+    const aggregate = sourceStatus && sourceStatus !== 'verified' ? sourceStatus : aggregateStatus(statusCounts);
+    const verified = aggregate === 'verified';
     return {
-      fingerprint: fingerprint({ reminderId: reminder.id, type: reminder.type, candidates: eligible.map((row) => `${row.customerKey}:${row.sourceRecordId}`).sort() }),
+      fingerprint: fingerprint({
+        reminderId: reminder.id,
+        type: reminder.type,
+        candidates: eligible
+          .map((row) => ({ key: row.customerKey, record: row.sourceRecordId, phone: row.phone, evidence: row.evidence, provenance: row.provenance }))
+          .sort((a, b) => String(a.key).localeCompare(String(b.key)) || String(a.record).localeCompare(String(b.record)))
+      }),
       mode: 'reminder',
       label: `${reminder.name} (${TYPES[reminder.type]?.label || reminder.type})`,
       source: 'Laravel reminder query',
-      generatedAt: now(),
+      generatedAt: at,
       items,
-      summary: { total: items.length, registered: items.filter((item) => !item.isGuest).length, guests: items.filter((item) => item.isGuest).length, duplicates: 0, invalidPhones: items.filter((item) => !item.phone).length, perChannel: { firebase: 0, whatsapp: items.filter((item) => item.phone).length, sms: items.filter((item) => item.phone).length }, excluded: rows.filter((row) => !row.eligible).reduce((acc, row) => { const key = row.exclusionReason || 'excluded'; acc[key] = (acc[key] || 0) + 1; return acc; }, {}) },
+      summary: {
+        total: items.length,
+        registered: items.filter((item) => !item.isGuest).length,
+        guests: items.filter((item) => item.isGuest).length,
+        duplicates: 0,
+        invalidPhones: items.filter((item) => !item.phone).length,
+        perChannel: { firebase: 0, whatsapp: items.filter((item) => item.phone).length, sms: items.filter((item) => item.phone).length },
+        excluded: rows.filter((row) => !row.eligible).reduce((acc, row) => { const key = row.exclusionReason || 'excluded'; acc[key] = (acc[key] || 0) + 1; return acc; }, {}),
+        dataStatus: statusCounts
+      },
       filters: { reminderType: reminder.type },
       definition: { mode: 'reminder', reminderId: reminder.id, type: reminder.type, params: reminder.params },
       sendAttempted: false,
       localOnly: true,
-      provenance: provenance({ sourceSystem: 'Laravel', sourceReference: 'crm.reminders.query', fetchedAt: now(), verifiedAt: now(), status: 'verified' })
+      provenance: provenance({
+        sourceSystem: 'Laravel',
+        sourceReference: 'crm.reminders.query',
+        fetchedAt: at,
+        verifiedAt: verified ? at : null,
+        status: aggregate,
+        note: verified ? null : 'reminder_candidates_contain_non_verified_rows'
+      })
     };
   }
 
@@ -269,7 +312,9 @@ function createReminderService({ db, store, audience, preflight, marketingTasks,
     const evaluation = await evaluate(reminder.id, { limit: options.limit || 1000 });
     const eligible = evaluation.candidates.filter((row) => row.eligible);
     if (!eligible.length) throw badRequest('لا يوجد مستلمون مؤهلون من مصدر البيانات الحقيقي');
-    const audienceData = audienceFromCandidates(reminder, evaluation.candidates);
+    if (evaluation.dataStatus !== 'verified') throw badRequest(`مصدر التذكيرات غير مؤكد (${evaluation.dataStatus})؛ لا يمكن تجهيز مهمة`);
+    if (eligible.some((row) => row.dataStatus !== 'verified')) throw badRequest('بعض المرشحين غير متحققين؛ لا يمكن تجهيز مهمة');
+    const audienceData = audienceFromCandidates(reminder, evaluation.candidates, evaluation.dataStatus);
     const preflightData = await preflight.build({ audience: audienceData, channel: reminder.channel, accountId: reminder.accountId, message: reminder.message, employeeId });
     if (preflightData.readiness?.ready !== true) throw badRequest(`ما قبل الإرسال غير جاهز: ${preflightData.readiness.blockers.join('، ')}`);
     const task = await marketingTasks.create({ preflightId: preflightData.id, serviceType: 'reminder', mode, reminderId: reminder.id, eventId: options.eventId || null }, employeeId);
