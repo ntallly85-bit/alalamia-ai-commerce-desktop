@@ -27,7 +27,7 @@ function normalizeArabic(text) {
  * Nothing is advertised as available without a registered worker, device or
  * bridge configuration behind it.
  */
-function createEnvironmentsService({ db, admin, aiSettings, ssh, bridgeStatus, listCapabilities }) {
+function createEnvironmentsService({ db, admin, aiSettings, ssh, bridgeStatus, listCapabilities, agent }) {
   function capabilityList() {
     try { return listCapabilities?.() || []; } catch { return []; }
   }
@@ -247,21 +247,31 @@ function createEnvironmentsService({ db, admin, aiSettings, ssh, bridgeStatus, l
     };
   }
 
-  function aiEnvironment() {
+    function aiEnvironment() {
     const settings = aiSettings?.get?.() || { enabled: true, provider: 'auto' };
     const providers = (admin?.listAiProviders?.() || []).filter((row) => row.enabled && row.model);
     const primaryId = Number(settings.provider);
     const primary = Number.isInteger(primaryId) ? providers.find((row) => row.id === primaryId) : null;
+    let connected = null;
+    try {
+      const status = agent?.status?.();
+      if (status && typeof status.then === 'function') {
+        // async: استخدم آخر قيمة متاحة إن وجدت
+        connected = null;
+      } else if (status && Array.isArray(status.providers)) {
+        connected = status.providers.some((p) => p && p.enabled && p.ok) === true;
+      }
+    } catch (e) { connected = null; }
     return {
       id: 'ai',
       name: 'مزود الذكاء الاصطناعي',
       description: 'تحليل الطلبات وتوليد الردود عبر المزود الرئيسي ثم البدائل المفعّلة.',
       executor: 'desktop',
       available: settings.enabled !== false && providers.length > 0,
-      connected: null,
+      connected,
       reason: settings.enabled === false
         ? 'الذكاء الاصطناعي معطّل من إعدادات الذكاء؛ يُستخدم محلل الأوامر المحلي فقط.'
-        : providers.length ? 'المزود مُهيّأ؛ استخدم اختبار الاتصال للتأكد من توفره قبل الاعتماد عليه.'
+        : providers.length ? (connected === true ? null : 'المزود مُهيّأ؛ استخدم اختبار الاتصال للتأكد من توفره قبل الاعتماد عليه.')
           : 'لا يوجد مزود مفعّل بنموذج محدد. أضف مزودًا من إعدادات الذكاء الاصطناعي.',
       items: providers.map((row) => ({
         id: row.id,

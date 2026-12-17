@@ -150,7 +150,8 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh: sshConnections });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings });
-  const environments = createEnvironmentsService({ db, admin, aiSettings, ssh: sshConnections, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list() });
+  const aiStatusShim = { __cachedStatus: null, status: () => aiStatusShim.__cachedStatus };
+  const environments = createEnvironmentsService({ db, admin, aiSettings, ssh: sshConnections, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list(), agent: aiStatusShim });
   const executionRouter = createExecutionRouter({ capabilities, commandCenter, logs });
   execution.register('admin.command', async (payload, job) => logs.withContext({ employeeId: payload.employeeId, sessionId: payload.sessionId || 'default', jobId: job.id }, async () => {
     const result = await commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true, freshRead: true });
@@ -161,7 +162,11 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const dialogueStore = createDialogueStore({ db });
   const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
-  const automation = createAutomationCenter({ db, logs, commandCenter });
+  
+  aiStatusShim.__refresh = () => { try { Promise.resolve(agent.status()).then(s => { aiStatusShim.__cachedStatus = s; }).catch(() => {}); } catch (e) {} };
+  aiStatusShim.__refresh();
+  setInterval(() => aiStatusShim.__refresh?.(), 60000);
+const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
