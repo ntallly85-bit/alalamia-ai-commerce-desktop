@@ -47,6 +47,7 @@ const TITLES = {
   channels: ['القنوات', 'قنوات التواصل وربط واتساب'],
   whatsapp: ['حسابات واتساب', 'أرقام واتساب المرتبطة بالقنوات'],
   campaigns: ['الحملات', 'الرسائل الجماعية تتطلب موافقة صريحة'],
+  marketing: ['التسويق الموحد', 'جمهور واحد، رسائل، قنوات، مهام وموافقات من محرك التنفيذ المركزي'],
   'command-center': ['مركز قيادة الذكاء الاصطناعي', 'أرسل أوامر عربية، راجع الخطة، ووافق على العمليات الحساسة'],
   ai: ['إعدادات الذكاء الاصطناعي', 'مزودات النماذج المحلية والتحقق منها'],
   knowledge: ['معرفة المتجر', 'التصنيفات والعلامات والبائعون'],
@@ -763,7 +764,7 @@ function channelModal(channel) {
     <div class="form-grid">
       <label class="field">الاسم<input name="name" required value="${esc(channel?.name || '')}"></label>
       <label class="field">النوع<select name="type">
-        ${Object.entries({ manual: 'يدوي / اختبار', whatsapp_cloud: 'WhatsApp Business Platform', whatsapp_web: 'WhatsApp Web (يتطلب موافقة)' }).map(([k, v]) => `<option value="${k}" ${channel?.type === k ? 'selected' : ''}>${v}</option>`).join('')}
+        ${Object.entries({ manual: 'يدوي / اختبار', whatsapp_cloud: 'WhatsApp Business Platform', whatsapp_web: 'WhatsApp Web (يتطلب موافقة)', sms: 'SMS' }).map(([k, v]) => `<option value="${k}" ${channel?.type === k ? 'selected' : ''}>${v}</option>`).join('')}
       </select></label>
       <label class="field">الحالة<select name="status">${Object.entries({ active: 'نشط', inactive: 'متوقف', pending_approval: 'بانتظار الموافقة' }).map(([k, v]) => `<option value="${k}" ${channel?.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     </div>
@@ -773,8 +774,16 @@ function channelModal(channel) {
       <label class="field">Access Token<input name="accessToken" type="password" value="${esc(cfg.accessToken || '')}"></label>
       <label class="field">Verify Token<input name="verifyToken" value="${esc(cfg.verifyToken || '')}"></label>
       <label class="field">App Secret<input name="appSecret" type="password" value="${esc(cfg.appSecret || '')}"></label>
+      <label class="field"><span><input type="checkbox" name="allowFreeText" ${cfg.allowFreeText ? 'checked' : ''} style="width:auto"> السماح بالنص الحر في واتساب (لا يُنصح به للتسويق)</span></label>
+    </div>
+    <h4 style="margin-top:16px">SMS (إن اختير)</h4>
+    <div class="form-grid">
+      <label class="field">المزود<input name="smsProvider" placeholder="اسم المزود" value="${esc(cfg.provider || '')}"></label>
+      <label class="field">عنوان API<input name="smsEndpoint" dir="ltr" value="${esc(cfg.endpoint || '')}"></label>
+      <label class="field">مفتاح API<input name="smsApiKey" type="password" value="${esc(cfg.apiKey || '')}"></label>
+      <label class="field">معرّف المرسل<input name="smsSenderId" value="${esc(cfg.senderId || '')}"></label>
     </div>`, async (data) => {
-    const config = { phoneNumberId: data.phoneNumberId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '' };
+    const config = data.type === 'sms' ? { provider: data.smsProvider || '', endpoint: data.smsEndpoint || '', apiKey: data.smsApiKey || '', senderId: data.smsSenderId || '' } : { phoneNumberId: data.phoneNumberId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '', allowFreeText: data.allowFreeText === 'on' };
     const payload = { name: data.name, type: data.type, status: data.status, config };
     if (channel) await api(`/api/channels/${channel.id}`, { method: 'PATCH', body: payload });
     else await api('/api/channels', { method: 'POST', body: payload });
@@ -874,6 +883,206 @@ const FCM_MODES = { mock: 'Mock — محاكاة محلية بلا إرسال', 
 const FCM_LIVE_WARNING = 'الإرسال الحقيقي عبر FCM يستهدف أجهزة العملاء وقد يصل إليها. قبول المزود ليس إثبات التسليم. تسجيل التأكيد لا يرسل ولا يضع إشعارًا في قائمة الانتظار ولا يجدوله.';
 const FCM_VIEWS = new Set(['command-center', 'campaigns']);
 function isFcmView() { return FCM_VIEWS.has(S.view); }
+
+
+/* ----------------------------- unified marketing ----------------------------- */
+
+let marketingTab = 'quick';
+const marketingState = { audience: null, preflight: null, channels: [], groups: [], segments: [], tasks: [] };
+
+const MARKETING_SERVICE_LABELS = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير' };
+const MARKETING_STATUS_LABELS = {
+  awaiting_approval: 'بانتظار الموافقة', approved: 'معتمدة', scheduled: 'مجدولة', queued: 'في قائمة الانتظار',
+  running: 'قيد التنفيذ', completed: 'مكتملة', partially_succeeded: 'نجاح جزئي', failed: 'فاشلة',
+  uncertain: 'غير مؤكدة', cancelled: 'ملغاة', dry_run: 'Dry Run'
+};
+
+function marketingChannelOptions() {
+  return marketingState.channels.map((channel) => `<option value="${esc(channel.code)}">${esc(channel.label)} — ${channel.status === 'ready' ? 'مهيأة' : channel.status === 'preview_only' ? 'معاينة فقط' : 'غير مهيأة'}</option>`).join('');
+}
+
+function marketingAccountOptions(channelCode) {
+  const channel = marketingState.channels.find((item) => item.code === channelCode);
+  const accounts = Array.isArray(channel?.accounts) ? channel.accounts : [];
+  return `<option value="">الحساب الافتراضي</option>${accounts.map((account) => `<option value="${esc(account.id)}">${esc(account.name)}${account.configured ? '' : ' — غير مهيأ'}</option>`).join('')}`;
+}
+
+function marketingAudiencePayload() {
+  const mode = $('#mkt-mode')?.value || 'all';
+  const payload = { mode, limit: 1000 };
+  if (mode === 'segment') payload.segment = $('#mkt-segment')?.value || 'vip';
+  if (mode === 'group') payload.groupId = Number($('#mkt-group')?.value) || null;
+  if (mode === 'selected') payload.customerIds = String($('#mkt-customer-ids')?.value || '').split(',').map((value) => Number(value.trim())).filter((value) => Number.isSafeInteger(value) && value > 0);
+  payload.filters = {
+    ordersMin: Number($('#mkt-orders-min')?.value) || undefined,
+    ordersMax: $('#mkt-orders-max')?.value === '' ? undefined : Number($('#mkt-orders-max')?.value),
+    spendMin: Number($('#mkt-spend-min')?.value) || undefined,
+    spendMax: Number($('#mkt-spend-max')?.value) || undefined,
+    cartsMin: Number($('#mkt-carts-min')?.value) || undefined,
+    lastActivityDays: Number($('#mkt-last-days')?.value) || undefined,
+    inactiveDays: Number($('#mkt-inactive-days')?.value) || undefined,
+    productId: Number($('#mkt-product-id')?.value) || undefined,
+    categoryId: Number($('#mkt-category-id')?.value) || undefined,
+    search: $('#mkt-search')?.value.trim() || undefined
+  };
+  return payload;
+}
+
+function marketingMessagePayload() {
+  return {
+    title: $('#mkt-title')?.value.trim() || '',
+    body: $('#mkt-body')?.value.trim() || '',
+    templateName: $('#mkt-template')?.value.trim() || '',
+    languageCode: $('#mkt-language')?.value.trim() || 'ar'
+  };
+}
+
+function marketingAudienceHtml(audience) {
+  if (!audience) return '<div class="empty">لم يُبنَ جمهور بعد</div>';
+  const summary = audience.summary || {};
+  return `<div class="note"><strong>${esc(audience.label)}</strong> · الإجمالي: ${esc(summary.total ?? 0)} · مسجلون: ${esc(summary.registered ?? 0)} · ضيوف: ${esc(summary.guests ?? 0)} · مكرر: ${esc(summary.duplicates ?? 0)}<br>
+    <span class="small muted">${esc(audience.source || '')}</span></div>
+    <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>العميل</th><th>الهاتف</th><th>الطلبات</th><th>الإنفاق</th><th>آخر نشاط</th><th>القنوات</th></tr></thead><tbody>
+    ${(audience.items || []).slice(0, 25).map((item) => `<tr><td>${esc(item.name || item.customerKey)}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(item.metrics?.ordersCount ?? 0)}</td><td>${money(item.metrics?.totalSpent)}</td><td>${fmt(item.metrics?.lastActivityAt)}</td><td>${['firebase', 'whatsapp', 'sms'].filter((code) => item.channels?.[code]).map((code) => esc(code)).join('، ') || '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">لا عملاء مطابقون</td></tr>'}
+    </tbody></table></div>`;
+}
+
+function marketingPreflightHtml(preflight) {
+  if (!preflight) return '<div class="empty">لم يُشغّل ما قبل الإرسال بعد</div>';
+  const blockers = preflight.readiness?.blockers || [];
+  return `<div class="note ${preflight.readiness?.ready ? '' : 'danger'}"><strong>${preflight.readiness?.ready ? 'جاهز للمراجعة' : 'غير جاهز'}</strong> · القناة: ${esc(preflight.channel?.label || preflight.channel || '')} · مؤهلون: ${esc(preflight.eligibleCount ?? 0)} · مستبعدون: ${esc(preflight.excludedCount ?? 0)}
+    ${blockers.length ? `<br><span class="small">المانع: ${esc(blockers.join('، '))}</span>` : ''}</div>
+    <dl class="kv"><dt>الجمهور</dt><dd>${esc(preflight.audience?.total ?? 0)} (مسجلون ${esc(preflight.audience?.registered ?? 0)} · ضيوف ${esc(preflight.audience?.guests ?? 0)})</dd>
+    <dt>الاستبعادات</dt><dd>${esc(Object.entries(preflight.excluded || {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'لا يوجد')}</dd>
+    <dt>الموافقات</dt><dd>${esc(Object.entries(preflight.consent || {}).map(([key, value]) => `${key}: ${value}`).join(' · '))}</dd>
+    <dt>متغيرات مفقودة</dt><dd>${esc((preflight.preview?.missingVariables || []).join('، ') || 'لا يوجد')}</dd></dl>
+    <div class="table-wrap"><table><thead><tr><th>المعاينة</th><th>المستلم</th><th>الحالة</th></tr></thead><tbody>
+    ${(preflight.preview?.items || []).slice(0, 20).map((item) => `<tr><td class="dialogue-copy">${esc(item.content)}</td><td>${esc(item.name || item.customerKey)}</td><td>${item.eligible ? 'مؤهل' : 'مستبعد'}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا معاينات</td></tr>'}
+    </tbody></table></div>`;
+}
+
+function marketingTaskHtml(task) {
+  const mode = task.mode === 'live' ? 'Live' : task.mode === 'mock' ? 'Mock' : 'Dry Run';
+  const counts = (task.recipients || []).reduce((acc, recipient) => { acc[recipient.status] = (acc[recipient.status] || 0) + 1; return acc; }, {});
+  return `<div class="approval-card"><div class="approval-title">مهمة تسويق #${esc(task.id)} · ${esc(MARKETING_SERVICE_LABELS[task.serviceType] || task.serviceType)}</div>
+    <dl class="kv"><dt>القناة</dt><dd>${esc(task.channel)}</dd><dt>الوضع</dt><dd>${esc(mode)}</dd><dt>الحالة</dt><dd>${esc(MARKETING_STATUS_LABELS[task.status] || task.status)}</dd>
+    <dt>الموافقة</dt><dd>${esc(task.approvalStatus)} ${task.approvedAt ? `· ${esc(fmt(task.approvedAt))}` : ''}</dd><dt>تأكيد Live</dt><dd>${task.liveConfirmedAt ? esc(fmt(task.liveConfirmedAt)) : 'لم يسجل'}</dd>
+    <dt>المستلمون</dt><dd>${esc(Object.entries(counts).map(([key, value]) => `${key}: ${value}`).join(' · ') || '0')}</dd><dt>الجدولة</dt><dd>${task.scheduledAt ? esc(fmt(task.scheduledAt)) : '—'}</dd></dl>
+    <div class="note danger">الموافقة لا ترسل. Live يتطلب تأكيدًا مستقلًا. قبول المزود ليس إثبات تسليم.</div>
+    <div class="approval-actions">
+      <button class="btn sm primary" data-mkt-approve="${esc(task.id)}" ${task.approvalStatus === 'approved' ? 'disabled' : ''}>موافقة</button>
+      <button class="btn sm" data-mkt-confirm="${esc(task.id)}" ${task.mode !== 'live' || task.approvalStatus !== 'approved' ? 'disabled' : ''}>تأكيد Live</button>
+      <button class="btn sm" data-mkt-queue="${esc(task.id)}" ${task.approvalStatus !== 'approved' ? 'disabled' : ''}>تنفيذ الآن</button>
+      <button class="btn sm" data-mkt-schedule="${esc(task.id)}" ${task.approvalStatus !== 'approved' ? 'disabled' : ''}>جدولة</button>
+      <button class="btn sm danger" data-mkt-cancel="${esc(task.id)}" ${['cancelled', 'completed'].includes(task.status) ? 'disabled' : ''}>إلغاء</button>
+      ${task.status === 'failed' ? `<button class="btn sm" data-mkt-retry="${esc(task.id)}">إعادة المحاولة</button>` : ''}
+    </div></div>`;
+}
+
+async function renderMarketing() {
+  const safe = async (route) => { try { return await api(route); } catch { return { items: [] }; } };
+  const [channels, groups, segments, tasks] = await Promise.all([
+    safe('/api/marketing/channels'), safe('/api/marketing/audience/groups'),
+    safe('/api/marketing/audience/segments'), safe('/api/marketing/tasks')
+  ]);
+  marketingState.channels = Array.isArray(channels.items) ? channels.items : [];
+  marketingState.groups = Array.isArray(groups.items) ? groups.items : [];
+  marketingState.segments = Array.isArray(segments.items) ? segments.items : [];
+  marketingState.tasks = Array.isArray(tasks.items) ? tasks.items : [];
+  const tabs = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير', audience: 'الجمهور والمجموعات', tasks: 'المهام' };
+  const channelCards = marketingState.channels.map((channel) => `<div class="card stat"><div><div class="num">${channel.status === 'ready' ? '✓' : '!'}</div><div class="lbl">${esc(channel.label)}<br><span class="small muted">${esc(channel.status)}</span></div></div><div class="ico">${channel.code === 'firebase' ? '🔔' : channel.code === 'whatsapp' ? '💬' : '📩'}</div></div>`).join('');
+  const showBuilder = marketingTab === 'audience';
+  const showTasks = marketingTab === 'tasks';
+  const serviceType = ['quick', 'campaign', 'occasion', 'reminder'].includes(marketingTab) ? marketingTab : 'campaign';
+  $('#content').innerHTML = `<div class="grid cards">${channelCards}</div>
+    <div class="tabs" style="display:flex;gap:8px;margin:16px 0">${Object.entries(tabs).map(([key, label]) => `<button class="btn sm ${marketingTab === key ? 'primary' : ''}" data-mkt-tab="${key}">${label}</button>`).join('')}</div>
+    ${showTasks ? '' : `<div class="card"><h3>${showBuilder ? 'بناء الجمهور والمجموعات' : 'الرسالة والقناة'}</h3>
+      ${showBuilder ? `
+      <div class="form-grid">
+        <label class="field">طريقة الاختيار<select id="mkt-mode">${[['all', 'كل العملاء'], ['customers', 'المسجلون فقط'], ['guests', 'الضيوف فقط'], ['segment', 'شريحة ديناميكية'], ['group', 'مجموعة محفوظة'], ['selected', 'أرقام عملاء محددة']].map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+        <label class="field">الشريحة<select id="mkt-segment">${marketingState.segments.map((segment) => `<option value="${esc(segment.id)}">${esc(segment.name)}</option>`).join('')}</select></label>
+        <label class="field">المجموعة<select id="mkt-group"><option value="">اختر مجموعة</option>${marketingState.groups.map((group) => `<option value="${esc(group.id)}">${esc(group.name)} (${esc(group.kind)})</option>`).join('')}</select></label>
+        <label class="field">معرّفات عملاء (مفصولة بفاصلة)<input id="mkt-customer-ids" placeholder="7, 9"></label>
+      </div>
+      <div class="form-grid" style="margin-top:10px">
+        <label class="field">حد الطلبات الأدنى<input id="mkt-orders-min" type="number" min="0"></label>
+        <label class="field">حد الطلبات الأقصى<input id="mkt-orders-max" type="number" min="0"></label>
+        <label class="field">حد الإنفاق الأدنى<input id="mkt-spend-min" type="number" min="0"></label>
+        <label class="field">حد الإنفاق الأقصى<input id="mkt-spend-max" type="number" min="0"></label>
+        <label class="field">سلال متروكة (الأدنى)<input id="mkt-carts-min" type="number" min="0"></label>
+        <label class="field">نشاط خلال أيام<input id="mkt-last-days" type="number" min="1"></label>
+        <label class="field">غير نشط منذ أيام<input id="mkt-inactive-days" type="number" min="1"></label>
+        <label class="field">معرّف المنتج<input id="mkt-product-id" type="number" min="1"></label>
+        <label class="field">معرّف التصنيف<input id="mkt-category-id" type="number" min="1"></label>
+        <label class="field">بحث<input id="mkt-search" placeholder="اسم أو هاتف"></label>
+      </div>
+      <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="mkt-audience-preview">معاينة الجمهور</button><button class="btn" id="mkt-group-save">حفظ كمجموعة</button></div>
+      <div id="mkt-audience-result" style="margin-top:12px">${marketingAudienceHtml(marketingState.audience)}</div>` : `
+      <div class="form-grid">
+        <label class="field">نوع الخدمة<select id="mkt-service">${Object.entries(MARKETING_SERVICE_LABELS).map(([key, label]) => `<option value="${key}" ${key === serviceType ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label class="field">القناة<select id="mkt-channel">${marketingChannelOptions()}</select></label>
+        <label class="field">الحساب<select id="mkt-account">${marketingAccountOptions(marketingState.channels[0]?.code)}</select></label>
+        <label class="field">الوضع<select id="mkt-mode"><option value="dry_run">Dry Run — بلا إرسال</option><option value="live">Live — إرسال حقيقي</option></select></label>
+        <label class="field">عنوان FCM<input id="mkt-title" maxlength="120"></label>
+        <label class="field">اسم قالب واتساب<input id="mkt-template" placeholder="مطلوب لواتساب التسويقي"></label>
+        <label class="field">لغة القالب<input id="mkt-language" value="ar"></label>
+        <label class="field">نص الرسالة<textarea id="mkt-body" rows="4" maxlength="4096"></textarea></label>
+      </div>
+      <div class="toolbar" style="margin-top:12px"><button class="btn" id="mkt-use-audience">بناء الجمهور أولًا</button><button class="btn primary" id="mkt-preflight">اختبار ما قبل الإرسال</button><button class="btn" id="mkt-test-send">إرسال اختبار للمسؤول</button><button class="btn primary" id="mkt-create-task">إنشاء مهمة</button></div>
+      <div class="note small" style="margin-top:10px">الجمهور الحالي: ${esc(marketingState.audience?.label || 'لم يُبنَ')} · ${esc(marketingState.audience?.summary?.total ?? 0)} عميلًا</div>
+      <div id="mkt-preflight-result" style="margin-top:12px">${marketingPreflightHtml(marketingState.preflight)}</div>`}
+    </div>`}
+    <section id="mkt-tasks" style="margin-top:16px"><h3>مهام التسويق المركزية</h3><p class="small muted">كل إرسال يمر عبر محرك التنفيذ. لا يوجد زر إرسال مباشر. الحالات والتكرار آمنة.</p>${marketingState.tasks.map(marketingTaskHtml).join('') || '<div class="empty">لا مهام بعد</div>'}</section>`;
+
+  $$('[data-mkt-tab]').forEach((button) => { button.onclick = () => { marketingTab = button.dataset.mktTab; renderMarketing(); }; });
+  if (showBuilder) {
+    $('#mkt-audience-preview').onclick = guard(async () => {
+      marketingState.audience = await api('/api/marketing/audience/preview', { method: 'POST', body: marketingAudiencePayload() });
+      marketingState.preflight = null;
+      $('#mkt-audience-result').innerHTML = marketingAudienceHtml(marketingState.audience);
+      toast(`الجمهور: ${marketingState.audience.summary.total} عميلًا`, 'ok');
+    });
+    $('#mkt-group-save').onclick = guard(async () => {
+      if (!marketingState.audience) return toast('ابنِ الجمهور أولًا', 'error');
+      const name = prompt('اسم المجموعة');
+      if (!name) return;
+      const mode = $('#mkt-mode').value;
+      const body = mode === 'selected'
+        ? { name, kind: 'static', members: marketingState.audience.items.map((item) => item.customerKey) }
+        : { name, kind: 'dynamic', criteria: { mode, segment: $('#mkt-segment').value, filters: marketingState.audience.filters } };
+      await api('/api/marketing/audience/groups', { method: 'POST', body });
+      toast('تم حفظ المجموعة', 'ok');
+      renderMarketing();
+    });
+  } else {
+    $('#mkt-channel').onchange = () => { $('#mkt-account').innerHTML = marketingAccountOptions($('#mkt-channel').value); };
+    $('#mkt-use-audience').onclick = () => { marketingTab = 'audience'; renderMarketing(); };
+    $('#mkt-preflight').onclick = guard(async () => {
+      if (!marketingState.audience) throw new Error('ابنِ الجمهور أولًا');
+      marketingState.preflight = await api('/api/marketing/preflight', { method: 'POST', body: { audience: marketingState.audience, channel: $('#mkt-channel').value, accountId: Number($('#mkt-account').value) || null, message: marketingMessagePayload() } });
+      $('#mkt-preflight-result').innerHTML = marketingPreflightHtml(marketingState.preflight);
+      toast(marketingState.preflight.readiness.ready ? 'ما قبل الإرسال جاهز؛ لم يُرسل شيء' : 'ما قبل الإرسال غير جاهز؛ راجع الموانع', marketingState.preflight.readiness.ready ? 'ok' : 'error');
+    });
+    $('#mkt-test-send').onclick = guard(async () => {
+      if (!marketingState.preflight?.id) throw new Error('شغّل ما قبل الإرسال أولًا');
+      if (!confirm('إرسال رسالة اختبار واحدة إلى رقم المسؤول فقط؟')) return;
+      const result = await api(`/api/marketing/preflights/${marketingState.preflight.id}/test-send`, { method: 'POST', body: { confirmTest: true } });
+      toast(result.result?.sent ? 'قبل المزود رسالة الاختبار' : 'لم تُرسل رسالة الاختبار', result.result?.sent ? 'ok' : 'error');
+    });
+    $('#mkt-create-task').onclick = guard(async () => {
+      if (!marketingState.preflight?.id) throw new Error('شغّل ما قبل الإرسال أولًا');
+      const task = await api('/api/marketing/tasks', { method: 'POST', body: { preflightId: marketingState.preflight.id, serviceType: $('#mkt-service').value, mode: $('#mkt-mode').value } });
+      toast(`أُنشئت المهمة #${task.id}؛ لم يُرسل شيء`, 'ok');
+      marketingTab = 'tasks'; renderMarketing();
+    });
+  }
+  $$('[data-mkt-approve]').forEach((button) => { button.onclick = guard(async () => { await api(`/api/marketing/tasks/${button.dataset.mktApprove}/approve`, { method: 'POST' }); toast('تمت الموافقة فقط؛ لم يُرسل شيء', 'ok'); renderMarketing(); }); });
+  $$('[data-mkt-confirm]').forEach((button) => { button.onclick = guard(async () => { const task = marketingState.tasks.find((item) => String(item.id) === String(button.dataset.mktConfirm)); if (!task) throw new Error('المهمة غير موجودة'); if (!confirm('تأكيد مستقل للإرسال الحقيقي؟ لن يرسل الآن.')) return; await api(`/api/marketing/tasks/${task.id}/confirm-live`, { method: 'POST', body: { confirmLive: true, approvalFingerprint: task.fingerprint } }); toast('تم تسجيل التأكيد فقط', 'ok'); renderMarketing(); }); });
+  $$('[data-mkt-queue]').forEach((button) => { button.onclick = guard(async () => { if (!confirm('إدراج المهمة في محرك التنفيذ الآن؟')) return; await api(`/api/marketing/tasks/${button.dataset.mktQueue}/queue`, { method: 'POST' }); toast('أُدرجت المهمة؛ تابع حالتها', 'ok'); renderMarketing(); }); });
+  $$('[data-mkt-schedule]').forEach((button) => { button.onclick = guard(async () => { const runAt = prompt('موعد التنفيذ ISO (مثال 2026-12-20T10:00:00Z)'); if (!runAt) return; await api(`/api/marketing/tasks/${button.dataset.mktSchedule}/schedule`, { method: 'POST', body: { runAt, timezone: 'UTC' } }); toast('تمت الجدولة', 'ok'); renderMarketing(); }); });
+  $$('[data-mkt-cancel]').forEach((button) => { button.onclick = guard(async () => { if (!confirm('إلغاء المهمة؟')) return; await api(`/api/marketing/tasks/${button.dataset.mktCancel}/cancel`, { method: 'POST' }); toast('أُلغيت المهمة', 'ok'); renderMarketing(); }); });
+  $$('[data-mkt-retry]').forEach((button) => { button.onclick = guard(async () => { await api(`/api/marketing/tasks/${button.dataset.mktRetry}/retry`, { method: 'POST' }); toast('أُعيدت المهمة للمعالجة', 'ok'); renderMarketing(); }); });
+}
 
 function fcmEmployee(value) {
   return value && typeof value === 'object' ? value.name || (value.id != null ? `موظف #${value.id}` : '—') : value == null ? '—' : `موظف #${value}`;
@@ -1813,6 +2022,7 @@ const RENDERERS = {
   channels: renderChannels,
   whatsapp: renderWhatsapp,
   campaigns: renderCampaigns,
+  marketing: renderMarketing,
   'command-center': renderCommandCenter,
   ai: renderAI,
   knowledge: renderKnowledge,

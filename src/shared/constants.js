@@ -26,6 +26,7 @@ const CHANNEL_TYPES = Object.freeze({
   manual: 'يدوي / اختبار',
   whatsapp_cloud: 'WhatsApp Business Platform',
   whatsapp_web: 'WhatsApp Web (يتطلب موافقة)',
+  sms: 'SMS',
   android_future: 'تطبيق Android مستقبلي'
 });
 

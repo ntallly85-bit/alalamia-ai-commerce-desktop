@@ -198,6 +198,27 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/schedule$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.fcmCampaigns.schedule(Number(params[0]), body || {}, employee?.id));
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/simulate$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.fcmCampaigns.simulate(Number(params[0])));
   route('GET', /^\/api\/notifications\/fcm\/plans$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.fcmCampaigns.list(query.limit));
+  route('GET', /^\/api\/marketing\/channels$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.channelAdapters.list() }));
+  route('GET', /^\/api\/marketing\/audience\/segments$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.audience.listSegments() }));
+  route('GET', /^\/api\/marketing\/audience\/groups$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.audience.listGroups() }));
+  route('POST', /^\/api\/marketing\/audience\/groups$/, PERMISSIONS.CUSTOMERS_EDIT, ({ body, employee }) => services.audience.saveGroup(body || {}, employee?.id));
+  route('PATCH', /^\/api\/marketing\/audience\/groups\/(\d+)$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params, body, employee }) => services.audience.saveGroup({ ...(body || {}), id: Number(params[0]) }, employee?.id));
+  route('DELETE', /^\/api\/marketing\/audience\/groups\/(\d+)$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params }) => services.audience.deleteGroup(Number(params[0])));
+  route('POST', /^\/api\/marketing\/audience\/preview$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ body }) => services.audience.build(body || {}));
+  route('POST', /^\/api\/marketing\/preflight$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ body, employee }) => services.marketingPreflight.build({ ...(body || {}), employeeId: employee?.id }));
+  route('GET', /^\/api\/marketing\/preflights\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.marketingPreflight.get(Number(params[0])));
+  route('POST', /^\/api\/marketing\/preflights\/(\d+)\/test-send$/, PERMISSIONS.AI_MANAGE, async ({ params, body, employee }) => services.marketingPreflight.testSend(Number(params[0]), { ...(body || {}), employeeId: employee?.id }));
+  route('GET', /^\/api\/marketing\/tasks$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.marketingTasks.list(query.limit) }));
+  route('POST', /^\/api\/marketing\/tasks$/, PERMISSIONS.AI_MANAGE, async ({ body, employee }) => services.marketingTasks.create(body || {}, employee?.id));
+  route('GET', /^\/api\/marketing\/tasks\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.marketingTasks.get(Number(params[0])));
+  route('GET', /^\/api\/marketing\/tasks\/(\d+)\/audit$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, query }) => ({ items: services.marketingTasks.auditList(Number(params[0]), query.limit) }));
+  route('POST', /^\/api\/marketing\/tasks\/(\d+)\/approve$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.approve(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/marketing\/tasks\/(\d+)\/confirm-live$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.marketingTasks.confirmLive(Number(params[0]), body || {}, employee?.id));
+  route('POST', /^\/api\/marketing\/tasks\/(\d+)\/schedule$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.marketingTasks.schedule(Number(params[0]), body || {}, employee?.id));
+  route('POST', /^\/api\/marketing\/tasks\/(\d+)\/queue$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.enqueue(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/marketing\/tasks\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.cancel(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/marketing\/tasks\/(\d+)\/retry$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.retry(Number(params[0]), employee?.id));
+
   route('GET', /^\/api\/execution\/jobs$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.list(query.limit) }));
   route('GET', /^\/api\/execution\/jobs\/dead-letters$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.deadLetters(query.limit) }));
   route('POST', /^\/api\/execution\/jobs\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.execution.cancel(Number(params[0])));

@@ -213,6 +213,11 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return { ...result.data, source: result.data?.source || 'Laravel' };
   }
 
+  async function audienceQuery(payload = {}) {
+    const result = await bridge.request('crm.audience.query', payload);
+    return { ...result.data, source: result.data?.source || 'Laravel' };
+  }
+
   async function sendFcmCampaign({ customerIds = [], title, body, data = {}, campaignId = null, planId = null, correlationId, idempotencyKey, approvedBy, approvedAt, liveConfirmedBy, liveConfirmedAt } = {}) {
     const ids = Array.isArray(customerIds) ? customerIds.map(Number).filter((id) => Number.isInteger(id) && id > 0).slice(0, 5000) : [];
     if (!ids.length) throw Object.assign(badRequest('لا يوجد عملاء مؤهلون للإرسال'), { uncertain: false, retryable: false, sendAttempted: false });
@@ -443,7 +448,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, lowStock, listOrders, salesSummary, customerInsights, customerNotificationTargets, sendFcmCampaign, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, salesSummary, customerInsights, customerNotificationTargets, audienceQuery, sendFcmCampaign, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }

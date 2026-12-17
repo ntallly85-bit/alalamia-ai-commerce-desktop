@@ -430,6 +430,9 @@ function alamia_dispatch(string $action, array $payload): array
         case 'crm.customers.notification_targets':
             return alamia_customer_notification_targets($payload);
 
+        case 'crm.audience.query':
+            return alamia_test_action('crm.audience.query', $payload);
+
         case 'products.low_stock':
             return alamia_products_low_stock($payload);
 
@@ -482,7 +485,7 @@ function alamia_capabilities(): array
             'health', 'capabilities', 'products.search', 'products.get', 'products.similar',
             'catalog.categories', 'catalog.vendors', 'catalog.brands', 'catalog.offers',
             'cart.create', 'cart.get', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link',
-            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'crm.customers.insights', 'crm.customers.notification_targets', 'products.low_stock',
+            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'crm.customers.insights', 'crm.customers.notification_targets', 'crm.audience.query', 'products.low_stock',
             'products.update', 'products.archive', 'orders.update_status',
         ],
         'local_shopping_engine_used' => false,
@@ -1261,6 +1264,10 @@ function alamia_test_action(string $action, array $payload): array
             ['customer_id' => 1, 'token_count' => 2, 'eligible' => true],
             ['customer_id' => 2, 'token_count' => 0, 'eligible' => false]
         ], 'customer_count' => 2, 'eligible_customer_count' => 1, 'token_count' => 2, 'token_status' => 'registered_unverified', 'registry_enabled' => true, 'source' => 'fixture:test-mode'],
+        'crm.audience.query' => ['mode' => $payload['mode'] ?? 'all', 'filters' => $payload['filters'] ?? [], 'recipients' => [
+            ['customer_key' => 'user:1', 'customer_id' => 1, 'contact_id' => null, 'external_type' => 'user', 'external_id' => 1, 'name' => 'عميل VIP تجريبي', 'phone' => '+967501234567', 'email' => null, 'is_guest' => false, 'source' => 'store_user', 'orders_count' => 3, 'total_spent' => 350, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 116.67, 'product_ids' => [101, 102], 'product_names' => ['منتج اختبار'], 'category_ids' => [5], 'abandoned_cart_count' => 0, 'last_cart_at' => null, 'last_activity_at' => gmdate('c'), 'registered_at' => gmdate('c'), 'identity_sources' => ['user'], 'channels' => ['firebase' => true, 'whatsapp' => true, 'sms' => true], 'exclusions' => [], 'opt_out' => ['status' => 'unknown', 'source' => null, 'changed_at' => null]],
+            ['customer_key' => 'guest:+967777000111', 'customer_id' => null, 'contact_id' => null, 'external_type' => 'guest', 'external_id' => null, 'name' => 'ضيف تجريبي', 'phone' => '+967777000111', 'email' => null, 'is_guest' => true, 'source' => 'store_guest_order', 'orders_count' => 1, 'total_spent' => 80, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 80, 'product_ids' => [101], 'product_names' => ['منتج اختبار'], 'category_ids' => [5], 'abandoned_cart_count' => 0, 'last_cart_at' => null, 'last_activity_at' => gmdate('c'), 'registered_at' => null, 'identity_sources' => ['guest_order'], 'channels' => ['firebase' => false, 'whatsapp' => true, 'sms' => true], 'exclusions' => ['firebase' => 'guest_not_fcm'], 'opt_out' => ['status' => 'unknown', 'source' => null, 'changed_at' => null]]
+        ], 'summary' => ['total' => 2, 'registered' => 1, 'guests' => 1, 'duplicates' => 0, 'invalid_phones' => 0, 'per_channel' => ['firebase' => 1, 'whatsapp' => 2, 'sms' => 2], 'excluded' => ['guest_not_fcm' => 1]], 'source' => 'fixture:test-mode', 'generated_at' => gmdate('c')],
         'orders.status' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
         'orders.get' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
         'products.update' => ['updated' => true, 'product' => ['id' => (int) ($payload['id'] ?? 1), 'name' => 'منتج محدث'], 'changed' => array_keys(is_array($payload['fields'] ?? null) ? $payload['fields'] : [])],

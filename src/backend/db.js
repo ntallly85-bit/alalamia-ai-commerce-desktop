@@ -625,6 +625,129 @@ const MIGRATIONS = [
     );
   ` }
 
+  ,{ version: 23, name: 'unified-marketing-audience-preflight-tasks', sql: `
+    CREATE TABLE IF NOT EXISTS audience_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      description TEXT,
+      kind TEXT NOT NULL DEFAULT 'static',
+      criteria_json TEXT NOT NULL DEFAULT '{}',
+      members_json TEXT NOT NULL DEFAULT '[]',
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE TABLE IF NOT EXISTS audience_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      fingerprint TEXT NOT NULL UNIQUE,
+      mode TEXT NOT NULL,
+      label TEXT,
+      definition_json TEXT NOT NULL DEFAULT '{}',
+      summary_json TEXT NOT NULL DEFAULT '{}',
+      source TEXT,
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE TABLE IF NOT EXISTS audience_snapshot_members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      snapshot_id INTEGER NOT NULL,
+      customer_key TEXT NOT NULL,
+      customer_id INTEGER,
+      contact_id INTEGER,
+      external_type TEXT NOT NULL,
+      external_id TEXT,
+      name TEXT,
+      phone TEXT,
+      email TEXT,
+      is_guest INTEGER NOT NULL DEFAULT 0,
+      source TEXT,
+      metrics_json TEXT NOT NULL DEFAULT '{}',
+      channels_json TEXT NOT NULL DEFAULT '{}',
+      exclusions_json TEXT NOT NULL DEFAULT '{}',
+      opt_out_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      UNIQUE(snapshot_id, customer_key),
+      FOREIGN KEY (snapshot_id) REFERENCES audience_snapshots(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_audience_snapshot_members_phone ON audience_snapshot_members(phone);
+    CREATE TABLE IF NOT EXISTS marketing_preflights (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      snapshot_id INTEGER NOT NULL,
+      channel TEXT NOT NULL,
+      account_id INTEGER,
+      message_json TEXT NOT NULL DEFAULT '{}',
+      report_json TEXT NOT NULL DEFAULT '{}',
+      report_hash TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'blocked',
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (snapshot_id) REFERENCES audience_snapshots(id) ON DELETE CASCADE,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_marketing_preflights_snapshot ON marketing_preflights(snapshot_id, channel, id);
+    CREATE TABLE IF NOT EXISTS marketing_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      execution_job_id INTEGER,
+      service_type TEXT NOT NULL,
+      snapshot_id INTEGER NOT NULL,
+      preflight_id INTEGER NOT NULL,
+      channel TEXT NOT NULL,
+      account_id INTEGER,
+      mode TEXT NOT NULL DEFAULT 'dry_run',
+      message_json TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'awaiting_approval',
+      approval_status TEXT NOT NULL DEFAULT 'pending',
+      approved_by INTEGER,
+      approved_at TEXT,
+      live_confirmed_by INTEGER,
+      live_confirmed_at TEXT,
+      scheduled_at TEXT,
+      result_json TEXT NOT NULL DEFAULT '{}',
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(execution_job_id),
+      FOREIGN KEY (snapshot_id) REFERENCES audience_snapshots(id) ON DELETE RESTRICT,
+      FOREIGN KEY (preflight_id) REFERENCES marketing_preflights(id) ON DELETE RESTRICT,
+      FOREIGN KEY (execution_job_id) REFERENCES execution_jobs(id) ON DELETE SET NULL,
+      FOREIGN KEY (approved_by) REFERENCES employees(id) ON DELETE SET NULL,
+      FOREIGN KEY (live_confirmed_by) REFERENCES employees(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_marketing_tasks_status ON marketing_tasks(status, scheduled_at, id);
+    CREATE TABLE IF NOT EXISTS marketing_recipients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL,
+      customer_key TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      provider_message_id TEXT,
+      provider_status TEXT,
+      error TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      sent_at TEXT,
+      delivered_at TEXT,
+      read_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(task_id, customer_key),
+      FOREIGN KEY (task_id) REFERENCES marketing_tasks(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_marketing_recipients_task ON marketing_recipients(task_id, status);
+    CREATE TABLE IF NOT EXISTS marketing_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER,
+      action TEXT NOT NULL,
+      employee_id INTEGER,
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES marketing_tasks(id) ON DELETE SET NULL,
+      FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_marketing_audit_task ON marketing_audit(task_id, id);
+  ` }
+
 ];
 
 class Database {

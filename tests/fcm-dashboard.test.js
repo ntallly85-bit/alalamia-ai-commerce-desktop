@@ -60,7 +60,7 @@ function dashboard() {
     FormData: class { constructor(form) { this.data = form.formData || {}; } entries() { return Object.entries(this.data); } },
     confirm: () => true, console
   });
-  vm.runInContext(`${source}\nglobalThis.ui = { S, fcmPlanHtml, fcmPlansHtml, fcmPlanRequest, confirmFcmLive, scheduleFcmPlan, renderCommandCenter, renderCampaigns, setApi(fn) { api = fn; } };`, context);
+  vm.runInContext(`${source}\nglobalThis.ui = { S, fcmPlanHtml, fcmPlansHtml, fcmPlanRequest, confirmFcmLive, scheduleFcmPlan, renderCommandCenter, renderCampaigns, renderMarketing, marketingState, setMarketingTab(tab) { marketingTab = tab; }, setApi(fn) { api = fn; } };`, context);
   const ui = context.ui;
   ui.S.user = { id: 1, role: 'admin' }; ui.S.token = 'fixture-token'; ui.S.view = 'command-center';
   const plan = { id: 5, title: 'عرض <خاص>', body: 'خصم & تفاصيل', customerCount: 2, tokenCount: 3, audience: { segment: 'custom', customerIds: [7, 9] }, status: 'approved', approvalStatus: 'approved', approvedBy: 1, approvedAt: '2026-12-16T12:00:00Z', providerMode: 'mock' };
@@ -304,4 +304,29 @@ test('confirmation refuses a customer-count mismatch or nonnumeric IDs', async (
     assert.equal(posts(fixture).length, 0);
     assert.equal(fixture.nodes.get('modal-root').innerHTML, '');
   }
+});
+
+
+test('unified marketing screen builds a real audience and has no direct-send button', async () => {
+  const fixture = dashboard();
+  fixture.ui.S.view = 'marketing';
+  fixture.setApi((route) => {
+    if (route === '/api/marketing/channels') return { items: [{ code: 'whatsapp', label: 'WhatsApp Cloud', status: 'ready', accounts: [{ id: 3, name: 'رقم المتجر', configured: true }] }] };
+    if (route === '/api/marketing/audience/segments') return { items: [{ id: 'vip', name: 'VIP' }] };
+    if (route === '/api/marketing/audience/groups') return { items: [] };
+    if (route === '/api/marketing/tasks') return { items: [] };
+    if (route === '/api/marketing/audience/preview') return { label: 'جميع العملاء', source: 'Laravel', summary: { total: 2, registered: 1, guests: 1, duplicates: 0 }, items: [{ customerKey: 'user:7', name: 'عميل', phone: '+967700000007', metrics: { ordersCount: 2, totalSpent: 200, lastActivityAt: '2026-12-01T10:00:00Z' }, channels: { whatsapp: true } }] };
+    return { items: [] };
+  });
+  fixture.ui.setMarketingTab('audience');
+  await fixture.ui.renderMarketing();
+  assert.ok(fixture.nodes.has('mkt-mode'));
+  assert.ok(fixture.nodes.has('mkt-audience-preview'));
+  assert.ok(fixture.nodes.has('mkt-tasks'));
+  assert.doesNotMatch(fixture.nodes.get('content').innerHTML, /id="mkt-send"|\/send/);
+  await fixture.nodes.get('mkt-audience-preview').onclick();
+  const preview = posts(fixture).find((call) => call.route === '/api/marketing/audience/preview');
+  assert.ok(preview);
+  assert.equal(preview.body.mode, 'all');
+  assert.match(fixture.nodes.get('mkt-audience-result').innerHTML, /2/);
 });

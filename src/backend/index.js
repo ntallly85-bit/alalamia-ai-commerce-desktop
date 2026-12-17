@@ -34,6 +34,10 @@ const { createApiServer } = require('./server');
 const { createBackground } = require('./background');
 const { createExecutionEngine } = require('./services/execution-engine');
 const { createScheduler } = require('./services/scheduler');
+const { createAudienceService } = require('./services/audience');
+const { createChannelAdapterRegistry } = require('./services/channel-adapters');
+const { createMarketingPreflightService } = require('./services/marketing-preflight');
+const { createMarketingTasksService } = require('./services/marketing-tasks');
 
 async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const root = path.join(__dirname, '..', '..');
@@ -93,16 +97,22 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const store = createStoreService({ bridge, admin, db, logs, config });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
   const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
+  const audience = createAudienceService({ db, store, logs });
+  const channelAdapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs });
   let fcmCampaigns;
+  let marketingTasks;
   const execution = createExecutionEngine({
     db, logs, events,
     handlers: {
       'notifications.fcm.simulate': async (payload) => fcmCampaigns.simulate(Number(payload.planId), { mode: payload.mode || 'dry_run' }),
       'notifications.fcm.send': async (payload) => fcmCampaigns.send(Number(payload.planId)),
+      'marketing.send': async (payload) => marketingTasks.execute(Number(payload.taskId)),
     }
   });
   const scheduler = createScheduler({ db, execution, logs });
   fcmCampaigns = createFcmCampaignsService({ db, store, purchaseSegments, logs, sender: fcmSender, scheduler });
+  const marketingPreflight = createMarketingPreflightService({ db, audience, adapters: channelAdapters, store, logs });
+  marketingTasks = createMarketingTasksService({ db, execution, scheduler, audience, preflight: marketingPreflight, adapters: channelAdapters, logs });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   const capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
@@ -117,7 +127,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue,
     provisioning,
     channelManager,

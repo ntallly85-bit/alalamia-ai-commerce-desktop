@@ -120,6 +120,12 @@ function createChannelsService({ db, key, logs, events }) {
     if (channel.type === 'whatsapp_web') {
       return { ok: false, message: 'قناة WhatsApp Web تتطلب تشغيل مكوّن الربط المنفصل وموافقتك الصريحة قبل التفعيل' };
     }
+    if (channel.type === 'sms') {
+      const cfg = channel.config || {};
+      return cfg.provider && cfg.endpoint && cfg.apiKey && cfg.senderId
+        ? { ok: true, message: `مزود SMS مهيأ: ${cfg.provider}` }
+        : { ok: false, message: 'مزود SMS غير مهيأ؛ حدد المزود وبياناته قبل اختبار الإرسال' };
+    }
     return { ok: false, message: 'هذه القناة غير قابلة للاختبار في المرحلة الحالية' };
   }
 
