@@ -41,15 +41,19 @@ async function setup(t) {
   return { mcp, calls, dispatched, store };
 }
 
-test('MCP: tools/list exposes store_products_search with a JSON Schema', async (t) => {
+test('MCP: tools/list exposes the read-only tool set with JSON Schemas', async (t) => {
   const { mcp } = await setup(t);
   const { tools } = await mcp.listTools();
-  assert.equal(tools.length, 1);
-  assert.equal(tools[0].name, 'store_products_search');
-  assert.equal(tools[0].inputSchema.type, 'object');
-  assert.deepEqual(tools[0].inputSchema.required, ['query']);
-  assert.equal(tools[0].inputSchema.properties.limit.maximum, 20);
-  assert.equal(tools[0].inputSchema.additionalProperties, false);
+  assert.deepEqual(tools.map((tool) => tool.name), ['store_products_search', 'store_orders_today', 'store_sales_summary', 'crm_customers_search']);
+  const productTool = tools.find((tool) => tool.name === 'store_products_search');
+  assert.equal(productTool.inputSchema.type, 'object');
+  assert.deepEqual(productTool.inputSchema.required, ['query']);
+  assert.equal(productTool.inputSchema.properties.limit.maximum, 20);
+  assert.equal(productTool.inputSchema.additionalProperties, false);
+  for (const tool of tools) {
+    assert.equal(tool.annotations.readOnlyHint, true);
+    assert.equal(tool.annotations.destructiveHint, false);
+  }
 });
 
 test('MCP: tools/call reaches the existing store service and returns its real result', async (t) => {

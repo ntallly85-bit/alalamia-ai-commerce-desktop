@@ -1,8 +1,14 @@
 'use strict';
 
-// Phase 3 exposes one read-only capability. Adding a capability here is the only
-// way it becomes reachable over MCP; nothing is inferred from a model request.
-const EXPOSED_CAPABILITIES = Object.freeze(['store.products.search']);
+// Only these read-only capabilities are reachable over MCP. Adding a capability
+// here is the only way it becomes reachable; nothing is inferred from a model
+// request, and approval-gated capabilities are rejected by assertExposable.
+const EXPOSED_CAPABILITIES = Object.freeze([
+  'store.products.search',
+  'store.orders.today',
+  'store.sales.summary',
+  'crm.customers.search'
+]);
 
 const TOOL_NAME_PATTERN = /^[a-z0-9_]{1,64}$/;
 const EXPOSABLE_SCOPES = new Set(['desktop']);

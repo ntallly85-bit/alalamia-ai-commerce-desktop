@@ -41,6 +41,7 @@ const { createExecutionEngine } = require('./services/execution-engine');
 const { createScheduler } = require('./services/scheduler');
 const { createExecutionRouter } = require('./services/execution-router');
 const { createInMemoryMcpClient } = require('../mcp/client');
+const { createMcpSelector } = require('../mcp/selector');
 const { createAudienceService } = require('./services/audience');
 const { createChannelAdapterRegistry } = require('./services/channel-adapters');
 const { createMarketingPreflightService } = require('./services/marketing-preflight');
@@ -150,17 +151,24 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
   capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh: sshConnections });
+  const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings });
   // MCP is an additive protocol layer over the same capability registry. A failure
   // here must not stop the dashboard, so it is recorded and the backend continues.
   let mcp;
   try {
-    mcp = await createInMemoryMcpClient({ capabilities, logs, config: { mcp: config.mcp } });
+    mcp = await createInMemoryMcpClient({
+      capabilities,
+      logs,
+      config: { mcp: config.mcp },
+      // Every tool call keeps the existing command record and approval gate.
+      execute: (input) => commandCenter.submitCapability({ ...input, employeeId: input.employeeId ?? null })
+    });
   } catch (error) {
     logs.error('mcp', 'تعذر تهيئة MCP داخل العملية', { error: error.message });
     const unavailable = () => Promise.reject(new Error(error.message));
     mcp = { unavailable: true, error: error.message, toolNames: [], tools: [], listTools: unavailable, callTool: unavailable, async close() {}, isClosed: () => true };
   }
-  const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings });
+  const mcpSelector = createMcpSelector({ mcp, admin, aiSettings, logs });
   const environments = createEnvironmentsService({ db, admin, aiSettings, ssh: sshConnections, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list() });
   const executionRouter = createExecutionRouter({ capabilities, commandCenter, logs });
   execution.register('admin.command', async (payload, job) => logs.withContext({ employeeId: payload.employeeId, sessionId: payload.sessionId || 'default', jobId: job.id }, async () => {
@@ -170,7 +178,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     return result;
   }));
   const dialogueStore = createDialogueStore({ db });
-  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks });
+  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks, mcp, mcpSelector });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
@@ -182,6 +190,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     mcp,
+    mcpSelector,
     provisioning,
     channelManager,
     async aiProviderModels(providerId) {
