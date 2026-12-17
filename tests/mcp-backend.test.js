@@ -1,0 +1,50 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { start } = require('../src/backend');
+
+test('MCP is wired in-process on the existing backend without a second listener', async (t) => {
+  process.env.ALALAMIA_HOST = '127.0.0.1';
+  process.env.ALALAMIA_ADMIN_PASSWORD = 'McpBackendPass1!';
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-mcp-backend-'));
+  const app = await start({ dataDir, port: 0, backgroundEnabled: false });
+  t.after(() => {
+    try { app.stop(); } catch { /* already stopped */ }
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  assert.equal(app.services.mcp.unavailable, undefined, app.services.mcp.error || '');
+  assert.deepEqual(app.services.mcp.toolNames, ['store_products_search']);
+
+  const { tools } = await app.services.mcp.listTools();
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0].name, 'store_products_search');
+
+  // The MCP tool must call the same store service instance the backend exposes.
+  const product = { id: 21, name: 'عسل جبلي', price: 150, stock: 5 };
+  let received = null;
+  app.services.store.searchProducts = async (params) => {
+    received = params;
+    return { total: 1, products: [product] };
+  };
+  const result = await app.services.mcp.callTool('store_products_search', { query: 'عسل', limit: 3 });
+  const body = JSON.parse(result.content[0].text);
+  assert.equal(body.ok, true);
+  assert.deepEqual(body.result.products, [product]);
+  assert.deepEqual(received, { query: 'عسل', limit: 3 });
+
+  const health = await fetch(`http://127.0.0.1:${app.address.port}/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).ok, true);
+
+  // Existing REST authorization is unchanged: capabilities still require a session.
+  const capabilities = await fetch(`http://127.0.0.1:${app.address.port}/api/capabilities`);
+  assert.equal(capabilities.status, 401);
+
+  app.stop();
+  assert.equal(app.services.mcp.isClosed(), true);
+});
