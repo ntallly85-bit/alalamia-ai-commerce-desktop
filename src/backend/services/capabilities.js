@@ -45,6 +45,11 @@ function validateParams(spec, params) {
       const value = String(raw).trim();
       if (!rule.values.includes(value)) throw badRequest(`قيمة ${name} غير مدعومة`);
       output[name] = value;
+    } else if (rule.type === 'boolean') {
+      output[name] = raw === true || raw === 1 || raw === '1' || raw === 'true';
+    } else if (rule.type === 'object') {
+      if (typeof raw !== 'object' || Array.isArray(raw)) throw badRequest(`الحقل ${name} يجب أن يكون كائنًا`);
+      output[name] = raw;
     } else if (rule.type === 'package') {
       const value = String(raw).trim();
       if (!/^[a-zA-Z][a-zA-Z0-9._]{2,100}$/.test(value)) throw badRequest('اسم حزمة التطبيق غير صالح');
@@ -288,6 +293,146 @@ const CAPABILITIES = [
       return services.purchaseSegments.refresh(params);
     }
   },
+
+  {
+    id: 'marketing.audience.preview',
+    scope: 'desktop',
+    name: 'معاينة جمهور تسويقي حقيقي',
+    description: 'يبني الجمهور من Laravel بشرط AND/OR وفلاتر فعلية ويعيد العدد والاستبعادات دون إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      mode: { type: 'enum', values: ['all', 'customers', 'guests', 'segment', 'product_buyers', 'inactive', 'repeat', 'cart_abandoners', 'high_value'], default: 'all' },
+      segment: { type: 'enum', values: ['vip', 'repeat', 'inactive', 'one_time', 'product_buyers', 'cart_abandoners', 'registered_no_orders', 'custom'], default: 'custom' },
+      productId: { type: 'integer', min: 1, max: 1000000000 },
+      minSpend: { type: 'number', min: 0, max: 1000000000 },
+      limit: { type: 'integer', min: 1, max: 1000, default: 200 },
+      filters: { type: 'object' },
+      rules: { type: 'object' }
+    },
+    plan: ['استدعاء crm.audience.query من Laravel', 'تطبيق شروط AND/OR على بيانات حقيقية', 'إرجاع العدد والاستبعادات والمصدر دون إرسال'],
+    verify: (result) => Boolean(result && Number.isInteger(result.total) && result.sendAttempted === false),
+    async execute({ params, services }) {
+      if (!services.audience) throw badRequest('خدمة الجمهور غير متاحة');
+      const data = await services.audience.build({ mode: params.mode, segment: params.segment, productId: params.productId, minSpend: params.minSpend, limit: params.limit, filters: params.filters || {}, rules: params.rules || {} });
+      return {
+        total: data.summary.total,
+        registered: data.summary.registered,
+        guests: data.summary.guests,
+        excluded: data.summary.excluded,
+        dataStatus: data.summary.dataStatus,
+        pagination: data.pagination,
+        source: data.source,
+        provenance: data.provenance,
+        sample: data.items.slice(0, 20).map((item) => ({ customerKey: item.customerKey, name: item.name, phone: item.phone ? String(item.phone).replace(/.(?=.{4})/g, '•') : null, ordersCount: item.metrics.ordersCount, totalSpent: item.metrics.totalSpent, lastOrderAt: item.metrics.lastOrderAt, dataStatus: item.provenance?.data_status })),
+        sendAttempted: false
+      };
+    }
+  },
+  {
+    id: 'marketing.reminders.candidates',
+    scope: 'desktop',
+    name: 'مرشحو تذكير من بيانات حقيقية',
+    description: 'يقرأ الطلبات أو السلال الفعلية ويعيد المرشحين مع مرجع السجل وحالة التحقق دون إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      type: { type: 'enum', values: ['product_repurchase', 'abandoned_cart', 'back_in_stock', 'new_product', 'related_product', 'low_stock_alert', 'out_of_stock_alert', 'late_order', 'order_followup', 'offer_expiry', 'sync_failure'], default: 'product_repurchase' },
+      productId: { type: 'integer', min: 1, max: 1000000000 },
+      daysSincePurchase: { type: 'integer', min: 0, max: 3650, default: 30 },
+      minHours: { type: 'integer', min: 1, max: 720, default: 4 },
+      limit: { type: 'integer', min: 1, max: 1000, default: 200 }
+    },
+    plan: ['استدعاء crm.reminders.query من Laravel', 'قراءة الطلبات/السلال الفعلية', 'عرض المرشحين ومرجع كل سجل دون إرسال'],
+    verify: (result) => Boolean(result && Array.isArray(result.candidates) && result.sendAttempted === false),
+    async execute({ params, services }) {
+      if (!services.reminders) throw badRequest('خدمة التذكيرات غير متاحة');
+      return services.reminders.preview({ type: params.type, productId: params.productId, daysSincePurchase: params.daysSincePurchase, minHours: params.minHours, limit: params.limit });
+    }
+  },
+  {
+    id: 'marketing.reminder.create',
+    scope: 'desktop',
+    name: 'إنشاء تعريف تذكير',
+    description: 'يحفظ تعريف تذكير بشرط ومصدر وقناة ونص، ولا يرسل ولا يجدول تلقائيًا.',
+    risk: 'medium',
+    approval: true,
+    inputs: {
+      name: { type: 'string', required: true, max: 160 },
+      type: { type: 'enum', values: ['product_repurchase', 'abandoned_cart', 'back_in_stock'], default: 'product_repurchase' },
+      channel: { type: 'enum', values: ['sms', 'whatsapp', 'firebase'], default: 'sms' },
+      productId: { type: 'integer', min: 1, max: 1000000000 },
+      daysSincePurchase: { type: 'integer', min: 0, max: 3650, default: 30 },
+      minHours: { type: 'integer', min: 1, max: 720, default: 4 },
+      body: { type: 'string', required: true, max: 1000 }
+    },
+    plan: ['التحقق من نوع التذكير وشروطه', 'حفظ التعريف فقط', 'عدم الإرسال أو الجدولة'],
+    verify: (result) => Boolean(result && result.reminder && result.sendAttempted === false),
+    async execute({ params, services }) {
+      if (!services.reminders) throw badRequest('خدمة التذكيرات غير متاحة');
+      const reminder = services.reminders.save({
+        name: params.name, type: params.type, channel: params.channel,
+        params: { productId: params.productId, daysSincePurchase: params.daysSincePurchase, minHours: params.minHours },
+        message: { body: params.body }
+      });
+      return { reminder, sendAttempted: false };
+    }
+  },
+  {
+    id: 'marketing.events.upcoming',
+    scope: 'desktop',
+    name: 'المناسبات القادمة من مصادر محفوظة',
+    description: 'يعيد المناسبات المستوردة مع رابط المصدر وحالة التاريخ؛ لا يخترع تواريخ.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      country: { type: 'string', max: 80 },
+      type: { type: 'enum', values: ['religious', 'national', 'commercial', 'custom'] },
+      days: { type: 'integer', min: 1, max: 730, default: 120 },
+      confirmedOnly: { type: 'boolean' }
+    },
+    plan: ['قراءة المناسبات المحفوظة', 'تصفية الدولة والنوع والفترة', 'عرض حالة التأكيد والمصدر'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      if (!services.eventCalendar) throw badRequest('تقويم المناسبات غير متاح');
+      return { items: services.eventCalendar.upcoming({ country: params.country || null, type: params.type || null, days: params.days, confirmedOnly: params.confirmedOnly === true }), sendAttempted: false };
+    }
+  },
+
+  {
+    id: 'marketing.campaign.prepare',
+    scope: 'desktop',
+    name: 'تجهيز حملة تسويقية للمراجعة',
+    description: 'يبني الجمهور ويعمل Preflight وينشئ مهمة Dry Run بانتظار الموافقة؛ لا يرسل ولا يجدول.',
+    risk: 'medium',
+    approval: true,
+    inputs: {
+      serviceType: { type: 'enum', values: ['campaign', 'occasion', 'reminder', 'quick'], default: 'campaign' },
+      audienceMode: { type: 'enum', values: ['all', 'customers', 'guests', 'product_buyers', 'inactive', 'repeat', 'cart_abandoners', 'high_value'], default: 'all' },
+      productId: { type: 'integer', min: 1, max: 1000000000 },
+      minSpend: { type: 'number', min: 0, max: 1000000000 },
+      channel: { type: 'enum', values: ['sms', 'whatsapp', 'firebase'], default: 'sms' },
+      title: { type: 'string', max: 120 },
+      body: { type: 'string', max: 2000 },
+      templateKey: { type: 'string', max: 80 },
+      eventId: { type: 'integer', min: 1, max: 1000000000 }
+    },
+    plan: ['التحقق من المناسبة إن وجدت', 'بناء الجمهور من Laravel', 'تشغيل Preflight', 'إنشاء مهمة Dry Run بانتظار الموافقة دون إرسال'],
+    verify: (result) => Boolean(result && result.taskId && result.sendAttempted === false),
+    async execute({ params, services }) {
+      if (!services.audience || !services.marketingPreflight || !services.marketingTasks) throw badRequest('خدمات التسويق غير متاحة');
+      if (params.eventId) services.eventCalendar.assertCampaignAllowed(params.eventId);
+      const template = params.templateKey ? services.templates?.getByKey(params.templateKey) : null;
+      const body = template?.body || params.body;
+      const channel = template?.channel || params.channel;
+      if (!String(body || '').trim()) throw badRequest('نص الرسالة أو قالب معتمد مطلوب');
+      const audienceData = await services.audience.build({ mode: params.audienceMode, productId: params.productId, minSpend: params.minSpend, limit: 500 });
+      const preflightData = await services.marketingPreflight.build({ audience: audienceData, channel, message: { title: params.title || '', body } });
+      if (preflightData.readiness?.ready !== true) throw badRequest(`Preflight غير جاهز: ${preflightData.readiness.blockers.join('، ')}`);
+      const task = await services.marketingTasks.create({ preflightId: preflightData.id, serviceType: params.serviceType, mode: 'dry_run', eventId: params.eventId || null });
+      return { taskId: task.id, taskStatus: task.status, preflightId: preflightData.id, audienceTotal: audienceData.summary.total, sendAttempted: false };
+    }
+  },
   {
     id: 'store.products.update',
     scope: 'desktop',
@@ -462,9 +607,9 @@ const CAPABILITIES = [
   }
 ];
 
-function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns }) {
+function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks }) {
   const byId = new Map(CAPABILITIES.map((item) => [item.id, item]));
-  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns };
+  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks };
 
   function list() {
     return CAPABILITIES.map((item) => ({

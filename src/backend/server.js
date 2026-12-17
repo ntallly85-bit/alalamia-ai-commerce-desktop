@@ -218,6 +218,27 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/marketing\/tasks\/(\d+)\/queue$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.enqueue(Number(params[0]), employee?.id));
   route('POST', /^\/api\/marketing\/tasks\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.cancel(Number(params[0]), employee?.id));
   route('POST', /^\/api\/marketing\/tasks\/(\d+)\/retry$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.marketingTasks.retry(Number(params[0]), employee?.id));
+  route('GET', /^\/api\/marketing\/reminders$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.reminders.list(query.limit) }));
+  route('POST', /^\/api\/marketing\/reminders$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.reminders.save(body || {}, employee?.id));
+  route('GET', /^\/api\/marketing\/reminders\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.reminders.get(Number(params[0])));
+  route('PATCH', /^\/api\/marketing\/reminders\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.reminders.save({ ...(body || {}), id: Number(params[0]) }, employee?.id));
+  route('DELETE', /^\/api\/marketing\/reminders\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.reminders.remove(Number(params[0])));
+  route('GET', /^\/api\/marketing\/reminders\/(\d+)\/candidates$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, query }) => ({ items: services.reminders.candidateRows(Number(params[0]), query.limit) }));
+  route('GET', /^\/api\/marketing\/reminders\/(\d+)\/runs$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, query }) => ({ items: services.reminders.runs(Number(params[0]), query.limit) }));
+  route('POST', /^\/api\/marketing\/reminders\/(\d+)\/evaluate$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ params, body }) => services.reminders.evaluate(Number(params[0]), body || {}));
+  route('POST', /^\/api\/marketing\/reminders\/(\d+)\/prepare-task$/, PERMISSIONS.AI_MANAGE, async ({ params, body, employee }) => services.reminders.prepareTask(Number(params[0]), { ...(body || {}), employeeId: employee?.id }));
+  route('POST', /^\/api\/marketing\/reminders\/(\d+)\/schedule$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.reminders.schedule(Number(params[0]), body || {}, employee?.id));
+  route('GET', /^\/api\/marketing\/events$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.eventCalendar.list(query) }));
+  route('GET', /^\/api\/marketing\/events\/upcoming$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.eventCalendar.upcoming(query) }));
+  route('POST', /^\/api\/marketing\/events$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.eventCalendar.saveEvent(body || {}, employee?.id));
+  route('POST', /^\/api\/marketing\/events\/(\d+)\/confirm$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.eventCalendar.confirmEvent(Number(params[0]), { ...(body || {}), employeeId: employee?.id }));
+  route('GET', /^\/api\/marketing\/event-sources$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.eventCalendar.listSources() }));
+  route('POST', /^\/api\/marketing\/event-sources$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.eventCalendar.saveSource(body || {}, employee?.id));
+  route('POST', /^\/api\/marketing\/event-sources\/(\d+)\/import$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.eventCalendar.importSource(Number(params[0]), { employeeId: employee?.id }));
+  route('GET', /^\/api\/marketing\/templates$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.templates.list(query) }));
+  route('POST', /^\/api\/marketing\/templates$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.templates.save(body || {}, employee?.id));
+  route('PATCH', /^\/api\/marketing\/templates\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.templates.save({ ...(body || {}), id: Number(params[0]) }, employee?.id));
+  route('DELETE', /^\/api\/marketing\/templates\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.templates.remove(Number(params[0])));
 
   route('GET', /^\/api\/execution\/jobs$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.list(query.limit) }));
   route('GET', /^\/api\/execution\/jobs\/dead-letters$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.deadLetters(query.limit) }));

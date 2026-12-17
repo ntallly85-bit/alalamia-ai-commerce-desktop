@@ -39,6 +39,9 @@ const { createAudienceService } = require('./services/audience');
 const { createChannelAdapterRegistry } = require('./services/channel-adapters');
 const { createMarketingPreflightService } = require('./services/marketing-preflight');
 const { createMarketingTasksService } = require('./services/marketing-tasks');
+const { createReminderService } = require('./services/reminders');
+const { createEventsService } = require('./services/events');
+const { createTemplateService } = require('./services/templates');
 
 async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const root = path.join(__dirname, '..', '..');
@@ -117,8 +120,12 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   fcmCampaigns = createFcmCampaignsService({ db, store, purchaseSegments, logs, sender: fcmSender, scheduler });
   const marketingPreflight = createMarketingPreflightService({ db, audience, adapters: channelAdapters, store, logs });
   marketingTasks = createMarketingTasksService({ db, execution, scheduler, audience, preflight: marketingPreflight, adapters: channelAdapters, logs });
+  const eventCalendar = createEventsService({ db, logs });
+  const reminders = createReminderService({ db, store, audience, preflight: marketingPreflight, marketingTasks, scheduler, logs });
+  const templates = createTemplateService({ db });
+  execution.register('marketing.reminder.evaluate', async (payload) => reminders.runScheduled(Number(payload.reminderId), payload.mode || 'dry_run'));
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
-  capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns });
+  capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities });
   const executionRouter = createExecutionRouter({ capabilities, commandCenter, logs });
   execution.register('admin.command', async (payload, job) => logs.withContext({ employeeId: payload.employeeId, sessionId: payload.sessionId || 'default', jobId: job.id }, async () => {
@@ -128,7 +135,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     return result;
   }));
   const dialogueStore = createDialogueStore({ db });
-  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter });
+  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, audience, reminders, eventCalendar, marketingPreflight, marketingTasks });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
@@ -137,7 +144,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, reminders, eventCalendar, templates, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     provisioning,
     channelManager,

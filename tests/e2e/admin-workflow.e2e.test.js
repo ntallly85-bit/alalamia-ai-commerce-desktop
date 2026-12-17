@@ -65,5 +65,5 @@ test('browser: inline plan, prompt comparison/approval, task undo and real live 
   await page.locator('#admin-chat-body [data-approve-command]').waitFor();
   assert.deepEqual(forbidden, []);
   assert.deepEqual(errors, []);
-  await page.screenshot({ path: '/home/ubuntu/work/verification/admin-chat-terminal.png', fullPage: true });
+  await page.screenshot({ path: path.join(os.tmpdir(), 'alalamia-admin-chat-terminal.png'), fullPage: true });
 });

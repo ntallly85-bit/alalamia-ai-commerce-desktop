@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
+const { provenance, dataStatus } = require('./provenance');
 
 const MODES = Object.freeze({
   single: 'عميل واحد',
@@ -11,7 +12,12 @@ const MODES = Object.freeze({
   segment: 'شريحة ديناميكية',
   all: 'جميع العملاء',
   customers: 'المستخدمون المسجلون',
-  guests: 'الضيوف'
+  guests: 'الضيوف',
+  product_buyers: 'مشترو منتج محدد',
+  inactive: 'العملاء غير النشطين',
+  repeat: 'العملاء المتكررون',
+  cart_abandoners: 'أصحاب السلال المتروكة',
+  high_value: 'العملاء حسب قيمة المشتريات'
 });
 
 const SEGMENTS = Object.freeze({
@@ -79,7 +85,16 @@ function normalizeRecipient(row) {
     },
     channels: row.channels && typeof row.channels === 'object' ? row.channels : { firebase: false, whatsapp: Boolean(phone), sms: Boolean(phone) },
     exclusions: row.exclusions && typeof row.exclusions === 'object' ? row.exclusions : {},
-    optOut: row.opt_out || row.optOut || { status: 'unknown', source: null, changed_at: null }
+    optOut: row.opt_out || row.optOut || { status: 'unknown', source: null, changed_at: null },
+    provenance: provenance({
+      sourceSystem: row.provenance?.source_system || row.source_system || 'Laravel',
+      sourceRecordId: row.provenance?.source_record_id || row.customer_key || row.customerKey,
+      sourceReference: row.provenance?.source_reference || row.source_reference || null,
+      fetchedAt: row.provenance?.fetched_at || row.fetched_at || null,
+      verifiedAt: row.provenance?.verified_at || row.verified_at || null,
+      status: row.provenance?.data_status || row.data_status || 'unverified',
+      note: row.provenance?.note || null
+    })
   };
 }
 
@@ -179,6 +194,7 @@ function createAudienceService({ db, store, logs } = {}) {
     let filters = normalizeFilters(input.filters || {});
     let label = MODES[mode];
     let segment = input.segment || null;
+    const rules = normalizeRules(input.rules || filters.rules || {});
 
     if (mode === 'single') {
       if (customerIds.length !== 1) throw badRequest('اختيار عميل واحد يتطلب معرف عميل واحد');
@@ -200,6 +216,25 @@ function createAudienceService({ db, store, logs } = {}) {
         filters = normalizeFilters({ ...(group.criteria.filters || {}), ...filters });
         segment = group.criteria.segment || segment;
       }
+    } else if (mode === 'product_buyers') {
+      const productId = Number(input.productId ?? input.filters?.productId ?? filters.product_id);
+      if (!Number.isSafeInteger(productId) || productId <= 0) throw badRequest('اختيار مشتري منتج يتطلب معرّف منتج صحيح');
+      filters.product_id = productId;
+      queryMode = 'all';
+    } else if (mode === 'inactive') {
+      filters.inactive_days = filters.inactive_days || 60;
+      queryMode = 'all';
+    } else if (mode === 'repeat') {
+      filters.orders_min = Math.max(2, filters.orders_min || 2);
+      queryMode = 'all';
+    } else if (mode === 'cart_abandoners') {
+      filters.carts_min = Math.max(1, filters.carts_min || 1);
+      queryMode = 'all';
+    } else if (mode === 'high_value') {
+      const min = Number(input.minSpend ?? input.filters?.spendMin ?? filters.spend_min);
+      if (!Number.isFinite(min) || min < 0) throw badRequest('جمهور قيمة المشتريات يتطلب حد إنفاق فعليًا');
+      filters.spend_min = min;
+      queryMode = 'all';
     } else if (mode === 'segment') {
       if (!segment) throw badRequest('اختر شريحة جمهور');
       if (segment === 'custom') {
@@ -222,14 +257,27 @@ function createAudienceService({ db, store, logs } = {}) {
       mode: queryMode,
       customer_ids: customerIds,
       customer_keys: customerKeys,
-      filters: toBridgeFilters(filters),
-      limit: Math.min(5000, Math.max(1, Number(input.limit) || 1000))
+      filters: toBridgeFilters({ ...filters, rules: rules.conditions.length ? rules : undefined }),
+      limit: Math.min(5000, Math.max(1, Number(input.limit) || Number(input.pageSize) || 1000)),
+      page: Math.max(1, Number(input.page) || 1),
+      page_size: Math.min(5000, Math.max(1, Number(input.pageSize) || Number(input.limit) || 1000))
     };
     const data = await store.audienceQuery(payload);
     const raw = Array.isArray(data.recipients) ? data.recipients : [];
     const result = dedupe(raw);
     const summary = summarize(result.items, result.duplicates, data.summary || {});
-    const snapshotDefinition = { mode, label, segment, queryMode, customerIds: [...customerIds].sort((a, b) => a - b), customerKeys: [...customerKeys].sort(), filters };
+    summary.matchingTotal = Number(data.summary?.total_matching ?? data.pagination?.total ?? summary.total);
+    summary.pageCount = result.items.length;
+    const fetchedAt = data.generated_at || now();
+    const sourceProvenance = provenance({
+      sourceSystem: data.source || 'Laravel',
+      sourceRecordId: null,
+      sourceReference: 'crm.audience.query',
+      fetchedAt,
+      verifiedAt: fetchedAt,
+      status: 'verified'
+    });
+    const snapshotDefinition = { mode, label, segment, queryMode, customerIds: [...customerIds].sort((a, b) => a - b), customerKeys: [...customerKeys].sort(), filters, rules, page: payload.page, pageSize: payload.page_size };
     const snapshotFingerprint = fingerprint({ definition: snapshotDefinition, members: result.items.map((item) => item.customerKey).sort(), source: data.source || 'Laravel' });
     const audience = {
       fingerprint: snapshotFingerprint,
@@ -237,10 +285,13 @@ function createAudienceService({ db, store, logs } = {}) {
       label,
       segment,
       source: data.source || 'Laravel users/orders/order_details/products/carts',
-      generatedAt: data.generated_at || now(),
+      generatedAt: fetchedAt,
       items: result.items,
       summary,
       filters,
+      rules,
+      pagination: data.pagination || { page: payload.page, pageSize: payload.page_size, total: summary.total },
+      provenance: sourceProvenance,
       definition: snapshotDefinition,
       sendAttempted: false,
       localOnly: true
@@ -271,11 +322,33 @@ function createAudienceService({ db, store, logs } = {}) {
       duplicates: Number(bridgeSummary.duplicates || 0) + duplicates,
       invalidPhones: Number(bridgeSummary.invalid_phones || 0) + invalidPhones,
       perChannel,
-      excluded
+      excluded,
+      dataStatus: countStatuses(items)
     };
   }
 
   return { build, listGroups, getGroup, saveGroup, deleteGroup, listSegments, SEGMENTS, MODES };
+}
+
+function countStatuses(items) {
+  const counts = { verified: 0, estimated: 0, unverified: 0, unavailable: 0, stale: 0, failed: 0, pending_confirmation: 0 };
+  for (const item of items) {
+    const status = dataStatus(item.provenance?.data_status, 'unverified');
+    counts[status] = (counts[status] || 0) + 1;
+  }
+  return counts;
+}
+
+function normalizeRules(value = {}) {
+  const operator = String(value.operator || 'AND').toUpperCase() === 'OR' ? 'OR' : 'AND';
+  const allowed = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'not_contains', 'in', 'not_in', 'within_days', 'before', 'after', 'bought', 'not_bought', 'is_true', 'is_false']);
+  const conditions = (Array.isArray(value.conditions) ? value.conditions : []).map((condition) => {
+    const field = String(condition?.field || '').trim();
+    const op = String(condition?.operator || 'eq').trim();
+    if (!field || !allowed.has(op)) throw badRequest('شرط جمهور غير صالح');
+    return { field, operator: op, value: condition.value ?? null, value2: condition.value2 ?? null };
+  });
+  return { operator, conditions };
 }
 
 function normalizeFilters(filters = {}) {
@@ -292,7 +365,8 @@ function normalizeFilters(filters = {}) {
     product_id: number(filters.productId ?? filters.product_id) || null,
     category_id: number(filters.categoryId ?? filters.category_id) || null,
     search: String(filters.search || '').trim() || null,
-    source: String(filters.source || '').trim() || null
+    source: String(filters.source || '').trim() || null,
+    rules: filters.rules && typeof filters.rules === 'object' ? filters.rules : undefined
   };
 }
 
