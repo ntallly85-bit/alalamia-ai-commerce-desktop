@@ -892,7 +892,7 @@ function isFcmView() { return FCM_VIEWS.has(S.view); }
 /* ----------------------------- unified marketing ----------------------------- */
 
 let marketingTab = 'quick';
-const marketingState = { audience: null, preflight: null, channels: [], groups: [], segments: [], tasks: [], reminders: [], eventSources: [], events: [], templates: [], reminderEvaluation: null };
+const marketingState = { audience: null, preflight: null, channels: [], groups: [], segments: [], tasks: [], reminders: [], eventSources: [], events: [], templates: [], reminderEvaluation: null, ops: { stats: null, movements: [], backInStock: [], demand: [], sources: [], events: [], unavailable: false } };
 
 const MARKETING_SERVICE_LABELS = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير' };
 const MARKETING_STATUS_LABELS = {
@@ -1103,8 +1103,62 @@ function marketingTemplatesHtml() {
     <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>الاسم</th><th>القناة</th><th>المتغيرات</th><th>النص</th></tr></thead><tbody>${marketingState.templates.map((template) => `<tr><td>${esc(template.name)}</td><td>${esc(template.channel)}</td><td>${esc((template.variables || []).join('، '))}</td><td class="dialogue-copy">${esc(template.body)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا قوالب محفوظة</td></tr>'}</tbody></table></div></div>`;
 }
 
+function marketingOpsHtml() {
+  const ops = marketingState.ops || {};
+  const stats = ops.stats || {};
+  const movements = Array.isArray(ops.movements) ? ops.movements : [];
+  const backInStock = Array.isArray(ops.backInStock) ? ops.backInStock : [];
+  const demand = Array.isArray(ops.demand) ? ops.demand : [];
+  const sources = Array.isArray(ops.sources) ? ops.sources : [];
+  const events = Array.isArray(ops.events) ? ops.events : [];
+  const unavailable = ops.unavailable ? '<div class="note danger">جسر العمليات غير متاح. تأكد من نشر <code>ops-bridge.php</code> وتشغيل migrations الخاصة بـ <code>ops_*</code>.</div>' : '';
+  const movementRows = movements.slice(0, 100).map((row) => `<tr><td>${esc(row.product_id)}</td><td>${esc(row.variant || '—')}</td><td>${esc(row.quantity_before ?? '—')}</td><td>${esc(row.quantity_after ?? '—')}</td><td>${esc(row.quantity_delta ?? 0)}</td><td>${esc(row.movement_type)}</td><td>${esc(fmt(row.occurred_at))}</td></tr>`).join('');
+  const backRows = backInStock.slice(0, 100).map((row) => `<tr><td>${esc(row.product_id)}</td><td>${esc(row.variant || '—')}</td><td>${esc(row.quantity_before ?? '—')}</td><td>${esc(row.quantity_after ?? '—')}</td><td>${esc(fmt(row.occurred_at))}</td></tr>`).join('');
+  const demandRows = demand.slice(0, 100).map((row) => `<tr><td>${esc(row.product_name || row.product_id)}</td><td>${esc(row.variant || '—')}</td><td>${esc(row.customer_name || row.customer_id || '—')}</td><td dir="ltr">${esc(row.phone || '—')}</td><td>${esc(fmt(row.requested_at))}</td></tr>`).join('');
+  const sourceRows = sources.map((source) => `<tr><td>${esc(source.name)}<br><span class="small muted">${esc(source.code)}</span></td><td>${esc(source.country || '—')}</td><td>${esc(source.verification_level)}</td><td>${esc(source.license || '—')}</td><td>${source.last_checked_at ? esc(fmt(source.last_checked_at)) : 'لم يُجلب'}</td><td><button class="btn sm" data-ops-source-sync="${esc(source.id)}">مزامنة</button></td></tr>`).join('');
+  const eventRows = events.slice(0, 100).map((event) => {
+    const sourceUrl = safeHttpUrl(event.source_url);
+    return `<tr><td>${esc(event.start_date)}${event.end_date && event.end_date !== event.start_date ? ` → ${esc(event.end_date)}` : ''}</td><td>${esc(event.name)}</td><td>${esc(event.country || '—')}</td><td>${marketingStatusBadge(event.date_status)}</td><td class="small" dir="ltr">${sourceUrl ? `<a href="${esc(sourceUrl)}" target="_blank" rel="noopener">${esc(sourceUrl)}</a>` : '—'}</td><td>${event.date_status !== 'confirmed' ? `<button class="btn sm" data-ops-event-confirm="${esc(event.id)}">تأكيد</button>` : ''}</td></tr>`;
+  }).join('');
+
+  return `<div class="card"><h3>سجل حركة المخزون</h3>
+    <p class="small muted">اللقطات تقرأ <code>products.current_stock</code> فقط وتكتب في جداول <code>ops_*</code>. لا تعدل مخزون المتجر ولا الطلبات. عودة المخزون تُطابق مع طلبات الإشعار الحقيقية.</p>
+    ${unavailable}
+    <div class="grid cards" style="margin-top:12px">
+      <div class="card stat"><div><div class="num">${esc(stats.snapshots ?? 0)}</div><div class="lbl">لقطات محفوظة</div></div></div>
+      <div class="card stat"><div><div class="num">${esc(stats.movements ?? 0)}</div><div class="lbl">حركات مسجلة</div></div></div>
+      <div class="card stat"><div><div class="num">${esc(stats.back_in_stock ?? 0)}</div><div class="lbl">عودة للمخزون</div></div></div>
+      <div class="card stat"><div><div class="num">${esc(stats.restock_demand ?? 0)}</div><div class="lbl">طلبات إشعار</div></div></div>
+    </div>
+    <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="mkt-ops-snapshot">التقاط لقطة الآن</button></div>
+    <h4>آخر الحركات</h4>
+    <div class="table-wrap"><table><thead><tr><th>المنتج</th><th>المتغير</th><th>قبل</th><th>بعد</th><th>الفرق</th><th>النوع</th><th>الوقت</th></tr></thead><tbody>${movementRows || '<tr><td colspan="7" class="empty">لا حركات مسجلة بعد. التقط لقطتين بينهما تغيير مخزون.</td></tr>'}</tbody></table></div>
+    <h4>عودة المخزون</h4>
+    <div class="table-wrap"><table><thead><tr><th>المنتج</th><th>المتغير</th><th>قبل</th><th>بعد</th><th>الوقت</th></tr></thead><tbody>${backRows || '<tr><td colspan="5" class="empty">لا عودة مخزون مسجلة</td></tr>'}</tbody></table></div>
+    <h4>طلبات إشعار عودة المخزون</h4>
+    <div class="table-wrap"><table><thead><tr><th>المنتج</th><th>المتغير</th><th>العميل</th><th>الهاتف</th><th>وقت الطلب</th></tr></thead><tbody>${demandRows || '<tr><td colspan="5" class="empty">لا طلبات إشعار</td></tr>'}</tbody></table></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>التقويم الرسمي</h3>
+    <p class="small muted">المصدر الرسمي يحتاج ترخيصًا. كل تاريخ مستورد يبقى <strong>بانتظار التأكيد</strong> حتى تراجعه وتؤكده.</p>
+    <div class="form-grid">
+      <label class="field">المعرّف<input id="mkt-ops-source-code" placeholder="yemen_official"></label>
+      <label class="field">الاسم<input id="mkt-ops-source-name"></label>
+      <label class="field">الدولة<input id="mkt-ops-source-country" placeholder="YE"></label>
+      <label class="field">الرابط<input id="mkt-ops-source-url" dir="ltr" placeholder="https://..."></label>
+      <label class="field">النوع<select id="mkt-ops-source-type"><option value="ics">ICS</option><option value="json">JSON</option></select></label>
+      <label class="field">درجة التحقق<select id="mkt-ops-source-level"><option value="official">رسمي</option><option value="verified">موثق</option><option value="manual">يدوي</option></select></label>
+      <label class="field">الترخيص<input id="mkt-ops-source-license" placeholder="مطلوب للمصدر الرسمي"></label>
+    </div>
+    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="mkt-ops-source-save">حفظ المصدر</button></div>
+    <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>المصدر</th><th>الدولة</th><th>التحقق</th><th>الترخيص</th><th>آخر مزامنة</th><th></th></tr></thead><tbody>${sourceRows || '<tr><td colspan="6" class="empty">لا مصادر رسمية محفوظة</td></tr>'}</tbody></table></div>
+    <h4>المناسبات المستوردة</h4>
+    <div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>المناسبة</th><th>الدولة</th><th>الحالة</th><th>المصدر</th><th></th></tr></thead><tbody>${eventRows || '<tr><td colspan="6" class="empty">لا مناسبات مستوردة</td></tr>'}</tbody></table></div>
+  </div>`;
+}
+
 async function renderMarketing() {
   const safe = async (route) => { try { return await api(route); } catch { return { items: [] }; } };
+  const safeData = async (route, fallback = null) => { try { return await api(route); } catch { return fallback; } };
   const [channels, groups, segments, tasks, reminders, eventSources, events, templates] = await Promise.all([
     safe('/api/marketing/channels'), safe('/api/marketing/audience/groups'),
     safe('/api/marketing/audience/segments'), safe('/api/marketing/tasks'),
@@ -1119,7 +1173,27 @@ async function renderMarketing() {
   marketingState.eventSources = Array.isArray(eventSources.items) ? eventSources.items : [];
   marketingState.events = Array.isArray(events.items) ? events.items : [];
   marketingState.templates = Array.isArray(templates.items) ? templates.items : [];
-  const tabs = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير', audience: 'الجمهور والمجموعات', reminders: 'التذكيرات', events: 'المناسبات والمصادر', calendar: 'التقويم', templates: 'القوالب', tasks: 'سجل التنفيذ' };
+  if (marketingTab === 'ops') {
+    const [stats, movements, backInStock, demand, sources, opsEvents] = await Promise.all([
+      safeData('/api/marketing/ops/inventory/stats'),
+      safeData('/api/marketing/ops/inventory/movements?limit=100', { items: [] }),
+      safeData('/api/marketing/ops/inventory/back-in-stock?limit=100', { items: [] }),
+      safeData('/api/marketing/ops/inventory/restock-demand', { items: [] }),
+      safeData('/api/marketing/ops/calendar/sources', { items: [] }),
+      safeData('/api/marketing/ops/calendar/events?limit=100', { items: [] })
+    ]);
+    const statsOk = stats && !Array.isArray(stats.items);
+    marketingState.ops = {
+      stats: statsOk ? stats : null,
+      movements: Array.isArray(movements?.items) ? movements.items : [],
+      backInStock: Array.isArray(backInStock?.items) ? backInStock.items : [],
+      demand: Array.isArray(demand?.items) ? demand.items : [],
+      sources: Array.isArray(sources?.items) ? sources.items : [],
+      events: Array.isArray(opsEvents?.items) ? opsEvents.items : [],
+      unavailable: !statsOk
+    };
+  }
+  const tabs = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير', audience: 'الجمهور والمجموعات', reminders: 'التذكيرات', events: 'المناسبات والمصادر', calendar: 'التقويم', templates: 'القوالب', ops: 'المخزون والتقويم الرسمي', tasks: 'سجل التنفيذ' };
   const channelCards = marketingState.channels.map((channel) => `<div class="card stat"><div><div class="num">${channel.status === 'ready' ? '✓' : '!'}</div><div class="lbl">${esc(channel.label)}<br><span class="small muted">${esc(channel.status)}</span></div></div><div class="ico">${channel.code === 'firebase' ? '🔔' : channel.code === 'whatsapp' ? '💬' : '📩'}</div></div>`).join('');
   const showBuilder = marketingTab === 'audience';
   const showTasks = marketingTab === 'tasks';
@@ -1127,10 +1201,11 @@ async function renderMarketing() {
   const showEvents = marketingTab === 'events';
   const showCalendar = marketingTab === 'calendar';
   const showTemplates = marketingTab === 'templates';
+  const showOps = marketingTab === 'ops';
   const serviceType = ['quick', 'campaign', 'occasion', 'reminder'].includes(marketingTab) ? marketingTab : 'campaign';
   $('#content').innerHTML = `<div class="grid cards">${channelCards}</div>
     <div class="tabs" style="display:flex;gap:8px;margin:16px 0">${Object.entries(tabs).map(([key, label]) => `<button class="btn sm ${marketingTab === key ? 'primary' : ''}" data-mkt-tab="${key}">${label}</button>`).join('')}</div>
-    ${(showTasks || showReminders || showEvents || showCalendar || showTemplates) ? '' : `<div class="card"><h3>${showBuilder ? 'بناء الجمهور والمجموعات' : 'الرسالة والقناة'}</h3>
+    ${(showTasks || showReminders || showEvents || showCalendar || showTemplates || showOps) ? '' : `<div class="card"><h3>${showBuilder ? 'بناء الجمهور والمجموعات' : 'الرسالة والقناة'}</h3>
       ${showBuilder ? `
       <div class="form-grid">
         <label class="field">طريقة الاختيار<select id="mkt-mode">${[['all', 'كل العملاء'], ['customers', 'المسجلون فقط'], ['guests', 'الضيوف فقط'], ['segment', 'شريحة ديناميكية'], ['group', 'مجموعة محفوظة'], ['selected', 'أرقام عملاء محددة'], ['product_buyers', 'مشترو منتج محدد'], ['inactive', 'غير نشطين'], ['repeat', 'متكررون'], ['cart_abandoners', 'أصحاب سلال متروكة'], ['high_value', 'حسب قيمة المشتريات']].map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
@@ -1171,6 +1246,7 @@ async function renderMarketing() {
     ${showEvents ? marketingEventsHtml() : ''}
     ${showCalendar ? marketingCalendarHtml() : ''}
     ${showTemplates ? marketingTemplatesHtml() : ''}
+    ${showOps ? marketingOpsHtml() : ''}
     <section id="mkt-tasks" style="margin-top:16px"><h3>مهام التسويق المركزية</h3><p class="small muted">كل إرسال يمر عبر محرك التنفيذ. لا يوجد زر إرسال مباشر. الحالات والتكرار آمنة.</p>${marketingState.tasks.map(marketingTaskHtml).join('') || '<div class="empty">لا مهام بعد</div>'}</section>`;
 
   $$('[data-mkt-tab]').forEach((button) => { button.onclick = () => { marketingTab = button.dataset.mktTab; renderMarketing(); }; });
@@ -1196,7 +1272,7 @@ async function renderMarketing() {
       toast('تم حفظ المجموعة', 'ok');
       renderMarketing();
     });
-  } else if (!showTasks && !showReminders && !showEvents && !showCalendar && !showTemplates) {
+  } else if (!showTasks && !showReminders && !showEvents && !showCalendar && !showTemplates && !showOps) {
     $('#mkt-channel').onchange = () => { $('#mkt-account').innerHTML = marketingAccountOptions($('#mkt-channel').value); };
     $('#mkt-use-audience').onclick = () => { marketingTab = 'audience'; renderMarketing(); };
     $('#mkt-preflight').onclick = guard(async () => {
@@ -1270,6 +1346,34 @@ async function renderMarketing() {
       await api('/api/marketing/templates', { method: 'POST', body: { templateKey: $('#mkt-template-key').value.trim(), name: $('#mkt-template-name').value.trim(), channel: $('#mkt-template-channel').value, body: $('#mkt-template-body').value.trim() } });
       toast('حُفظ القالب', 'ok'); renderMarketing();
     });
+  }
+  if (showOps) {
+    $('#mkt-ops-snapshot').onclick = guard(async () => {
+      const result = await api('/api/marketing/ops/inventory/snapshot', { method: 'POST' });
+      toast(`تمت اللقطة: ${result.movements ?? 0} حركة`, 'ok'); renderMarketing();
+    });
+    $('#mkt-ops-source-save').onclick = guard(async () => {
+      await api('/api/marketing/ops/calendar/sources', { method: 'POST', body: {
+        code: $('#mkt-ops-source-code').value.trim(), name: $('#mkt-ops-source-name').value.trim(),
+        country: $('#mkt-ops-source-country').value.trim().toUpperCase() || null,
+        source_url: $('#mkt-ops-source-url').value.trim(), source_type: $('#mkt-ops-source-type').value,
+        verification_level: $('#mkt-ops-source-level').value, license: $('#mkt-ops-source-license').value.trim() || null
+      } });
+      toast('حُفظ المصدر الرسمي', 'ok'); renderMarketing();
+    });
+    $$('[data-ops-source-sync]').forEach((button) => { button.onclick = guard(async () => {
+      const result = await api(`/api/marketing/ops/calendar/sources/${button.dataset.opsSourceSync}/sync`, { method: 'POST' });
+      toast(`استُورد ${result.saved ?? 0} حدثًا؛ كلها بانتظار التأكيد`, 'ok'); renderMarketing();
+    }); });
+    $$('[data-ops-event-confirm]').forEach((button) => { button.onclick = guard(async () => {
+      const event = marketingState.ops.events.find((item) => String(item.id) === String(button.dataset.opsEventConfirm));
+      if (!event) throw new Error('المناسبة غير موجودة');
+      const sourceUrl = prompt('رابط المصدر الرسمي الذي راجعت منه التاريخ', event.source_url || '');
+      if (!sourceUrl) return;
+      if (!confirm('تأكيد أن هذا التاريخ منشور في المصدر الرسمي؟')) return;
+      await api(`/api/marketing/ops/calendar/events/${event.id}/confirm`, { method: 'POST', body: { sourceUrl } });
+      toast('تم تأكيد التاريخ', 'ok'); renderMarketing();
+    }); });
   }
   $$('[data-mkt-approve]').forEach((button) => { button.onclick = guard(async () => { await api(`/api/marketing/tasks/${button.dataset.mktApprove}/approve`, { method: 'POST' }); toast('تمت الموافقة فقط؛ لم يُرسل شيء', 'ok'); renderMarketing(); }); });
   $$('[data-mkt-confirm]').forEach((button) => { button.onclick = guard(async () => { const task = marketingState.tasks.find((item) => String(item.id) === String(button.dataset.mktConfirm)); if (!task) throw new Error('المهمة غير موجودة'); if (!confirm('تأكيد مستقل للإرسال الحقيقي؟ لن يرسل الآن.')) return; await api(`/api/marketing/tasks/${task.id}/confirm-live`, { method: 'POST', body: { confirmLive: true, approvalFingerprint: task.fingerprint } }); toast('تم تسجيل التأكيد فقط', 'ok'); renderMarketing(); }); });

@@ -239,6 +239,18 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/marketing\/templates$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.templates.save(body || {}, employee?.id));
   route('PATCH', /^\/api\/marketing\/templates\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.templates.save({ ...(body || {}), id: Number(params[0]) }, employee?.id));
   route('DELETE', /^\/api\/marketing\/templates\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.templates.remove(Number(params[0])));
+  route('GET', /^\/api\/marketing\/ops\/inventory\/stats$/, PERMISSIONS.CUSTOMERS_VIEW, () => services.ops.stats());
+  route('GET', /^\/api\/marketing\/ops\/inventory\/movements$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.movements({ product_id: query.product_id ? Number(query.product_id) : undefined, limit: Number(query.limit) || 100 }) }));
+  route('GET', /^\/api\/marketing\/ops\/inventory\/back-in-stock$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.backInStock({ product_id: query.product_id ? Number(query.product_id) : undefined, limit: Number(query.limit) || 100 }) }));
+  route('GET', /^\/api\/marketing\/ops\/inventory\/restock-demand$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.restockDemand(query.product_id ? Number(query.product_id) : null) }));
+  route('GET', /^\/api\/marketing\/ops\/inventory\/unnotified$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.unnotified(query.product_id ? Number(query.product_id) : null, Number(query.limit) || 100) }));
+  route('POST', /^\/api\/marketing\/ops\/inventory\/snapshot$/, PERMISSIONS.AI_MANAGE, () => services.ops.snapshot());
+  route('POST', /^\/api\/marketing\/ops\/inventory\/notifications$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.ops.markNotified(body?.movementId, body?.restockCustomerId, body?.status));
+  route('GET', /^\/api\/marketing\/ops\/calendar\/sources$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.calendarSources(query.enabled_only === '1') }));
+  route('POST', /^\/api\/marketing\/ops\/calendar\/sources$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.ops.saveCalendarSource(body || {}));
+  route('GET', /^\/api\/marketing\/ops\/calendar\/events$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.calendarEvents({ source_id: query.source_id ? Number(query.source_id) : undefined, date_status: query.date_status, limit: Number(query.limit) || 100 }) }));
+  route('POST', /^\/api\/marketing\/ops\/calendar\/sources\/(\d+)\/sync$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.ops.syncCalendar(Number(params[0])));
+  route('POST', /^\/api\/marketing\/ops\/calendar\/events\/(\d+)\/confirm$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.ops.confirmCalendarEvent(Number(params[0]), body?.sourceUrl, employee?.id));
 
   route('GET', /^\/api\/execution\/jobs$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.list(query.limit) }));
   route('GET', /^\/api\/execution\/jobs\/dead-letters$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.execution.deadLetters(query.limit) }));
