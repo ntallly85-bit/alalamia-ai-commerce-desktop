@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Alalamia AI Commerce System - Laravel Bridge
- * Version: 1.0.1  |  API: v1
+ * Version: 1.0.3  |  API: v1
  *
  * Standalone single-file bridge. It bootstraps the existing Laravel application
  * read-only and reuses the store's real services. It does not modify Laravel
@@ -21,7 +21,7 @@ declare(strict_types=1);
  *   ALAMIA_BRIDGE_ALLOW_HTTP   "1" only for local testing over plain HTTP
  */
 
-const ALAMIA_BRIDGE_VERSION = '1.0.2';
+const ALAMIA_BRIDGE_VERSION = '1.0.3';
 const ALAMIA_API_VERSION = 'v1';
 const ALAMIA_MAX_BODY = 1048576;
 const ALAMIA_CLOCK_SKEW = 300;
@@ -349,6 +349,212 @@ alamia_idempotency_store($alamia_config['key_id'], $response);
 alamia_json(200, $response);
 
 /* ------------------------------------------------------------------------- */
+/* Audience rule compatibility                                               */
+/* ------------------------------------------------------------------------- */
+
+function alamia_audience_query(array $payload): array
+{
+    $filters = is_array($payload['filters'] ?? null) ? $payload['filters'] : [];
+    $rules = $filters['rules'] ?? null;
+    if ($rules === null) {
+        return app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
+    }
+    if (!is_array($rules) || (isset($rules['conditions']) && !is_array($rules['conditions']))) {
+        throw new InvalidArgumentException('قواعد الجمهور غير صالحة');
+    }
+
+    $conditions = $rules['conditions'] ?? [];
+    if ($conditions === []) {
+        return app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
+    }
+
+    $allowedFields = [
+        'orders_count', 'orders', 'total_spent', 'spent', 'avg_order_value',
+        'last_order_at', 'first_order_at', 'last_activity_at', 'last_cart_at',
+        'registered_at', 'abandoned_cart_count', 'carts_count', 'product_ids',
+        'product_names', 'category_ids', 'name', 'phone', 'email', 'source',
+        'is_guest', 'customer_id',
+    ];
+    $allowedOperators = [
+        'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'not_contains',
+        'in', 'not_in', 'within_days', 'before', 'after', 'bought', 'not_bought',
+        'is_true', 'is_false',
+    ];
+    $normalized = [];
+    foreach ($conditions as $condition) {
+        if (!is_array($condition)) {
+            throw new InvalidArgumentException('شرط جمهور غير صالح');
+        }
+        $field = is_string($condition['field'] ?? null) ? trim($condition['field']) : '';
+        $operator = is_string($condition['operator'] ?? null) ? trim($condition['operator']) : 'eq';
+        if (!in_array($field, $allowedFields, true)) {
+            throw new InvalidArgumentException('حقل شرط الجمهور غير معروف');
+        }
+        if (!in_array($operator, $allowedOperators, true)) {
+            throw new InvalidArgumentException('عملية شرط الجمهور غير مدعومة');
+        }
+        $normalized[] = [
+            'field' => $field,
+            'operator' => $operator,
+            'value' => $condition['value'] ?? null,
+        ];
+    }
+
+    $join = strtoupper(trim((string) ($rules['operator'] ?? 'AND'))) === 'OR' ? 'OR' : 'AND';
+    $data = app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
+    $recipients = is_array($data['recipients'] ?? null) ? $data['recipients'] : [];
+    $filtered = [];
+    foreach ($recipients as $recipient) {
+        if (is_array($recipient) && alamia_audience_rules_match($recipient, $normalized, $join)) {
+            $filtered[] = $recipient;
+        }
+    }
+
+    $summary = is_array($data['summary'] ?? null) ? $data['summary'] : [];
+    $perChannel = ['firebase' => 0, 'whatsapp' => 0, 'sms' => 0];
+    $excluded = [];
+    $registered = 0;
+    $guests = 0;
+    foreach ($filtered as $recipient) {
+        if (($recipient['is_guest'] ?? true) === true) {
+            $guests++;
+        } else {
+            $registered++;
+        }
+        foreach ($perChannel as $channel => $_) {
+            if (($recipient['channels'][$channel] ?? false) === true) {
+                $perChannel[$channel]++;
+            }
+            $reason = $recipient['exclusions'][$channel] ?? null;
+            if (is_string($reason) && $reason !== '') {
+                $excluded[$reason] = ($excluded[$reason] ?? 0) + 1;
+            }
+        }
+    }
+
+    $summary['total'] = count($filtered);
+    $summary['registered'] = $registered;
+    $summary['guests'] = $guests;
+    $summary['per_channel'] = $perChannel;
+    $summary['excluded'] = $excluded;
+    $summary['total_matching'] = count($filtered);
+    $summary['rule_candidate_count'] = count($recipients);
+    $summary['rules_applied_server_side'] = true;
+    $data['summary'] = $summary;
+    $data['filters'] = $filters;
+    $data['recipients'] = $filtered;
+    return $data;
+}
+
+function alamia_audience_rules_match(array $row, array $conditions, string $join): bool
+{
+    $fieldAliases = [
+        'orders' => 'orders_count',
+        'spent' => 'total_spent',
+        'carts_count' => 'abandoned_cart_count',
+    ];
+    $dateFields = ['last_order_at', 'first_order_at', 'last_activity_at', 'last_cart_at', 'registered_at'];
+    $evaluate = static function (array $condition) use ($row, $fieldAliases, $dateFields): bool {
+        $field = $fieldAliases[$condition['field']] ?? $condition['field'];
+        $actual = $row[$field] ?? null;
+        $value = $condition['value'] ?? null;
+        $operator = $condition['operator'];
+        $text = static function ($item): string {
+            if ($item === null) return '';
+            if (is_bool($item)) return $item ? 'true' : 'false';
+            if (is_array($item)) {
+                return implode(',', array_map(static fn ($part): string => is_scalar($part) ? (string) $part : '', $item));
+            }
+            if (is_object($item)) return '[object Object]';
+            return mb_strtolower(trim((string) $item));
+        };
+        $number = static function ($item): ?float {
+            if ($item === null || is_bool($item) || is_array($item) || is_object($item) || $item === '' || !is_numeric($item)) return null;
+            return (float) $item;
+        };
+        $date = static function ($item): ?int {
+            if (!is_string($item) && !is_numeric($item)) return null;
+            $parsed = strtotime((string) $item);
+            return $parsed === false ? null : $parsed;
+        };
+        $compare = static function (callable $comparison) use ($actual, $value, $field, $dateFields, $number, $date): bool {
+            if (in_array($field, $dateFields, true)) {
+                $left = $date($actual);
+                $right = $date($value);
+            } else {
+                $left = $number($actual);
+                $right = $number($value);
+            }
+            return $left !== null && $right !== null && $comparison($left, $right);
+        };
+        $equals = static function () use ($actual, $value, $number, $text): bool {
+            if (is_array($actual)) {
+                foreach ($actual as $entry) if ($text($entry) === $text($value)) return true;
+                return false;
+            }
+            $left = $number($actual);
+            $right = $number($value);
+            return $left !== null && $right !== null ? $left === $right : $text($actual) === $text($value);
+        };
+        $contains = static function () use ($actual, $value, $text): bool {
+            if (is_array($actual)) {
+                foreach ($actual as $entry) if ($text($entry) === $text($value)) return true;
+                return false;
+            }
+            return str_contains($text($actual), $text($value));
+        };
+        $toList = static function ($item) use ($text): array {
+            if (is_array($item)) $values = $item;
+            elseif ($item === null || $item === '') $values = [];
+            else $values = explode(',', is_scalar($item) ? (string) $item : $text($item));
+            return array_values(array_filter(array_map($text, $values), static fn (string $entry): bool => $entry !== ''));
+        };
+        $inList = static function () use ($actual, $value, $toList, $text): bool {
+            $wanted = $toList($value);
+            $actualValues = is_array($actual) ? array_map($text, $actual) : [$text($actual)];
+            foreach ($actualValues as $entry) if (in_array($entry, $wanted, true)) return true;
+            return false;
+        };
+        $bought = static function () use ($row, $value, $toList): bool {
+            $products = $toList($row['product_ids'] ?? []);
+            $product = is_scalar($value) ? (string) $value : '';
+            return in_array($product, $products, true);
+        };
+
+        switch ($operator) {
+            case 'eq': return $equals();
+            case 'neq': return !$equals();
+            case 'gt': return $compare(static fn ($a, $b): bool => $a > $b);
+            case 'gte': return $compare(static fn ($a, $b): bool => $a >= $b);
+            case 'lt': return $compare(static fn ($a, $b): bool => $a < $b);
+            case 'lte': return $compare(static fn ($a, $b): bool => $a <= $b);
+            case 'contains': return $contains();
+            case 'not_contains': return !$contains();
+            case 'in': return $inList();
+            case 'not_in': return !$inList();
+            case 'within_days':
+                $at = $date($actual);
+                $days = $number($value);
+                return $at !== null && $days !== null && $at >= time() - $days * 86400;
+            case 'before': return $compare(static fn ($a, $b): bool => $a < $b);
+            case 'after': return $compare(static fn ($a, $b): bool => $a > $b);
+            case 'bought': return $bought();
+            case 'not_bought': return !$bought();
+            case 'is_true': return $actual === true || $actual === 1;
+            case 'is_false': return !($actual === true || $actual === 1);
+            default: return false;
+        }
+    };
+
+    if ($join === 'OR') {
+        foreach ($conditions as $condition) if ($evaluate($condition)) return true;
+        return false;
+    }
+    foreach ($conditions as $condition) if (!$evaluate($condition)) return false;
+    return true;
+}
+
+/* ------------------------------------------------------------------------- */
 /* Actions                                                                    */
 /* ------------------------------------------------------------------------- */
 
@@ -380,8 +586,11 @@ function alamia_dispatch(string $action, array $payload): array
         case 'crm.customers.notification_targets':
             return alamia_customer_notification_targets($payload);
         case 'crm.audience.query':
-            return app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
+            return alamia_audience_query($payload);
         case 'crm.reminders.query':
+            if (!class_exists(\Modules\NotificationCenter\app\Services\StoreReminderQueryService::class)) {
+                throw new RuntimeException('خدمة التذكيرات غير منشورة على الخادم');
+            }
             return app(\Modules\NotificationCenter\app\Services\StoreReminderQueryService::class)->query($payload);
         case 'notifications.fcm.send':
             return alamia_notifications_fcm_send($payload);

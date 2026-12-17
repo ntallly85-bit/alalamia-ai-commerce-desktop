@@ -57,7 +57,9 @@ node scripts/audit-fcm-runtime.js --data-dir /absolute/path/to/actual/desktop/da
 
 ## الفجوات الإنتاجية المتبقية
 
-نسخة `bridge/ai-agent-bridge.php` المحلية في هذا المستودع قد تختلف عن Laravel Production. نسخة الإنتاج أصبحت 1.0.2 وتحتوي `notifications.fcm.send` مع رفض صريح لأي طلب حي يفتقد `plan_id` أو `campaign_id` أو `approved_by` أو `approved_at` أو `live_confirmed_by` أو `live_confirmed_at`. يسجل الجسر مطالبة الموافقة في `ncp_audit_logs` قبل أي محاولة، ثم يعيد `blocked` مع `send_attempted: false` إن لم يجد Token مربوطًا بجهاز مؤهل. فحص Production الفعلي في 2026-12-17 أعاد `token_device_unbound` لكل التوكنات القديمة.
+نسخة `bridge/ai-agent-bridge.php` المحلية في هذا المستودع مطابقة لنسخة الإنتاج 1.0.3 وتحتوي `notifications.fcm.send` مع رفض صريح لأي طلب حي يفتقد `plan_id` أو `campaign_id` أو `approved_by` أو `approved_at` أو `live_confirmed_by` أو `live_confirmed_at`. يسجل الجسر مطالبة الموافقة في `ncp_audit_logs` قبل أي محاولة، ثم يعيد `blocked` مع `send_attempted: false` إن لم يجد Token مربوطًا بجهاز مؤهل. فحص Production الفعلي في 2026-12-17 أعاد `token_device_unbound` لكل التوكنات القديمة.
+
+أضيف `crm.reminders.query` إلى الجسر، لكن خدمة `StoreReminderQueryService` غير منشورة على الخادم بعد؛ لذلك يعيد الإجراء `503 UPSTREAM_UNAVAILABLE` برسالة واضحة بدل خطأ قاتل حتى نشر الخدمة.
 
 مستودع Android المرتبط هنا تطبيق أجهزة إدارة، ولا يحتوي Firebase SDK أو FirebaseMessagingService أو عقد Receipt للعملاء. NotificationListener يراقب إشعارات WhatsApp محلية، ولا يثبت استقبال أو فتح رسالة FCM للعميل. Received وOpened يحتاجان تطبيق العملاء وعقد Backend المصادق عليه. لا يُنشأ مسار بديل أو endpoint افتراضي.
 
