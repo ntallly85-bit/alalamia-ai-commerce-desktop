@@ -2,7 +2,7 @@
 
 const path = require('path');
 const fs = require('fs');
-const packager = require('@electron/packager');
+const { packager } = require('@electron/packager');
 
 const root = path.join(__dirname, '..');
 const out = path.join(root, 'release');

@@ -16,14 +16,17 @@
     "package:win": "node scripts/package-win.js",
     "build:installer": "bash scripts/build-installer.sh"
   },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "dependencies": {
     "proper-lockfile": "4.1.2",
     "sql.js": "1.13.0",
     "ws": "8.23.3"
   },
   "devDependencies": {
-    "@electron/packager": "18.3.6",
-    "electron": "33.4.11",
-    "playwright": "^1.51.1"
+    "@electron/packager": "20.0.1",
+    "electron": "43.10.0",
+    "playwright": "1.55.1"
   }
 }
