@@ -244,7 +244,9 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/marketing\/ops\/inventory\/back-in-stock$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.backInStock({ product_id: query.product_id ? Number(query.product_id) : undefined, limit: Number(query.limit) || 100 }) }));
   route('GET', /^\/api\/marketing\/ops\/inventory\/restock-demand$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.restockDemand(query.product_id ? Number(query.product_id) : null) }));
   route('GET', /^\/api\/marketing\/ops\/inventory\/unnotified$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.unnotified(query.product_id ? Number(query.product_id) : null, Number(query.limit) || 100) }));
+  route('GET', /^\/api\/marketing\/ops\/inventory\/notifications$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.notifications(Number(query.limit) || 100) }));
   route('POST', /^\/api\/marketing\/ops\/inventory\/snapshot$/, PERMISSIONS.AI_MANAGE, () => services.ops.snapshot());
+  route('POST', /^\/api\/marketing\/ops\/inventory\/notify$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.restockNotifications.send(body || {}, employee?.id));
   route('POST', /^\/api\/marketing\/ops\/inventory\/notifications$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.ops.markNotified(body?.movementId, body?.restockCustomerId, body?.status));
   route('GET', /^\/api\/marketing\/ops\/calendar\/sources$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ query }) => ({ items: await services.ops.calendarSources(query.enabled_only === '1') }));
   route('POST', /^\/api\/marketing\/ops\/calendar\/sources$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.ops.saveCalendarSource(body || {}));

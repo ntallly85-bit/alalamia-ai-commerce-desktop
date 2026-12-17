@@ -129,6 +129,39 @@ final class InventoryReader
             ->first();
     }
 
+    public function notifications(int $limit = 100): array
+    {
+        $db = DB::connection($this->connection);
+        $schema = Schema::connection($this->connection);
+        if (! $schema->hasTable('ops_restock_notifications')) return [];
+        $query = $db->table('ops_restock_notifications as n')
+            ->leftJoin('products as p', 'p.id', '=', 'n.product_id')
+            ->select([
+                'n.id',
+                'n.movement_id',
+                'n.restock_customer_id',
+                'n.customer_id',
+                'n.product_id',
+                'n.variant',
+                'n.status',
+                'n.notified_at',
+                'n.created_at',
+                'p.name as product_name',
+            ]);
+        if ($schema->hasTable('users')) {
+            $query->leftJoin('users as u', 'u.id', '=', 'n.customer_id');
+            $query->addSelect('u.phone as phone');
+            $userColumns = $schema->getColumnListing('users');
+            if (in_array('name', $userColumns, true)) {
+                $query->addSelect('u.name as customer_name');
+            } elseif (in_array('f_name', $userColumns, true) && in_array('l_name', $userColumns, true)) {
+                $query->addSelect($db->raw("TRIM(CONCAT(COALESCE(u.f_name,''), ' ', COALESCE(u.l_name,''))) as customer_name"));
+            }
+        }
+        $limit = min(1000, max(1, $limit));
+        return $query->orderByDesc('n.id')->limit($limit)->get()->map(fn ($row): array => (array) $row)->all();
+    }
+
     public function stats(): array
     {
         $db = DB::connection($this->connection);

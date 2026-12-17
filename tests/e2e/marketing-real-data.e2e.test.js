@@ -31,7 +31,7 @@ test('browser: marketing real-data tabs render without invented content or page 
     ['events', '#mkt-source-save'],
     ['calendar', '#content h3'],
     ['templates', '#mkt-template-save'],
-    ['ops', '#mkt-ops-snapshot'],
+    ['ops', '#mkt-ops-notify-channel'],
     ['tasks', '#mkt-tasks']
   ];
   for (const [tab, selector] of tabs) {

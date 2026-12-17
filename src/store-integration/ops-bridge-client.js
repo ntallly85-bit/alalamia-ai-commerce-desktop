@@ -93,6 +93,7 @@ class OpsBridgeClient {
   backInStock(filters = {}) { return this.request('ops.inventory.back_in_stock', filters); }
   restockDemand(productId = null) { return this.request('ops.inventory.restock_demand', { product_id: productId }); }
   unnotified(productId = null, limit = 100) { return this.request('ops.inventory.unnotified', { product_id: productId, limit }); }
+  notifications(limit = 100) { return this.request('ops.inventory.notifications', { limit }); }
   markNotified(movementId, restockCustomerId, status = 'recorded') {
     return this.request('ops.inventory.mark_notified', { movement_id: movementId, restock_customer_id: restockCustomerId, status });
   }

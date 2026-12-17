@@ -131,6 +131,7 @@ try {
         'ops.inventory.back_in_stock' => app(\App\Ops\InventoryReader::class)->backInStock($payload),
         'ops.inventory.restock_demand' => app(\App\Ops\InventoryReader::class)->restockDemand(isset($payload['product_id']) ? (int) $payload['product_id'] : null),
         'ops.inventory.unnotified' => app(\App\Ops\InventoryReader::class)->unnotifiedBackInStock(isset($payload['product_id']) ? (int) $payload['product_id'] : null, (int) ($payload['limit'] ?? 100)),
+        'ops.inventory.notifications' => app(\App\Ops\InventoryReader::class)->notifications((int) ($payload['limit'] ?? 100)),
         'ops.inventory.mark_notified' => app(\App\Ops\InventoryReader::class)->markNotified((int) ($payload['movement_id'] ?? 0), (int) ($payload['restock_customer_id'] ?? 0), (string) ($payload['status'] ?? 'recorded')),
         'ops.inventory.stats' => app(\App\Ops\InventoryReader::class)->stats(),
         'ops.calendar.sources' => app(\App\Ops\CalendarSourceService::class)->listSources((bool) ($payload['enabled_only'] ?? false)),

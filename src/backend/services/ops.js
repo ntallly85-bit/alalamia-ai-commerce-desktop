@@ -34,6 +34,7 @@ function createOpsService({ admin, logs, config = {} }) {
     backInStock: (filters) => client().backInStock(filters || {}),
     restockDemand: (productId) => client().restockDemand(productId ? Number(productId) : null),
     unnotified: (productId, limit) => client().unnotified(productId ? Number(productId) : null, Number(limit) || 100),
+    notifications: (limit) => client().notifications(Number(limit) || 100),
     markNotified: (movementId, restockCustomerId, status) => client().markNotified(Number(movementId), Number(restockCustomerId), status || 'recorded'),
     calendarSources: (enabledOnly) => client().calendarSources(Boolean(enabledOnly)),
     saveCalendarSource: (payload) => client().saveCalendarSource(payload || {}),
