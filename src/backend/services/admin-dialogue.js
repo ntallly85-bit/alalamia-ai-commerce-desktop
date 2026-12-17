@@ -14,12 +14,12 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const stamp = () => new Date().toISOString();
 const digits = (text) => normalizeDigits(String(text || ''));
 
-function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter } = {}) {
+function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, audience, reminders, eventCalendar, marketingPreflight, marketingTasks } = {}) {
   if (!commandCenter || !capabilities) throw new Error('Admin dialogue requires commandCenter and capabilities');
   const contexts = dialogueStore || createDialogueStore({ db });
   const chatTools = createAdminChatTools({ admin, scheduler });
   // admin/store/messaging stay behind the registered read/execute paths. No customer dialogue is read.
-  void admin; void store; void messaging;
+  void admin; void store; void messaging; void audience; void reminders; void eventCalendar; void marketingPreflight; void marketingTasks;
 
   function identity(employeeId, sessionId = 'default') {
     if (!Number.isInteger(Number(employeeId)) || Number(employeeId) <= 0) throw badRequest('هوية المدير مطلوبة');
@@ -133,6 +133,27 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     const deviceId = device ? Number(device[1]) : undefined;
     const id = productId(n);
     if (/(?:termux|ترمكس|تيرمكس|ترموكس)/i.test(n) && /حاله|افحص|اعرض|status/.test(n)) return action('worker.termux.status', {}, raw, { deviceId, contextual: true });
+    if (/(?:متى|موعد|تاريخ|اعرض|عرض|وريني|شوف).*(?:عيد|رمضان|حج|عرفه|عرفة|مولد|عاشوراء|مناسبه|مناسبة)|(?:المناسبات|مناسبات).*(?:قادمه|قادمة|مؤكده|مؤكدة)/.test(n)) {
+      const country = /السعودية|سعودي|saudi/.test(n) ? 'SA' : /اليمن|يمني|yemen/.test(n) ? 'YE' : /الامارات|الإمارات|امارات|uae/.test(n) ? 'AE' : null;
+      const type = /وطني|وطنية|استقلال|تأسيس|national/.test(n) ? 'national' : /تجاري|تجارية|black friday|cyber monday/.test(n) ? 'commercial' : /ديني|دينية|رمضان|عيد|حج|عرفه|عرفة|مولد|عاشوراء|religious/.test(n) ? 'religious' : null;
+      const dateQuestion = /(?:متى|موعد|تاريخ)/.test(n);
+      return action('marketing.events.upcoming', { ...(country ? { country } : {}), ...(type ? { type } : {}), ...(dateQuestion || /مؤكد|مؤكدة|confirmed/.test(n) ? { confirmedOnly: true } : {}) }, raw);
+    }
+    const reminderType = /سلة|سلال|cart/.test(n) ? 'abandoned_cart' : /عودة المخزون|عاد.*المخزون|back.*stock/.test(n) ? 'back_in_stock' : /اعادة شراء|إعادة شراء|repurchase/.test(n) ? 'product_repurchase' : null;
+    if (reminderType && /(?:انشئ|أنشئ|اضف|أضف|اعمل|جهز|ذكرني)/.test(n)) {
+      const product = n.match(/(?:منتج|product)\s*(?:رقم|#|id)?\s*(\d{1,9})/);
+      const days = n.match(/(?:بعد|خلال)\s*(\d{1,4})\s*(?:يوم|يومًا|days?)/);
+      const hours = n.match(/(?:بعد|خلال)\s*(\d{1,4})\s*(?:ساعه|ساعة|hours?)/);
+      return action('marketing.reminder.create', {
+        name: `تذكير ${reminderType === 'abandoned_cart' ? 'سلة متروكة' : reminderType === 'back_in_stock' ? 'عودة مخزون' : 'إعادة شراء'}${product ? ` #${product[1]}` : ''}`,
+        type: reminderType,
+        channel: messageChannel(raw) || 'sms',
+        ...(product ? { productId: Number(product[1]) } : {}),
+        ...(days ? { daysSincePurchase: Number(days[1]) } : {}),
+        ...(hours ? { minHours: Number(hours[1]) } : {}),
+        ...(body(text) ? { body: body(text) } : {})
+      }, raw);
+    }
     if (scheduled(text)) return { question: 'المهام المجدولة تستخدم محرك المهام الحالي. هل تريد مراجعة البيانات الآن دون جدولة؟' };
     if (/(?:ارسل|ابعث|ابعت|send).*(?:رساله|رسالة|رسائل).*(?:العميل|عميل)/.test(n)) return { messageRequest: true, text: raw };
     if (/(?:ارسل|ابعث|ابعت|send).*(?:sms|رساله نصيه)/.test(n)) {
@@ -142,7 +163,18 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       const conversation = n.match(/(?:محادثه|conversation)\s*(?:رقم|#)?\s*(\d+)/);
       return action('messaging.send_whatsapp', { ...(conversation ? { conversationId: Number(conversation[1]) } : {}), ...(body(text) ? { text: body(text) } : {}) }, raw);
     }
-    if (/(حمله|حملات|campaign|اعلان)/.test(n)) return { unavailable: true, question: 'تنفيذ الحملات غير مربوط بمنفّذ حاليًا. هل تريد تحليل المبيعات بدلًا منه؟' };
+    if (/(حمله|حملات|campaign|اعلان)/.test(n)) {
+      const campaignBody = body(text);
+      if (campaignBody) return action('marketing.campaign.prepare', {
+        serviceType: /مناسب/.test(n) ? 'occasion' : 'campaign',
+        audienceMode: /سلال/.test(n) ? 'cart_abandoners' : /غير نشط/.test(n) ? 'inactive' : /متكرر/.test(n) ? 'repeat' : /منتج/.test(n) ? 'product_buyers' : 'all',
+        channel: messageChannel(raw) || 'sms',
+        ...(productId(n) ? { productId: productId(n) } : {}),
+        ...(/منتج/.test(n) ? {} : {}),
+        ...(body(text) ? { body: body(text) } : {})
+      }, raw);
+      return { unavailable: true, question: 'تنفيذ الحملات غير مربوط بمنفّذ حاليًا. هل تريد تحليل المبيعات بدلًا منه؟' };
+    }
     if (/(?:افتح|شغل|open|launch).*(?:تطبيق|واتساب|whatsapp|اعدادات|settings|كاميرا|camera|كروم|chrome|متصفح)/.test(n)) {
       const app = /واتساب بزنس|whatsapp business/.test(n) ? 'whatsapp_business' : /واتساب|whatsapp/.test(n) ? 'whatsapp'
         : /اعدادات|settings/.test(n) ? 'settings' : /كاميرا|camera/.test(n) ? 'camera' : /كروم|chrome|متصفح/.test(n) ? 'chrome' : null;
@@ -174,7 +206,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     if (/(?:اعرض|عرض|وريني|شوف).*(?:مرة واحدة|مره واحده)/.test(n)) return action('crm.customers.segment_preview', { segment: 'one_time' }, raw);
     if (/(?:اعرض|عرض|وريني|شوف).*(?:vip|في اي بي|كبار العملاء)/.test(n)) return action('crm.customers.segment_preview', { segment: 'vip' }, raw);
     const segmentProduct = n.match(/(?:مشتري|مشترو|اشتروا|اشترى).*(?:منتج|product)\s*(?:رقم|#)?\s*(\d+)/);
-    if (segmentProduct) return action('crm.customers.segment_preview', { segment: 'product_buyers', productId: Number(segmentProduct[1]) }, raw);
+    if (segmentProduct) return action('marketing.audience.preview', { mode: 'product_buyers', productId: Number(segmentProduct[1]) }, raw);
     if (/(?:ابحث|دور|بحث|اعرض|جد|find|search).*(?:عميل|عملاء|customer)/.test(n) && !/رد|مجاب/.test(n)) {
       const query = raw.replace(/ابحث|دور|بحث|اعرض|جد|عن|عميل|عملاء|customer|find|search/gi, ' ').replace(/\s+/g, ' ').trim();
       return action('crm.customers.search', query ? { query } : {}, raw);

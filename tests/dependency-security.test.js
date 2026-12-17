@@ -177,7 +177,7 @@ test('dependency security: absolute ignore patterns exclude synthetic secrets un
   fs.writeFileSync(path.join(fixture, 'keep.txt'), 'synthetic public file');
   fs.writeFileSync(path.join(fixture, 'skip.log'), 'synthetic secret');
   const { glob } = installedRequire('glob')('glob');
-  const files = await glob('*', { cwd: fixture, root: fixture, ignore: ['/skip.log'], platform: 'posix' });
+  const files = await glob('*', { cwd: fixture, root: fixture, ignore: ['/skip.log'] });
   assert.deepEqual(files.sort(), ['keep.txt']);
 });
 
@@ -185,11 +185,11 @@ test('dependency security: minimatch escapes literal glob metacharacters without
   const { minimatch, escape } = installedRequire('minimatch')('minimatch');
   for (const value of ['{a,b}', '[ab]', 'a?b', 'a*b', 'a\\b']) {
     const escaped = escape(value, { magicalBraces: true });
-    assert.equal(minimatch(value, escaped), true, `literal ${JSON.stringify(value)}`);
-    assert.equal(minimatch('unrelated-synthetic-input', escaped), false);
+    assert.equal(minimatch(value, escaped, { platform: 'posix' }), true, `literal ${JSON.stringify(value)}`);
+    assert.equal(minimatch('unrelated-synthetic-input', escaped, { platform: 'posix' }), false);
   }
-  assert.equal(minimatch('a', escape('{a,b}', { magicalBraces: true })), false);
-  assert.equal(minimatch('b', escape('{a,b}', { magicalBraces: true })), false);
+  assert.equal(minimatch('a', escape('{a,b}', { magicalBraces: true }), { platform: 'posix' }), false);
+  assert.equal(minimatch('b', escape('{a,b}', { magicalBraces: true }), { platform: 'posix' }), false);
 });
 
 test('dependency security: ASAR packaging and extraction preserve a local synthetic application', async (t) => {
@@ -204,7 +204,7 @@ test('dependency security: ASAR packaging and extraction preserve a local synthe
   const archive = path.join(temp, 'app.asar');
   await asar.createPackageWithOptions(fixture, archive, {});
   assert.equal(asar.extractFile(archive, 'index.js').toString(), content);
-  assert.ok(asar.listPackage(archive).includes('/package.json'));
+  assert.ok(asar.listPackage(archive).some((entry) => entry.replace(/\\/g, '/') === '/package.json'));
   assert.equal(typeof asar.getRawHeader(archive).headerString, 'string');
 });
 

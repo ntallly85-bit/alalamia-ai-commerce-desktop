@@ -32,7 +32,16 @@ function renderTemplate(template, recipient) {
     last_order_at: recipient.metrics?.lastOrderAt,
     last_activity: recipient.metrics?.lastActivityAt,
     product_names: Array.isArray(recipient.metrics?.productNames) ? recipient.metrics.productNames.join('، ') : null,
-    category_ids: Array.isArray(recipient.metrics?.categoryIds) ? recipient.metrics.categoryIds.join('، ') : null
+    category_ids: Array.isArray(recipient.metrics?.categoryIds) ? recipient.metrics.categoryIds.join('، ') : null,
+    product_id: recipient.metrics?.product_id,
+    product_name: recipient.metrics?.product_name,
+    last_purchased_at: recipient.metrics?.last_purchased_at,
+    product_stock: recipient.metrics?.product_stock,
+    product_price: recipient.metrics?.unit_price,
+    last_cart_at: recipient.metrics?.last_cart_at,
+    cart_items: Array.isArray(recipient.metrics?.items) ? recipient.metrics.items.map((item) => item.product_name).filter(Boolean).join('، ') : null,
+    event_name: recipient.metrics?.event_name,
+    event_date: recipient.metrics?.event_date
   };
   const rendered = String(template || '').replace(VARIABLE_PATTERN, (_, variable) => {
     const value = values[variable];
@@ -82,6 +91,14 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     if (eligible.length === 0) blockers.push('no_eligible_recipients');
     if (missingVariables.length) blockers.push('missing_variables');
     if (adapterStatus.status !== 'ready') blockers.push(`channel_${adapterStatus.status}`);
+    const dataStatusCounts = audienceData.summary?.dataStatus || {};
+    const nonVerifiedStatuses = Object.entries(dataStatusCounts)
+      .filter(([status, count]) => status !== 'verified' && Number(count) > 0)
+      .map(([status]) => status);
+    if (nonVerifiedStatuses.length) blockers.push(...nonVerifiedStatuses.map((status) => `audience_data_${status}`));
+    else if (audienceData.provenance?.data_status && audienceData.provenance.data_status !== 'verified') {
+      blockers.push(`audience_data_${audienceData.provenance.data_status}`);
+    }
     const report = {
       channel: { code, label: adapter.label, accountId: accountId ? Number(accountId) : null, status: adapterStatus },
       audience: {
@@ -89,12 +106,17 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
         fingerprint: audienceData.fingerprint,
         mode: audienceData.mode,
         label: audienceData.label,
-        total: audienceData.summary?.total ?? audienceData.items.length,
+        total: audienceData.summary?.matchingTotal ?? audienceData.summary?.total ?? audienceData.items.length,
+        matchingTotal: audienceData.summary?.matchingTotal ?? audienceData.summary?.total ?? audienceData.items.length,
+        pageCount: audienceData.summary?.pageCount ?? audienceData.items.length,
+        pagination: audienceData.pagination || null,
         registered: audienceData.summary?.registered ?? 0,
         guests: audienceData.summary?.guests ?? 0,
         duplicates: audienceData.summary?.duplicates ?? 0,
         invalidPhones: audienceData.summary?.invalidPhones ?? 0,
-        source: audienceData.source
+        source: audienceData.source,
+        provenance: audienceData.provenance || null,
+        dataStatus: audienceData.summary?.dataStatus || null
       },
       message: { ...message, hash: messageHash(message) },
       eligible: eligible.map((item) => ({ customerKey: item.recipient.customerKey, customerId: item.recipient.customerId, name: item.recipient.name, phone: item.recipient.phone, isGuest: item.recipient.isGuest })),
@@ -120,6 +142,7 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
 
   function checkRecipient({ item, code, adapterStatus, validation, fcmTargets }) {
     const reasons = [];
+    if (item.provenance?.data_status && item.provenance.data_status !== 'verified') reasons.push(`data_${item.provenance.data_status}`);
     if (!item.phone) reasons.push('phone_invalid');
     if (item.optOut?.status === 'opted_out') reasons.push('opted_out');
     if (item.channels?.[code] !== true) reasons.push(item.exclusions?.[code] || 'channel_not_available');
@@ -159,11 +182,12 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     ]);
     const snapshotId = db.lastId();
     for (const item of audienceData.items) {
-      db.run(`INSERT INTO audience_snapshot_members (snapshot_id, customer_key, customer_id, contact_id, external_type, external_id, name, phone, email, is_guest, source, metrics_json, channels_json, exclusions_json, opt_out_json, created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+      db.run(`INSERT INTO audience_snapshot_members (snapshot_id, customer_key, customer_id, contact_id, external_type, external_id, name, phone, email, is_guest, source, metrics_json, channels_json, exclusions_json, opt_out_json, provenance_json, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
         snapshotId, item.customerKey, item.customerId, item.contactId, item.externalType, item.externalId == null ? null : String(item.externalId),
         item.name, item.phone, item.email, item.isGuest ? 1 : 0, item.source, JSON.stringify(item.metrics || {}),
-        JSON.stringify(item.channels || {}), JSON.stringify(item.exclusions || {}), JSON.stringify(item.optOut || {}), at
+        JSON.stringify(item.channels || {}), JSON.stringify(item.exclusions || {}), JSON.stringify(item.optOut || {}),
+        JSON.stringify(item.provenance || {}), at
       ]);
     }
     return Number(snapshotId);

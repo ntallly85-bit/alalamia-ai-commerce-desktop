@@ -51,7 +51,18 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
     const report = preflightData.report || preflightData;
     const blockers = report.readiness?.blockers || [];
     const dryRunChannelBlockers = new Set(['channel_not_configured', 'channel_preview_only']);
-    const hardBlockers = mode === 'live' ? blockers : blockers.filter((blocker) => !dryRunChannelBlockers.has(blocker));
+    const hardBlockers = mode === 'live' ? [...blockers] : blockers.filter((blocker) => !dryRunChannelBlockers.has(blocker));
+    const dataStatusCounts = report.audience?.dataStatus || {};
+    const nonVerifiedStatuses = Object.entries(dataStatusCounts)
+      .filter(([status, count]) => status !== 'verified' && Number(count) > 0)
+      .map(([status]) => status);
+    if (!nonVerifiedStatuses.length && report.audience?.provenance?.data_status && report.audience.provenance.data_status !== 'verified') {
+      nonVerifiedStatuses.push(report.audience.provenance.data_status);
+    }
+    for (const status of nonVerifiedStatuses) {
+      const blocker = `audience_data_${status}`;
+      if (!hardBlockers.includes(blocker)) hardBlockers.push(blocker);
+    }
     if (hardBlockers.length) throw badRequest(`تقرير ما قبل الإرسال غير جاهز: ${hardBlockers.join('، ')}`);
     const channel = typeof report.channel === 'string' ? report.channel : report.channel?.code;
     const accountId = preflightData.accountId ?? report.channel?.accountId ?? null;
@@ -61,10 +72,12 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
     const adapterStatus = adapters.get(channel).status(accountId);
     if (mode === 'live' && adapterStatus.status !== 'ready') throw badRequest(`قناة ${channel} غير مهيأة للإرسال الحقيقي`);
     const at = now();
-    db.run(`INSERT INTO marketing_tasks (execution_job_id, service_type, snapshot_id, preflight_id, channel, account_id, mode, message_json, status, approval_status, scheduled_at, result_json, created_by, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+    const taskProvenance = input.provenance || report.audience?.provenance || preflightData.report?.audience?.provenance || {};
+    db.run(`INSERT INTO marketing_tasks (execution_job_id, service_type, snapshot_id, preflight_id, channel, account_id, mode, message_json, status, approval_status, scheduled_at, result_json, reminder_id, event_id, provenance_json, created_by, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
       null, serviceType, Number(snapshotId), Number(preflightData.id), channel, accountId ? Number(accountId) : null, mode,
-      JSON.stringify(message), 'awaiting_approval', 'pending', input.scheduledAt || null, '{}', employeeId || null, at, at
+      JSON.stringify(message), 'awaiting_approval', 'pending', input.scheduledAt || null, '{}',
+      input.reminderId ? Number(input.reminderId) : null, input.eventId ? Number(input.eventId) : null, JSON.stringify(taskProvenance), employeeId || null, at, at
     ]);
     const id = db.lastId();
     for (const recipient of eligible) {
@@ -329,7 +342,8 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
         metrics: parseJson(member.metrics_json),
         channels: parseJson(member.channels_json),
         exclusions: parseJson(member.exclusions_json),
-        optOut: parseJson(member.opt_out_json)
+        optOut: parseJson(member.opt_out_json),
+        provenance: parseJson(member.provenance_json)
       }))
     };
   }
@@ -341,6 +355,9 @@ function createMarketingTasksService({ db, execution, scheduler, audience, prefl
       id: Number(row.id),
       executionJobId: row.execution_job_id == null ? null : Number(row.execution_job_id),
       serviceType: row.service_type,
+      reminderId: row.reminder_id == null ? null : Number(row.reminder_id),
+      eventId: row.event_id == null ? null : Number(row.event_id),
+      provenance: parseJson(row.provenance_json),
       snapshotId: Number(row.snapshot_id),
       preflightId: Number(row.preflight_id),
       channel: row.channel,

@@ -753,6 +753,119 @@ const MIGRATIONS = [
   { version: 25, name: 'marketing-recipient-contact-fields', sql: `
     ALTER TABLE marketing_recipients ADD COLUMN phone TEXT;
     ALTER TABLE marketing_recipients ADD COLUMN name TEXT;
+  ` },
+  { version: 26, name: 'marketing-provenance-reminders-events-templates', sql: `
+    ALTER TABLE audience_snapshot_members ADD COLUMN provenance_json TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE marketing_tasks ADD COLUMN provenance_json TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE marketing_tasks ADD COLUMN reminder_id INTEGER;
+    ALTER TABLE marketing_tasks ADD COLUMN event_id INTEGER;
+    CREATE TABLE IF NOT EXISTS event_sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_key TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'ics',
+      country TEXT,
+      url TEXT NOT NULL,
+      coverage_year INTEGER,
+      license TEXT,
+      verification_level TEXT NOT NULL DEFAULT 'unverified',
+      default_type TEXT NOT NULL DEFAULT 'custom',
+      default_calendar TEXT NOT NULL DEFAULT 'gregorian',
+      status TEXT NOT NULL DEFAULT 'active',
+      notes TEXT,
+      last_checked_at TEXT,
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS marketing_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER,
+      external_id TEXT,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      country TEXT,
+      start_date TEXT NOT NULL,
+      end_date TEXT,
+      calendar TEXT NOT NULL DEFAULT 'gregorian',
+      source_reference TEXT,
+      source_url TEXT,
+      date_status TEXT NOT NULL DEFAULT 'pending_confirmation',
+      verification_status TEXT NOT NULL DEFAULT 'unverified',
+      verified_at TEXT,
+      verified_by INTEGER,
+      fetched_at TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(source_id, external_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_marketing_events_date ON marketing_events(country, start_date, date_status);
+    CREATE TABLE IF NOT EXISTS reminder_definitions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft',
+      country TEXT,
+      channel TEXT NOT NULL,
+      account_id INTEGER,
+      params_json TEXT NOT NULL DEFAULT '{}',
+      message_json TEXT NOT NULL DEFAULT '{}',
+      schedule_json TEXT NOT NULL DEFAULT '{}',
+      source_policy_json TEXT NOT NULL DEFAULT '{}',
+      last_run_at TEXT,
+      next_run_at TEXT,
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_reminder_definitions_status ON reminder_definitions(status, next_run_at, id);
+    CREATE TABLE IF NOT EXISTS reminder_candidates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reminder_id INTEGER NOT NULL,
+      customer_key TEXT NOT NULL,
+      customer_id INTEGER,
+      name TEXT,
+      phone TEXT,
+      source_record_id TEXT,
+      source_reference TEXT,
+      evidence_json TEXT NOT NULL DEFAULT '{}',
+      provenance_json TEXT NOT NULL DEFAULT '{}',
+      data_status TEXT NOT NULL DEFAULT 'unverified',
+      eligible INTEGER NOT NULL DEFAULT 0,
+      exclusion_reason TEXT,
+      computed_at TEXT NOT NULL,
+      UNIQUE(reminder_id, customer_key, source_record_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_reminder_candidates_run ON reminder_candidates(reminder_id, eligible, data_status);
+    CREATE TABLE IF NOT EXISTS reminder_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reminder_id INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      candidate_count INTEGER NOT NULL DEFAULT 0,
+      task_id INTEGER,
+      result_json TEXT NOT NULL DEFAULT '{}',
+      error TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_reminder_runs_reminder ON reminder_runs(reminder_id, id);
+    CREATE TABLE IF NOT EXISTS message_templates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      template_key TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      reminder_type TEXT,
+      event_type TEXT,
+      body TEXT NOT NULL,
+      variables_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'active',
+      source TEXT NOT NULL DEFAULT 'admin',
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   ` }
 ];
 

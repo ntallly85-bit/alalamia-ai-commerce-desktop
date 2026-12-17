@@ -44,7 +44,7 @@ test('router/real process: chat -> signed queue -> standalone worker -> verified
   const logs = app.services.logs.chat(1, 'worker-chat').items;
   assert.ok(logs.some((row) => row.meta?.output?.data?.runtime === process.version));
   assert.equal(app.services.logs.chat(1, 'other-chat').items.length, 0);
-  assert.equal(fs.statSync(app.stateFile).mode & 0o077, 0);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(app.stateFile).mode & 0o077, 0);
   assert.equal(app.services.execution.list().length, 0, 'worker must not create a second execution engine');
 });
 

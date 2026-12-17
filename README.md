@@ -2,7 +2,7 @@
 
 نظام سطح مكتب متكامل لإدارة متجر **alalamia.shop** ومحادثات العملاء بالذكاء الاصطناعي، مع لوحة تحكم عربية RTL وقاعدة بيانات محلية وجسر آمن إلى Laravel.
 
-> **الحالة:** الإصدار 1.1.0 قيد الاعتماد — يتضمن قاعدة معرفة محلية قابلة للتحديث، مع الحفاظ على الإصدار المستقر 1.0.0. التكامل الحي مع متجر alalamia.shop ناجح ضمن نطاق المنتجات والسلة ورابط الدفع دون شراء. راجع [PROJECT_STATUS.md](PROJECT_STATUS.md).
+> **الحالة:** الإصدار 1.2.0 متاح — يتضمن قاعدة معرفة محلية قابلة للتحديث، مع الحفاظ على الإصدار السابق 1.1.0. التكامل الحي مع متجر alalamia.shop ناجح ضمن نطاق المنتجات والسلة ورابط الدفع دون شراء. راجع [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## المكوّنات
 
@@ -33,9 +33,9 @@ bash scripts/build-installer.sh
 النواتج:
 
 - `release/AlalamiaAI-win32-x64/AlalamiaAI.exe`
-- `release/AlalamiaAI-Setup-1.1.0.exe`
+- `release/AlalamiaAI-Setup-1.2.0.exe`
 
-أحدث مثبّت متاح أيضًا من [GitHub Releases — v1.1.0](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.1.0).
+أحدث مثبّت متاح أيضًا من [GitHub Releases — v1.2.0](https://github.com/ntallly85-bit/alalamia-ai-commerce-desktop/releases/tag/v1.2.0).
 
 ## أول تشغيل
 
