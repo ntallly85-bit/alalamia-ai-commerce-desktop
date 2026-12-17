@@ -83,11 +83,11 @@ function dashboard() {
   const context = vm.createContext({
     document: { querySelector: query, querySelectorAll: queryAll, createElement: make, addEventListener() {} },
     window: { addEventListener() {} }, localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
-    location: { protocol: 'http:', host: 'localhost' }, WebSocket: { OPEN: 1, CONNECTING: 0 },
+    location: { protocol: 'http:', host: 'localhost' }, WebSocket: class { static OPEN = 1; static CONNECTING = 0; constructor(url) { this.url = url; this.readyState = 1; } close() {} send() {} },
     setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
     confirm() { return true; }, console
   });
-  vm.runInContext(`${source}\nglobalThis.ui = { S, isAdmin, esc, adminDialogueHistory, adminDialogueMessage, draftPlanHtml, customerDiagnosticsHtml, loadCustomerDiagnostics, adminChatRequest, renderCommandCenter, renderAI, renderConversations, navigate, openWhatsappWebManually, environmentBarHtml, environmentDetailsBlock, adminEmptyStateHtml, executionPanelHtml, taskFilterMatch, aiProviderRows, aiModelsHtml, aiPriorityHtml, aiContextHtml, setApi(fn) { api = fn; } };`, context);
+  vm.runInContext(`${source}\nglobalThis.ui = { S, isAdmin, esc, adminDialogueHistory, adminDialogueMessage, draftPlanHtml, customerDiagnosticsHtml, loadCustomerDiagnostics, adminChatRequest, renderCommandCenter, renderAI, renderConversations, navigate, openWhatsappWebManually, environmentBarHtml, environmentDetailsBlock, adminEmptyStateHtml, executionPanelHtml, taskFilterMatch, aiProviderRows, aiModelsHtml, aiPriorityHtml, aiContextHtml, chatSessionsList, chatSessionCurrent, chatSessionTitle, chatSessionCreate, chatSessionSwitch, chatSessionRename, chatSessionForget, withChatSession, setApi(fn) { api = fn; } };`, context);
   return { ui: context.ui, nodes, all, window: context.window };
 }
 
@@ -191,7 +191,7 @@ test('admin renderer keeps original selectors, dialogue bubbles and command appr
   assert.match(html, /class="msg assistant"/);
   assert.match(html, /ما هدفك؟/);
   assert.match(html, /data-approve-command="7"/);
-  assert.match(html, /id="run-command">إرسال/);
+  assert.match(html, /id="run-command"[^>]*>(?:(?!<\/button>)[\s\S])*إرسال/, 'the send control is labelled إرسال');
   assert.ok(nodes.has('command-text'));
   assert.ok(nodes.has('command-result'));
   assert.equal(nodes.get('run-command').onclick, undefined, 'send must only use form submit, not a second click handler');
@@ -416,7 +416,7 @@ test('command center renders the environment bar, execution monitor, task filter
   ui.S.token = 'token';
   ui.S.view = 'command-center';
   ui.setApi(async (route) => {
-    if (route === '/api/ai/chat?limit=40') return {
+    if (route.startsWith('/api/ai/chat?limit=40')) return {
       messages: [{ id: 5, text: 'افحص مشروع', state: 'failed', status: 'failed', result: { environment: 'termux', error: 'فشل', summary: 'فشل الفحص' } }],
       tasks: [{ id: 2, name: 'تقرير', commandText: 'اعرض المبيعات', taskType: 'recurring', scheduleKind: 'daily', status: 'active', lastStatus: 'succeeded' }],
       capabilities: [], dialogue: { history: [], environment: 'auto', autoEnvironment: 'termux', environmentReason: 'الطلب يذكر Termux' },
@@ -427,7 +427,7 @@ test('command center renders the environment bar, execution monitor, task filter
     };
     if (route === '/api/ai/agents') return { items: [{ id: 1, name: 'وكيل', capabilities: ['sales'], enabled: true }] };
     if (route === '/api/ai/monitoring') return { providers: [{ id: 1, name: 'Ollama', enabled: true }], aiLogs: [] };
-    if (route === '/api/ai/chat/logs') return { items: [] };
+    if (route.startsWith('/api/ai/chat/logs')) return { items: [] };
     return { items: [] };
   });
   await ui.renderCommandCenter();
@@ -541,4 +541,86 @@ test('AI page renders a real status strip and accessible tabs', async () => {
   assert.match(html, /id="ai-tab-panel"/);
   assert.match(html, /تحليل الذكاء معطّل/, 'disabled AI shows an explicit banner');
   assert.match(html, /42ms/, 'last test latency is shown when recorded');
+});
+
+test('admin chat sessions: new conversation, switching, rename and delete are real and session-scoped', async () => {
+  const { ui, nodes } = dashboard();
+  const calls = [];
+  ui.S.user = { id: 1, role: 'admin' };
+  ui.S.token = 'test-token';
+  ui.S.view = 'command-center';
+  ui.setApi(async (route, options) => {
+    calls.push({ route, body: options?.body });
+    if (route.startsWith('/api/ai/chat')) return { messages: [], tasks: [], capabilities: [], dialogue: { history: [], sessionId: ui.chatSessionCurrent() } };
+    return { items: [] };
+  });
+  await ui.renderCommandCenter();
+  let html = nodes.get('content').innerHTML;
+  assert.match(html, /data-session-row="default"/);
+  assert.match(html, /id="ac-new-chat"/);
+  assert.match(html, /id="ac-clear-chat"/);
+  assert.match(html, /id="ac-drawer-toggle"/);
+  assert.match(html, /role="tab"[^>]*data-chat-drawer="conversations"/);
+  assert.match(html, /role="tab"[^>]*data-chat-drawer="tasks"/);
+  assert.match(html, /class="ac-drawer-panel" data-panel="conversations">/);
+  assert.match(html, /class="ac-drawer-panel" hidden data-panel="tasks">/);
+  assert.ok(calls.some((call) => call.route === '/api/ai/chat?limit=40&sessionId=default'), 'the first load reads the active session only');
+
+  const created = ui.chatSessionCreate();
+  assert.equal(ui.chatSessionSwitch(created), true);
+  assert.equal(ui.chatSessionCurrent(), created);
+  await ui.renderCommandCenter();
+  assert.ok(calls.some((call) => call.route === `/api/ai/chat?limit=40&sessionId=${created}`), 'switching reloads that session');
+  html = nodes.get('content').innerHTML;
+  assert.match(html, new RegExp(`data-session-row="${created}"`));
+
+  await ui.adminChatRequest('/api/ai/chat', { method: 'POST', body: { text: 'اعرض الطلبات' } });
+  const sent = calls.filter((call) => call.route === '/api/ai/chat').pop();
+  assert.equal(sent.body.sessionId, created, 'every chat call carries the active session');
+
+  assert.equal(ui.chatSessionRename(created, 'مبيعات الأسبوع'), true);
+  assert.equal(ui.chatSessionTitle(created), 'مبيعات الأسبوع');
+  assert.equal(ui.chatSessionRename(created, '   '), false);
+
+  assert.equal(ui.chatSessionForget(created), true);
+  assert.equal(ui.chatSessionCurrent(), 'default');
+  assert.equal(ui.chatSessionForget('default'), false, 'the default conversation is never removed');
+});
+
+test('new chat button opens a fresh server session instead of wiping the visible one', async () => {
+  const { ui, nodes } = dashboard();
+  const posts = [];
+  adminFixture(ui);
+  const baseApi = async (route) => ({ messages: [], tasks: [], capabilities: [] });
+  ui.setApi(async (route, options) => { if (options?.method === 'POST') posts.push({ route, body: options.body }); return baseApi(route, options); });
+  await ui.renderCommandCenter();
+  const before = ui.chatSessionCurrent();
+  await nodes.get('reset-admin-chat').onclick();
+  const after = ui.chatSessionCurrent();
+  assert.notEqual(after, before);
+  const reset = posts.filter((post) => post.route === '/api/ai/chat/reset').pop();
+  assert.equal(reset.body.sessionId, after, 'the reset targets the new conversation');
+  assert.ok(ui.chatSessionsList().some((item) => item.id === before), 'the previous conversation stays in the list');
+});
+
+test('assistant replies expose copy/retry/details and execution detail stays inside the conversation', async () => {
+  const { ui, nodes } = dashboard();
+  const history = [{ role: 'user', text: 'افحص مشروع Desktop' }, { role: 'assistant', text: 'سأفحص المشروع بعد موافقتك.' }];
+  const reply = ui.adminDialogueMessage(history[1], history, 1);
+  assert.match(reply, /class="msg assistant"/);
+  assert.match(reply, /data-copy-reply/);
+  assert.match(reply, /data-retry-text="افحص مشروع Desktop"/);
+  assert.match(reply, /data-reply-details/);
+  assert.doesNotMatch(reply, /<div class="bubble">/, 'assistant text is not wrapped in a user bubble');
+
+  adminFixture(ui, { messages: [{ id: 9, text: 'افحص', state: 'completed_verified', status: 'completed', result: { environment: 'termux', summary: 'تم الفحص' } }], dialogue: { history } });
+  await ui.renderCommandCenter();
+  const html = nodes.get('content').innerHTML;
+  const body = html.indexOf('id="admin-chat-body"');
+  const exec = html.indexOf('id="ac-exec"');
+  const terminal = html.indexOf('id="admin-terminal-output"');
+  assert.ok(body > -1 && exec > body && terminal > exec, 'execution log is rendered inside the conversation body');
+  assert.match(html, /<summary><span>مراقبة التنفيذ<\/span>/);
+  assert.match(html, /id="run-command"[^>]*aria-label="إرسال"/);
+  assert.match(html, /id="environment-result"/);
 });

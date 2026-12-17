@@ -36,11 +36,97 @@ const S = {
   wsState: { label: 'غير متصل', state: 'off' },
   employees: [],
   statusTimer: null,
-  pillTimer: null
+  pillTimer: null,
+  chatSession: 'default',
+  chatSessions: [],
+  chatDrawer: null,
+  chatSearch: '',
+  chatEnvOpen: false
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const CHAT_SESSIONS_KEY = 'alalamia_chat_sessions_v1';
+const CHAT_SESSION_KEY = 'alalamia_chat_active_session_v1';
+const CHAT_SESSION_DEFAULT = 'default';
+
+function chatStorageRead(key, fallback) {
+  try { const raw = localStorage.getItem(key); return raw == null ? fallback : JSON.parse(raw); } catch { return fallback; }
+}
+
+function chatStorageWrite(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: keep in memory only */ }
+}
+
+function chatSessionsList() {
+  if (!Array.isArray(S.chatSessions) || !S.chatSessions.length) {
+    const stored = chatStorageRead(CHAT_SESSIONS_KEY, []);
+    S.chatSessions = Array.isArray(stored) ? stored.filter((item) => item && /^[A-Za-z0-9_-]{1,80}$/.test(String(item.id))) : [];
+  }
+  if (!S.chatSessions.some((item) => item.id === CHAT_SESSION_DEFAULT)) {
+    S.chatSessions.unshift({ id: CHAT_SESSION_DEFAULT, title: 'المحادثة الإدارية', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  }
+  return S.chatSessions;
+}
+
+function chatSessionsSave() { chatStorageWrite(CHAT_SESSIONS_KEY, chatSessionsList()); }
+
+function chatSessionCurrent() {
+  const list = chatSessionsList();
+  if (!list.some((item) => item.id === S.chatSession)) S.chatSession = CHAT_SESSION_DEFAULT;
+  return S.chatSession;
+}
+
+function chatSessionTitle(id = chatSessionCurrent()) {
+  return chatSessionsList().find((item) => item.id === id)?.title || 'محادثة';
+}
+
+function chatSessionTouch(id = chatSessionCurrent()) {
+  const item = chatSessionsList().find((row) => row.id === id);
+  if (item) item.updatedAt = new Date().toISOString();
+  chatSessionsSave();
+}
+
+function chatSessionSwitch(id) {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(id))) return false;
+  chatSessionsList();
+  if (!S.chatSessions.some((item) => item.id === id)) return false;
+  S.chatSession = id;
+  S.adminDialogue = null;
+  S.adminCommands = [];
+  S.adminLogs = [];
+  S.planEditor = null;
+  S.lastCommandStatus = '';
+  chatStorageWrite(CHAT_SESSION_KEY, id);
+  if (S.token) connectWs();
+  return true;
+}
+
+function chatSessionCreate() {
+  const list = chatSessionsList();
+  const id = `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  list.unshift({ id, title: `محادثة ${list.filter((item) => item.id !== CHAT_SESSION_DEFAULT).length + 1}`, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  chatSessionsSave();
+  return id;
+}
+
+function chatSessionRename(id, title) {
+  const clean = String(title || '').trim().slice(0, 80);
+  const item = chatSessionsList().find((row) => row.id === id);
+  if (!item || !clean) return false;
+  item.title = clean;
+  chatSessionsSave();
+  return true;
+}
+
+function chatSessionForget(id) {
+  if (id === CHAT_SESSION_DEFAULT) return false;
+  S.chatSessions = chatSessionsList().filter((item) => item.id !== id);
+  chatSessionsSave();
+  if (S.chatSession === id) { S.chatSession = CHAT_SESSION_DEFAULT; chatStorageWrite(CHAT_SESSION_KEY, CHAT_SESSION_DEFAULT); }
+  return true;
+}
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeHttpUrl = (value) => {
   const text = String(value ?? '').trim();
@@ -169,6 +255,7 @@ async function boot() {
       const perm = btn.dataset.perm;
       btn.classList.toggle('hidden', (!!perm && !hasPerm(perm)) || (btn.dataset.view === 'command-center' && !isAdmin()));
     });
+    S.chatSession = chatStorageRead(CHAT_SESSION_KEY, CHAT_SESSION_DEFAULT);
     connectWs();
     await navigate('dashboard');
     refreshBridgePill();
@@ -186,7 +273,7 @@ function connectWs() {
   if (S.ws) S.ws.close(1000, 'reconnect');
   setWsStatus('جاري الاتصال', 'warn');
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const wsUrl = `${proto}://${location.host}/ws?token=${encodeURIComponent(S.token)}`;
+  const wsUrl = `${proto}://${location.host}/ws?token=${encodeURIComponent(S.token)}&sessionId=${encodeURIComponent(chatSessionCurrent())}`;
   const ws = new WebSocket(wsUrl);
   S.ws = ws;
   ws.onopen = () => {
@@ -2143,16 +2230,26 @@ function adminDialogueHistory(chat) {
   });
 }
 
-function adminDialogueMessage(message) {
+function adminDialogueMessage(message, history = [], index = -1) {
   const role = message.role === 'user' ? 'user' : message.role === 'assistant' ? 'assistant' : 'system';
-  return `<div class="msg ${role}">${esc(message.text ?? message.content)}<div class="meta">${role === 'user' ? 'المدير' : role === 'assistant' ? 'المساعد الإداري' : 'نظام'} · ${fmt(message.at || message.createdAt)}</div></div>`;
+  const text = esc(message.text ?? message.content);
+  const when = fmt(message.at || message.createdAt);
+  const retry = role === 'user'
+    ? (message.text ?? message.content)
+    : [...(Array.isArray(history) ? history.slice(0, index < 0 ? history.length : index) : [])].reverse().find((item) => item && item.role === 'user')?.text;
+  const tools = role === 'assistant'
+    ? `<div class="msg-tools"><button type="button" class="msg-tool" data-copy-reply>نسخ</button>${retry ? `<button type="button" class="msg-tool" data-retry-reply data-retry-text="${esc(retry)}">إعادة</button>` : ''}<button type="button" class="msg-tool" data-reply-details aria-expanded="false">عرض التفاصيل</button></div>
+      <div class="msg-details" hidden><dl class="kv compact"><dt>الدور</dt><dd>المساعد الإداري</dd><dt>الوقت</dt><dd>${esc(when)}</dd><dt>جلسة الحوار</dt><dd dir="ltr">${esc(chatSessionCurrent())}</dd></dl></div>`
+    : '';
+  const body = role === 'user' ? `<div class="bubble">${text}</div>` : `<div class="reply">${text}</div>`;
+  return `<div class="msg ${role}">${body}${tools}<div class="meta">${role === 'user' ? 'المدير' : role === 'assistant' ? 'المساعد الإداري' : 'نظام'} · ${when}</div></div>`;
 }
 
 function adminTerminalText(items) {
   return items.map((row) => `[${row.created_at}] ${row.level} ${row.source}: ${row.message}${row.meta ? '\n' + JSON.stringify(row.meta, null, 2) : ''}`).join('\n');
 }
 function receiveAdminLog(row) {
-  if (!row?.id || row.meta?.sessionId !== 'default') return;
+  if (!row?.id || (row.meta?.sessionId || CHAT_SESSION_DEFAULT) !== chatSessionCurrent()) return;
   S.adminLogs = [...(S.adminLogs || []).filter((item) => item.id !== row.id), row].sort((a, b) => a.id - b.id).slice(-100);
   const output = $('#admin-terminal-output');
   if (output && isAdmin()) { output.textContent = adminTerminalText(S.adminLogs); output.scrollTop = output.scrollHeight; }
@@ -2213,11 +2310,54 @@ async function loadCustomerDiagnostics(id) {
   }
 }
 
+function growComposer(input) {
+  if (!input || !input.style) return;
+  try {
+    input.style.height = 'auto';
+    const next = Math.min(input.scrollHeight || 0, 168);
+    input.style.height = next > 0 ? `${next}px` : '';
+  } catch { /* layout unavailable in tests */ }
+}
+
+function fitChatHeight() {
+  const shell = $('.assistant-chat');
+  if (!shell || !shell.style || typeof shell.getBoundingClientRect !== 'function' || !Number.isFinite(window.innerHeight)) return;
+  try {
+    const top = shell.getBoundingClientRect().top + (window.scrollY || 0);
+    shell.style.height = `${Math.max(360, window.innerHeight - top - 14)}px`;
+  } catch { /* layout unavailable */ }
+}
+
+function showAdminEcho(text) {
+  const body = $('#admin-chat-body');
+  if (!body || !text || typeof body.insertAdjacentHTML !== 'function') return;
+  const thread = body.querySelector('.ac-thread') || body;
+  const empty = thread.querySelector?.('.cc-empty');
+  if (empty && typeof empty.remove === 'function') empty.remove();
+  thread.insertAdjacentHTML('beforeend', adminDialogueMessage({ role: 'user', text, createdAt: new Date().toISOString() }));
+  body.scrollTop = body.scrollHeight;
+}
+
+function showAdminThinking() {
+  const body = $('#admin-chat-body');
+  if (!body || typeof body.insertAdjacentHTML !== 'function') return;
+  const thread = body.querySelector('.ac-thread') || body;
+  if (thread.querySelector('#ac-thinking')) return;
+  thread.insertAdjacentHTML('beforeend', '<div class="msg assistant thinking" id="ac-thinking"><span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>المساعد يعمل على الطلب…</div>');
+  body.scrollTop = body.scrollHeight;
+}
+
 function setAdminChatBusy(busy) {
   S.adminBusy = busy;
   $$('#admin-chat-form button, #draft-plan button, #fcm-plans button, #refresh-commands, #reset-admin-chat, [data-approve-command], [data-reject-command], [data-cancel-command], [data-cancel-device-command], [data-task-run], [data-task-pause], [data-task-resume], [data-task-cancel]').forEach((button) => { button.disabled = busy || button.dataset.locked === 'true'; });
   const send = $('#run-command');
-  if (send) send.textContent = busy ? 'جارٍ الإرسال…' : 'إرسال';
+  if (send) {
+    if (typeof send.setAttribute === 'function') send.setAttribute('aria-busy', busy ? 'true' : 'false');
+    if (send.classList && typeof send.classList.toggle === 'function') send.classList.toggle('busy', busy);
+    const label = send.querySelector ? send.querySelector('.sr-only') : null;
+    if (label) label.textContent = busy ? 'جارٍ الإرسال…' : 'إرسال';
+    else send.textContent = busy ? 'جارٍ الإرسال…' : 'إرسال';
+  }
 }
 
 function rememberAdminResponse(command) {
@@ -2231,15 +2371,22 @@ function rememberAdminResponse(command) {
   S.lastCommandStatus = [statusLabel, reply || command.result?.summary || command.result?.message].filter(Boolean).join(' — ') || 'تم تحديث الحوار';
 }
 
+function withChatSession(path, options) {
+  const body = options?.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !String(path).startsWith('/api/ai/chat')) return options;
+  return { ...options, body: { ...body, sessionId: chatSessionCurrent() } };
+}
+
 async function adminChatRequest(path, options, onSuccess) {
   if (!isAdmin() || S.adminBusy) return;
   const token = S.token;
   setAdminChatBusy(true);
   let accepted = false;
   try {
-    const command = await api(path, options);
+    const command = await api(path, withChatSession(path, options));
     if (S.token !== token || !isAdmin()) return;
     rememberAdminResponse(command);
+    chatSessionTouch();
     if (onSuccess) onSuccess(command);
     accepted = true;
   } catch (error) {
@@ -2349,15 +2496,16 @@ function environmentDetailsBlock(environment) {
 }
 
 function adminEmptyStateHtml() {
-  const examples = ['افحص مشروع Desktop في Termux', 'اعرض حالة الأجهزة المتصلة', 'حلل مبيعات آخر سبعة أيام'];
+  const examples = ['حلل مبيعات آخر سبعة أيام', 'افحص مشروع Desktop في Termux', 'اعرض حالة الأجهزة المتصلة'];
   return `<div class="empty cc-empty">
-    <div>ابدأ بسؤال أو طلب؛ سيجمع المساعد المعلومات الناقصة معك.</div>
+    <div class="ac-empty-title">كيف أساعدك؟</div>
+    <div>اكتب طلبك بالعربية؛ سيفهمه المساعد، يحدد البيئة، ويطلب موافقتك قبل أي إجراء حساس.</div>
     <div class="cc-suggestions">${examples.map((text) => `<button type="button" class="btn sm" data-suggestion="${esc(text)}">${esc(text)}</button>`).join('')}</div>
     <div class="small muted">الأمثلة تملأ مربع الطلب فقط ولا تنفّذ شيئًا.</div>
   </div>`;
 }
 
-function environmentBarHtml(environments, selected, dialogue) {
+function environmentBarHtml(environments, selected, dialogue, options = {}) {
   const list = (Array.isArray(environments) ? environments : []).slice().sort((a, b) => environmentChipRank(a) - environmentChipRank(b));
   const chosen = list.find((item) => item.id === selected);
   const autoActive = !selected || selected === 'auto';
@@ -2372,9 +2520,11 @@ function environmentBarHtml(environments, selected, dialogue) {
       <span class="dot ${environmentDot(environment)}"></span><strong>${esc(environment.name)}</strong><span class="small">${esc(environmentSummaryLine(environment))}</span>
     </button>`;
   }).join('');
+  const head = options.head !== false;
   return `<section class="env-bar" aria-label="بيئة التنفيذ">
-    <div class="toolbar"><div><h3>بيئة التنفيذ</h3><div class="small muted">«تلقائي» يحدد البيئة من نص الطلب. البيئات غير المتاحة لا تُرسل أوامر وهمية.</div></div>
-      <div class="actions"><button type="button" class="btn sm" id="open-ssh-manager">إدارة SSH</button><button type="button" class="btn sm" id="resolve-environment">تحليل الطلب</button></div></div>
+    ${head ? `<div class="toolbar"><div><h3>بيئة التنفيذ</h3><div class="small muted">«تلقائي» يحدد البيئة من نص الطلب. البيئات غير المتاحة لا تُرسل أوامر وهمية.</div></div>
+      <div class="actions"><button type="button" class="btn sm" id="open-ssh-manager">إدارة SSH</button><button type="button" class="btn sm" id="resolve-environment">تحليل الطلب</button></div></div>`
+      : '<div class="toolbar"><div class="small muted">«تلقائي» يحدد البيئة من نص الطلب. البيئات غير المتاحة لا تُرسل أوامر وهمية.</div><div class="actions"><button type="button" class="btn sm" id="open-ssh-manager">إدارة SSH</button></div></div>'}
     <div class="env-chips">
       <button type="button" class="env-chip ${autoActive ? 'active' : ''}" data-env="auto" aria-pressed="${autoActive}"><span class="dot ok"></span><strong>تلقائي</strong><span class="small">حسب الطلب</span></button>
       ${chips}
@@ -2430,7 +2580,7 @@ async function renderCommandCenter() {
   if (!isAdmin()) return;
   const generation = ++S.adminRenderGeneration;
   const [chat, agents, monitoring, deviceCommands, fcmData, environmentData] = await Promise.all([
-    api('/api/ai/chat?limit=40'),
+    api(`/api/ai/chat?limit=40&sessionId=${encodeURIComponent(chatSessionCurrent())}`),
     api('/api/ai/agents'),
     api('/api/ai/monitoring').catch(() => ({ providers: [], aiLogs: [] })),
     api('/api/android/commands?limit=20').catch(() => ({ items: [] })),
@@ -2531,71 +2681,142 @@ async function renderCommandCenter() {
   const deviceRows = (deviceCommands.items || []).map((item) => `<div class="list-row"><div><strong>${esc(item.capability)}</strong><div class="small muted">${esc(item.deviceName)} · ${fmt(item.createdAt)}${item.error ? ` · ${esc(item.error)}` : ''}</div></div><div class="actions"><span class="badge ${item.status === 'succeeded' ? 'active' : ['failed','expired','cancelled','rejected'].includes(item.status) ? 'error' : 'pending'}">${esc(item.status)}</span>${['queued','delivered'].includes(item.status) ? `<button class="btn sm danger" data-cancel-device-command="${item.id}">إلغاء</button>` : ''}</div></div>`).join('');
   const aiProviders = (monitoring.providers || []).filter((provider) => provider.enabled);
   const primaryProvider = aiProviders[0] || null;
-  $('#content').innerHTML = `<div class="cc-shell">
-    <section class="card cc-main">
-      <div class="cc-head">
-        <div><strong>المحادثة الإدارية</strong><div class="small muted">اطلب بالعربية. المساعد يفهم الطلب، يبني خطة، ويطلب موافقتك قبل أي إجراء حساس.</div></div>
-        <div class="actions">
-          <span class="status-pill ${primaryProvider ? 'warn' : 'off'}" title="المزود المهيأ للتحليل؛ تحقق من اتصاله من إعدادات الذكاء الاصطناعي">${primaryProvider ? `AI: ${esc(primaryProvider.name)} (مهيّأ)` : 'AI: محلل محلي'}</span>
-          <button class="btn sm" id="refresh-commands">تحديث</button>
-          <button class="btn sm" id="reset-admin-chat">محادثة جديدة</button>
+  const wideViewport = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1100px)').matches : true;
+  if (!S.chatDrawerUserSet) S.chatDrawer = wideViewport ? (S.chatDrawer || 'conversations') : null;
+  const drawerTab = S.chatDrawer || 'conversations';
+  const drawerOpen = S.chatDrawer !== null;
+  const sessionSearch = String(S.chatSearch || '').trim();
+  const sessionRows = chatSessionsList()
+    .filter((item) => !sessionSearch || String(item.title).includes(sessionSearch) || String(item.id).includes(sessionSearch))
+    .map((item) => {
+      const current = item.id === chatSessionCurrent();
+      return `<div class="ac-session ${current ? 'active' : ''}" data-session-row="${esc(item.id)}">
+        <button type="button" class="ac-session-open" data-open-session="${esc(item.id)}" aria-current="${current}">
+          <strong>${esc(item.title)}</strong>
+          <span class="small muted">${current ? 'المحادثة الحالية · ' : ''}${fmt(item.updatedAt || item.createdAt)}</span>
+        </button>
+        <div class="ac-session-tools">
+          <button type="button" class="msg-tool" data-rename-session="${esc(item.id)}">إعادة تسمية</button>
+          <button type="button" class="msg-tool" data-clear-session="${esc(item.id)}">مسح المحتوى</button>
+          ${item.id === CHAT_SESSION_DEFAULT ? '' : `<button type="button" class="msg-tool danger" data-delete-session="${esc(item.id)}">حذف</button>`}
         </div>
+      </div>`;
+    }).join('');
+  const conversationsPanel = `<div class="ac-drawer-panel" data-panel="conversations">
+    <div class="ac-drawer-actions"><button type="button" class="btn sm primary" id="ac-new-chat">محادثة جديدة</button><button type="button" class="btn sm danger" id="ac-clear-all">مسح الكل</button></div>
+    <label class="ac-search"><input type="search" id="ac-chat-search" value="${esc(sessionSearch)}" placeholder="بحث في المحادثات" aria-label="بحث في المحادثات"></label>
+    <div class="ac-session-list">${sessionRows || '<div class="empty">لا توجد محادثة مطابقة</div>'}</div>
+    <p class="small muted ac-drawer-note">كل محادثة تحتفظ بسياقها على الخادم. الأسماء تُحفظ في هذا المتصفح، ومسح المحادثة لا يحذف سجل التنفيذ أو التدقيق.</p>
+  </div>`;
+  const tasksPanel = `<div class="ac-drawer-panel" data-panel="tasks">
+    <div class="toolbar"><div class="small muted">المهام والأوامر مع حالتها الفعلية.</div><button type="button" class="btn sm primary" id="new-automation">مهمة جديدة</button></div>
+    <div class="tabs" id="task-filters">${[['all','الكل'],['active','نشطة'],['completed','مكتملة'],['failed','فاشلة'],['cancelled','ملغاة']].map(([key, label]) => `<button type="button" data-task-filter="${key}" class="${taskFilter === key ? 'active' : ''}">${label}</button>`).join('')}</div>
+    <div class="list ac-task-list">${taskRows || '<div class="empty">لا توجد مهام في هذا التصنيف. اكتب في المحادثة: أنشئ مهمة لمراجعة الطلبات كل يوم.</div>'}</div>
+    <div class="actions ac-drawer-actions"><button type="button" class="btn sm" id="ac-task-clear-log">مسح سجل العرض</button></div>
+    <p class="small muted ac-drawer-note">«مسح سجل العرض» يخفي مخرجات الطرفية المعروضة فقط، ولا يمس سجل التدقيق الأمني على الخادم.</p>
+  </div>`;
+  const drawer = `<aside class="ac-drawer ${drawerOpen ? 'open' : ''}" id="ac-drawer" aria-label="المحادثات والمهام">
+    <div class="ac-drawer-head">
+      <div class="tabs ac-drawer-tabs" role="tablist" aria-label="أقسام اللوحة الجانبية">
+        <button type="button" role="tab" data-chat-drawer="conversations" aria-selected="${drawerTab === 'conversations'}" class="${drawerTab === 'conversations' ? 'active' : ''}">المحادثات</button>
+        <button type="button" role="tab" data-chat-drawer="tasks" aria-selected="${drawerTab === 'tasks'}" class="${drawerTab === 'tasks' ? 'active' : ''}">المهام <span class="badge ${pendingApprovals.length ? 'pending' : 'inactive'}">${tasks.length}</span></button>
       </div>
-      ${environmentBarHtml(environments, selectedEnvironment, chat.dialogue)}
+      <button type="button" class="btn sm" id="ac-drawer-close" aria-label="إغلاق اللوحة الجانبية">إغلاق</button>
+    </div>
+    ${conversationsPanel.replace('class="ac-drawer-panel"', `class="ac-drawer-panel"${drawerTab === 'tasks' ? ' hidden' : ''}`)}
+    ${tasksPanel.replace('class="ac-drawer-panel"', `class="ac-drawer-panel"${drawerTab === 'tasks' ? '' : ' hidden'}`)}
+  </aside>`;
+  const chosenEnv = environments.find((environment) => environment.id === selectedEnvironment) || null;
+  const connectedEnvs = environments.filter((environment) => environment.available && environment.connected).length;
+  const header = `<header class="ac-head">
+    <div class="ac-identity">
+      <span class="ac-avatar" aria-hidden="true">AI</span>
+      <div class="ac-identity-text">
+        <strong>المساعد الإداري</strong>
+        <div class="small muted ac-status"><span class="dot ${esc(S.wsState?.state || 'off')}"></span>${esc(S.wsState?.label || 'غير متصل')} · ${esc(chatSessionTitle())}</div>
+      </div>
+    </div>
+    <div class="ac-head-actions">
+      <span class="status-pill ${primaryProvider ? 'warn' : 'off'}" title="المزود المهيأ للتحليل؛ تحقق من اتصاله من إعدادات الذكاء الاصطناعي">${primaryProvider ? `AI: ${esc(primaryProvider.name)} (مهيّأ)` : 'AI: محلل محلي'}</span>
+      <button type="button" class="btn sm" id="ac-drawer-toggle" aria-expanded="${drawerOpen}" aria-controls="ac-drawer">المحادثات</button>
+      <button type="button" class="btn sm primary" id="reset-admin-chat">محادثة جديدة</button>
+      <button type="button" class="btn sm" id="ac-clear-chat">مسح الدردشة</button>
+      <button type="button" class="btn sm" id="refresh-commands">تحديث</button>
+    </div>
+  </header>`;
+  const envStrip = `<details class="ac-env" id="ac-env" ${S.chatEnvOpen ? 'open' : ''}>
+    <summary>
+      <span class="ac-env-label">بيئة التنفيذ</span>
+      <span class="ac-env-current"><span class="dot ${chosenEnv ? environmentDot(chosenEnv) : 'warn'}"></span>${esc(ENV_LABELS[selectedEnvironment] || selectedEnvironment)}</span>
+      <span class="small muted">${connectedEnvs}/${environments.length} متصلة</span>
+    </summary>
+    ${environmentBarHtml(environments, selectedEnvironment, chat.dialogue, { head: false })}
+  </details>`;
+  const thread = `<div class="ac-scroll" id="admin-chat-body" role="log" aria-label="سجل الحوار الإداري" aria-live="polite">
+    <div class="ac-thread">
       ${chat.dialogue?.expired && !chat.dialogue?.plan ? '<div class="note">انتهى سياق الحوار. ابدأ محادثة جديدة لاستعادة سياق واضح.</div>' : ''}
-      <div class="admin-chat-body" id="admin-chat-body" role="log" aria-label="سجل الحوار الإداري">${history.map(adminDialogueMessage).join('') || adminEmptyStateHtml()}
-        ${draftPlanHtml(chat.dialogue)}${promptChatHtml(chat.dialogue)}
-        ${messages.length ? `<div class="command-records"><h3>الأوامر والنتائج الفعلية والموافقات</h3>${messages.map(messageHtml).join('')}</div>` : ''}</div>
-      <form class="admin-composer" id="admin-chat-form">
-        <textarea id="command-text" rows="3" aria-label="رسالة المساعد الإداري" placeholder="مثال: حلل مبيعات آخر سبعة أيام… أو افحص مشروع Desktop في Termux… أو اعرض حالة الأجهزة المتصلة">${esc(S.adminDraft)}</textarea>
-        <div class="actions"><button class="btn primary" type="submit" id="run-command">إرسال</button><button class="btn" type="button" id="plan-command">عرض الخطة فقط</button><button class="btn" type="button" id="understand-command">اختبار الفهم</button><span class="small muted">Enter للإرسال · Shift+Enter لسطر جديد</span></div>
-        <div id="command-result" class="note" style="margin-top:10px;${S.lastCommandStatus ? '' : 'display:none'}">${esc(S.lastCommandStatus)}</div>
-      </form>
-    </section>
-    <aside class="cc-side">
-      <section class="card">
-        <div class="toolbar"><div><h3>مراقبة التنفيذ</h3><div class="small muted">حالة آخر أمر ونتيجته الفعلية</div></div><span class="badge ${lastCommand ? stateClass(lastCommand.state || lastCommand.status) : 'inactive'}">${esc(lastCommand ? (stateLabels[lastCommand.state || lastCommand.status] || '—') : 'لا يوجد')}</span></div>
+      ${history.length ? history.map((message, index) => adminDialogueMessage(message, history, index)).join('') : adminEmptyStateHtml()}
+      ${draftPlanHtml(chat.dialogue)}${promptChatHtml(chat.dialogue)}
+      ${messages.length ? `<div class="command-records">${messages.map(messageHtml).join('')}</div>` : ''}
+      <details class="ac-exec" id="ac-exec" open>
+        <summary><span>مراقبة التنفيذ</span><span class="badge ${lastCommand ? stateClass(lastCommand.state || lastCommand.status) : 'inactive'}">${esc(lastCommand ? (stateLabels[lastCommand.state || lastCommand.status] || '—') : 'لا يوجد')}</span></summary>
         ${executionPanelHtml(lastCommand)}
         <details class="exec-terminal" open>
           <summary>سجل التنفيذ الطرفي (Terminal Live Logs)</summary>
           <pre id="admin-terminal-output" role="log" aria-live="polite">${esc(adminTerminalText(S.adminLogs || []))}</pre>
         </details>
         <div class="actions" style="margin-top:8px"><button type="button" class="btn sm" id="undo-chat-change">تراجع محلي</button></div>
-      </section>
-      <section class="card">
-        <div class="toolbar"><h3>بانتظار الموافقة</h3><span class="badge ${pendingApprovals.length ? 'pending' : 'inactive'}">${pendingApprovals.length}</span></div>
-        <div class="list">${pendingApprovals.map((command) => `<div class="list-row"><div><strong>#${esc(command.id)}</strong><div class="small muted">${esc(command.result?.summary || command.text)}</div></div><div class="actions"><button class="btn sm primary" data-approve-command="${esc(command.id)}">موافقة</button><button class="btn sm danger" data-reject-command="${esc(command.id)}">رفض</button></div></div>`).join('') || '<div class="empty">لا توجد عمليات بانتظار الموافقة</div>'}</div>
-      </section>
-      <section class="card">
-        <div class="toolbar"><div><h3>المهام</h3><p class="muted small">تشغيل ومتابعة المهام المجدولة</p></div><button class="btn sm primary" id="new-automation">مهمة جديدة</button></div>
-        <div class="tabs" id="task-filters">${[['all','الكل'],['active','نشطة'],['completed','مكتملة'],['failed','فاشلة'],['cancelled','ملغاة']].map(([key, label]) => `<button type="button" data-task-filter="${key}" class="${taskFilter === key ? 'active' : ''}">${label}</button>`).join('')}</div>
-        <div class="list">${taskRows || '<div class="empty">لا توجد مهام في هذا التصنيف. اكتب في المحادثة: أنشئ مهمة لمراجعة الطلبات كل يوم.</div>'}</div>
-      </section>
-      <section class="card">
-        <details class="cc-fold">
-          <summary><span class="fold-title">القدرات المسجلة حسب البيئة</span><span class="small muted">${environments.length} بيئة</span></summary>
-          <div class="capability-groups">${capabilityChips || '<div class="empty">لا توجد قدرات مسجلة</div>'}</div>
-        </details>
-      </section>
-      <section class="card">
-        <details class="cc-fold">
-          <summary><span class="fold-title">الوكلاء</span><span class="small muted">${(agents.items || []).length}</span></summary>
-          <div class="toolbar"><button class="btn sm" id="new-agent">إضافة وكيل</button></div>
-          <div class="list">${(agents.items || []).map((agent) => `<div class="list-row"><div><strong>${esc(agent.name)}</strong><div class="small muted">${esc((agent.capabilities || []).join(' · '))}</div></div><span class="badge ${agent.enabled ? 'active' : 'inactive'}">${agent.enabled ? 'جاهز' : 'متوقف'}</span></div>`).join('') || '<div class="empty">لا يوجد وكلاء مسجلون</div>'}</div>
-        </details>
-      </section>
-      <section class="card">
-        <details class="cc-fold">
-          <summary><span class="fold-title">أوامر الأجهزة</span><span class="small muted">${(deviceCommands.items || []).length}</span></summary>
-          <div class="list">${deviceRows || '<div class="empty">لا توجد أوامر أجهزة</div>'}</div>
-        </details>
-      </section>
-      <section class="card">${fcmPlansHtml(fcmPlans, fcmData == null)}</section>
-    </aside>
+      </details>
+    </div>
   </div>`;
+  const composer = `<form class="ac-composer" id="admin-chat-form">
+    <div class="ac-composer-quick">
+      <button type="button" class="msg-tool" id="resolve-environment">تحليل الطلب</button>
+      <button type="button" class="msg-tool" id="understand-command">اختبار الفهم</button>
+      <button type="button" class="msg-tool" id="plan-command">عرض الخطة فقط</button>
+      <span id="environment-result" class="small muted" aria-live="polite"></span>
+    </div>
+    <div class="ac-composer-box">
+      <textarea id="command-text" rows="1" aria-label="رسالة المساعد الإداري" placeholder="اكتب طلبك بالعربية… مثال: حلل مبيعات آخر سبعة أيام">${esc(S.adminDraft)}</textarea>
+      <button class="ac-send" type="submit" id="run-command" aria-label="إرسال"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M3.4 20.4 21 12 3.4 3.6l.2 6.5L15 12 3.6 13.9z" fill="currentColor"/></svg><span class="sr-only">إرسال</span></button>
+    </div>
+    <div class="ac-composer-foot small muted">Enter للإرسال · Shift+Enter لسطر جديد · الموافقة مطلوبة قبل أي إجراء حساس</div>
+    <div id="command-result" class="note" style="margin-top:8px;${S.lastCommandStatus ? '' : 'display:none'}">${esc(S.lastCommandStatus)}</div>
+  </form>`;
+  const extras = `<section class="ac-extras">
+    <details class="ac-extra" open>
+      <summary>خطط الإشعارات المحلية (FCM)<span class="small muted">موافقة مستقلة وتأكيد قبل أي إرسال</span></summary>
+      ${fcmPlansHtml(fcmPlans, fcmData == null)}
+    </details>
+    <details class="ac-extra">
+      <summary>أدوات ووكلاء<span class="small muted">القدرات · الوكلاء · أوامر الأجهزة</span></summary>
+      <div class="ac-extra-body">
+        <div class="toolbar"><div class="small muted">القدرات المسجلة حسب البيئة</div></div>
+        <div class="capability-groups">${capabilityChips || '<div class="empty">لا توجد قدرات مسجلة</div>'}</div>
+        <div class="toolbar" style="margin-top:12px"><div><h3>الوكلاء</h3><div class="small muted">${(agents.items || []).length} وكيل</div></div><button type="button" class="btn sm" id="new-agent">إضافة وكيل</button></div>
+        <div class="list">${(agents.items || []).map((agent) => `<div class="list-row"><div><strong>${esc(agent.name)}</strong><div class="small muted">${esc((agent.capabilities || []).join(' · '))}</div></div><span class="badge ${agent.enabled ? 'active' : 'inactive'}">${agent.enabled ? 'جاهز' : 'متوقف'}</span></div>`).join('') || '<div class="empty">لا يوجد وكلاء مسجلون</div>'}</div>
+        <div class="toolbar" style="margin-top:12px"><div><h3>أوامر الأجهزة</h3><div class="small muted">${(deviceCommands.items || []).length} أمر</div></div></div>
+        <div class="list">${deviceRows || '<div class="empty">لا توجد أوامر أجهزة</div>'}</div>
+      </div>
+    </details>
+  </section>`;
+  $('#content').innerHTML = `<div class="assistant-chat ${drawerOpen ? 'drawer-open' : ''}">
+    ${header}
+    ${envStrip}
+    <div class="ac-body">${thread}${drawer}</div>
+    <div class="ac-backdrop" id="ac-backdrop"></div>
+    ${composer}
+  </div>
+  ${extras}`;
+  fitChatHeight();
   const chatBody = $('#admin-chat-body');
-  chatBody.scrollTop = chatBody.scrollHeight;
-  api('/api/ai/chat/logs').then((data) => {
+  if (chatBody) {
+    const anchor = chatBody.querySelector?.('.command-records .admin-command:last-child')
+      || [...(chatBody.querySelectorAll?.('.msg') || [])].pop();
+    if (anchor && typeof anchor.scrollIntoView === 'function') anchor.scrollIntoView({ block: 'nearest' });
+    else chatBody.scrollTop = chatBody.scrollHeight;
+  }
+  api(`/api/ai/chat/logs?sessionId=${encodeURIComponent(chatSessionCurrent())}`).then((data) => {
     if (generation !== S.adminRenderGeneration || !isAdmin() || S.view !== 'command-center') return;
     for (const row of data.items || []) receiveAdminLog(row);
   }).catch(() => {});
@@ -2711,25 +2932,144 @@ async function renderCommandCenter() {
     if (!text) return toast('اكتب الأمر أولًا', 'error');
     S.adminDraft = draft;
     const box = $('#command-result'); box.style.display = 'block'; box.textContent = 'جارٍ إرسال الرسالة…';
+    showAdminEcho(text);
+    showAdminThinking();
     await adminChatRequest('/api/ai/chat', { method: 'POST', body: { text, execute, environment: S.commandEnv || 'auto' } }, () => {
       if (S.adminDraft === draft) { S.adminDraft = ''; input.value = ''; }
       box.textContent = S.lastCommandStatus;
     });
   }
   $('#admin-chat-form').onsubmit = (event) => { event.preventDefault(); submitCommand(true); };
-  $('#command-text').oninput = (event) => { S.adminDraft = event.target.value; };
+  $('#command-text').oninput = (event) => { S.adminDraft = event.target.value; growComposer(event.target); };
+  growComposer($('#command-text'));
+  const chatShell = $('.assistant-chat');
+  if (chatShell) {
+    chatShell.onkeydown = (event) => {
+      if (event.key === 'Escape' && S.chatDrawer !== null) { S.chatDrawerUserSet = true; S.chatDrawer = null; rerender(); }
+    };
+  }
   $('#command-text').onkeydown = (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submitCommand(true); }
   };
   $('#plan-command').onclick = () => submitCommand(false);
   $('#refresh-commands').onclick = guard(async () => { if (!S.adminBusy) await renderCommandCenter(); });
-  $('#reset-admin-chat').onclick = async () => {
-    if (S.adminBusy || !confirm('بدء حوار إداري جديد ومسح سياق الحوار والخطة الحالية؟ لا يُلغي ذلك الأوامر المنفذة.')) return;
+  const startNewChat = async () => {
+    if (S.adminBusy || !isAdmin()) return;
+    const id = chatSessionCreate();
+    if (!chatSessionSwitch(id)) return;
     await adminChatRequest('/api/ai/chat/reset', { method: 'POST', body: { environment: S.commandEnv || 'auto' } }, (response) => {
       S.adminDialogue = response?.dialogue || null;
       S.planEditor = null;
     });
   };
+  const resetSessionContent = async (id, note) => {
+    await api('/api/ai/chat/reset', { method: 'POST', body: { sessionId: id, environment: S.commandEnv || 'auto' } });
+    if (id === chatSessionCurrent()) {
+      S.adminDialogue = null;
+      S.adminCommands = [];
+      S.planEditor = null;
+      S.lastCommandStatus = '';
+    }
+    chatSessionTouch(id);
+    if (note) toast(note, 'ok');
+  };
+  const rerender = () => renderCommandCenter().catch((error) => toast(error.message, 'error'));
+  const on = (selector, handler) => { const node = $(selector); if (node) node.onclick = handler; };
+  $('#reset-admin-chat').onclick = startNewChat;
+  on('#ac-new-chat', startNewChat);
+  on('#ac-clear-chat', async () => {
+    if (S.adminBusy || !isAdmin() || !confirm('مسح محتوى هذه المحادثة؟ سيبدأ السياق من جديد، ولن يُحذف سجل التنفيذ أو التدقيق.')) return;
+    try { await resetSessionContent(chatSessionCurrent(), 'تم مسح محتوى المحادثة'); await rerender(); }
+    catch (error) { toast(error.message, 'error'); }
+  });
+  on('#ac-drawer-toggle', () => { S.chatDrawerUserSet = true; S.chatDrawer = S.chatDrawer === null ? 'conversations' : null; rerender(); });
+  on('#ac-drawer-close', () => { S.chatDrawerUserSet = true; S.chatDrawer = null; rerender(); });
+  on('#ac-backdrop', () => { S.chatDrawerUserSet = true; S.chatDrawer = null; rerender(); });
+  $$('[data-chat-drawer]').forEach((button) => { button.onclick = () => { S.chatDrawerUserSet = true; S.chatDrawer = button.dataset.chatDrawer; rerender(); }; });
+  $$('[data-open-session]').forEach((button) => {
+    button.onclick = async () => {
+      if (S.adminBusy || button.dataset.openSession === chatSessionCurrent()) return;
+      if (!chatSessionSwitch(button.dataset.openSession)) return;
+      await rerender();
+    };
+  });
+  $$('[data-rename-session]').forEach((button) => {
+    button.onclick = () => {
+      const id = button.dataset.renameSession;
+      const next = prompt('اسم المحادثة', chatSessionTitle(id));
+      if (next == null) return;
+      if (!chatSessionRename(id, next)) { toast('لم يتغير الاسم: اكتب اسمًا صالحًا', 'error'); return; }
+      rerender();
+    };
+  });
+  $$('[data-clear-session]').forEach((button) => {
+    button.onclick = async () => {
+      const id = button.dataset.clearSession;
+      if (!isAdmin() || !confirm(`مسح محتوى «${chatSessionTitle(id)}»؟ لا يتأثر سجل التدقيق.`)) return;
+      try { await resetSessionContent(id, 'تم مسح محتوى المحادثة'); await rerender(); }
+      catch (error) { toast(error.message, 'error'); }
+    };
+  });
+  $$('[data-delete-session]').forEach((button) => {
+    button.onclick = async () => {
+      const id = button.dataset.deleteSession;
+      if (!isAdmin() || !confirm(`حذف «${chatSessionTitle(id)}» من القائمة ومسح سياقها على الخادم؟`)) return;
+      try {
+        await api('/api/ai/chat/reset', { method: 'POST', body: { sessionId: id } });
+        chatSessionForget(id);
+        toast('تم حذف المحادثة من القائمة', 'ok');
+        await rerender();
+      } catch (error) { toast(error.message, 'error'); }
+    };
+  });
+  on('#ac-clear-all', async () => {
+    if (!isAdmin() || !confirm('مسح محتوى كل المحادثات وإرجاع القائمة إلى محادثة واحدة؟ لن يُحذف سجل التدقيق أو التنفيذ.')) return;
+    try {
+      for (const item of chatSessionsList()) await api('/api/ai/chat/reset', { method: 'POST', body: { sessionId: item.id } });
+      S.chatSessions = [{ id: CHAT_SESSION_DEFAULT, title: 'المحادثة الإدارية', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
+      chatSessionsSave();
+      chatSessionSwitch(CHAT_SESSION_DEFAULT);
+      toast('تم مسح المحادثات', 'ok');
+      await rerender();
+    } catch (error) { toast(error.message, 'error'); }
+  });
+  $('#ac-chat-search')?.addEventListener('input', (event) => {
+    S.chatSearch = event.target.value;
+    const term = String(S.chatSearch).trim();
+    $$('[data-session-row]').forEach((row) => row.classList.toggle('hidden', !!term && !row.textContent.includes(term)));
+  });
+  on('#ac-task-clear-log', () => {
+    if (!confirm('مسح مخرجات الطرفية المعروضة فقط؟ سجل التدقيق على الخادم لا يتأثر.')) return;
+    S.adminLogs = [];
+    const output = $('#admin-terminal-output');
+    if (output) output.textContent = '';
+    toast('تم مسح سجل العرض فقط', 'ok');
+  });
+  $$('[data-copy-reply]').forEach((button) => {
+    button.onclick = async () => {
+      const text = button.closest('.msg')?.querySelector('.reply, .bubble')?.textContent || '';
+      try { await navigator.clipboard.writeText(text); toast('تم نسخ الرد', 'ok'); }
+      catch { toast('تعذر النسخ من المتصفح', 'error'); }
+    };
+  });
+  $$('[data-retry-reply]').forEach((button) => {
+    button.onclick = () => {
+      const input = $('#command-text');
+      if (!input) return;
+      input.value = button.dataset.retryText || '';
+      S.adminDraft = input.value;
+      input.focus();
+      toast('النص جاهز في المربع؛ أرسله عند التأكد', 'ok');
+    };
+  });
+  $$('[data-reply-details]').forEach((button) => {
+    button.onclick = () => {
+      const details = button.closest('.msg')?.querySelector('.msg-details');
+      if (!details) return;
+      details.hidden = !details.hidden;
+      button.setAttribute('aria-expanded', String(!details.hidden));
+    };
+  });
   const plan = chat.dialogue?.plan;
   if (plan && $('#draft-plan')) {
     const openEditor = (task = null) => {
@@ -3670,3 +4010,5 @@ window.navigate = navigate;
 window.checkBridge = checkBridge;
 window.openWhatsappWebManually = openWhatsappWebManually;
 boot();
+
+window.addEventListener('resize', () => { if (S.view === 'command-center') fitChatHeight(); });
