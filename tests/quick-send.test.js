@@ -124,6 +124,7 @@ async function fixture(t) {
   const audience = createAudienceService({ db, store, logs });
   const preflight = createMarketingPreflightService({ db, audience, adapters, store, logs });
   const templates = createTemplateService({ db });
+  templates.save({ templateKey: 'promo_2026', name: 'عرض 2026', channel: 'whatsapp', body: 'مرحبًا {{name}}، عرض خاص لك' }, 1);
   const execution = createExecutionEngine({ db, logs, handlers: {} });
   const quickSend = createQuickSendService({ db, audience, preflight, adapters, templates, execution, logs });
   db.run('UPDATE employees SET phone=? WHERE username=?', ['+967700000099', 'admin']);
@@ -139,6 +140,7 @@ async function fixture(t) {
 const whatsappInput = (selection, extra = {}) => ({
   channel: 'whatsapp', accountId: null, mode: 'live',
   audience: selection,
+  templateKey: 'promo_2026',
   message: { templateName: 'promo_2026', languageCode: 'ar', body: 'مرحبًا {{name}}، عرض خاص لك' },
   ...extra
 });
@@ -252,7 +254,9 @@ test('dynamic segment: conditions are resolved from Laravel at send time and exc
 
 test('product-bound send uses the real searchable product id and renders product variables', async (t) => {
   const f = await fixture(t);
+  f.templates.save({ templateKey: 'product_offer', name: 'عرض المنتج', channel: 'whatsapp', body: '{{name}}، {{product_name}} بسعر {{product_price}} (مخزون {{product_stock}})' }, f.employeeId);
   const input = whatsappInput({ mode: 'single', customerIds: [7] }, {
+    templateKey: 'product_offer',
     productId: 55,
     message: { templateName: 'product_offer', languageCode: 'ar', body: '{{name}}، {{product_name}} بسعر {{product_price}} (مخزون {{product_stock}})' }
   });
@@ -275,6 +279,72 @@ test('product-bound send uses the real searchable product id and renders product
   assert.equal(send.variables.context.product_name, 'ساعة ذكية');
   assert.match(send.recipients[0].renderedText, /ساعة ذكية/);
   assertNoStoredAudienceOrCampaign(f);
+});
+
+test('WhatsApp approved-template variables are previewed and sent as per-recipient body parameters', async (t) => {
+  const f = await fixture(t);
+  const body = 'مرحبًا {{name}}، {{product_name}} بسعر {{product_price}}';
+  f.templates.save({ templateKey: 'product_promo', name: 'عرض المنتج', channel: 'whatsapp', body }, f.employeeId);
+  const input = whatsappInput({ mode: 'selected', customerIds: [7, 8] }, {
+    templateKey: 'product_promo', productId: 55,
+    message: { templateName: 'product_promo_approved', languageCode: 'ar', body }
+  });
+  const payloads = [];
+  f.setWhatsapp(async (_url, options) => {
+    payloads.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ messages: [{ id: `wamid.template.${payloads.length}` }] }) };
+  });
+  const preview = await f.quickSend.preview(input, f.employeeId);
+  assert.equal(preview.readiness.ready, true);
+  assert.deepEqual(preview.preview.items.map((entry) => entry.templateComponents[0].parameters[0].text), ['عميل سبعة', 'عميل ثمانية']);
+  const result = await f.quickSend.send({ ...input, confirm: true, approvalFingerprint: preview.previewHash }, f.employeeId);
+  assert.equal(result.send.status, 'completed');
+  assert.deepEqual(payloads.map((payload) => payload.template.components[0].parameters.map((parameter) => parameter.text)), [
+    ['عميل سبعة', 'ساعة ذكية', '120.00 USD'],
+    ['عميل ثمانية', 'ساعة ذكية', '120.00 USD']
+  ]);
+});
+
+test('personalized WhatsApp template is blocked unless its body maps to a saved template', async (t) => {
+  const f = await fixture(t);
+  const input = whatsappInput({ mode: 'single', customerIds: [7] }, {
+    templateKey: undefined,
+    message: { templateName: 'unmapped_approved', body: 'مرحبًا {{name}}' }
+  });
+  const preview = await f.quickSend.preview(input, f.employeeId);
+  assert.ok(preview.readiness.blockers.includes('whatsapp_template_mapping_required'));
+  await assert.rejects(f.quickSend.send({ ...input, confirm: true, approvalFingerprint: preview.previewHash }, f.employeeId), /غير جاهزة/);
+  const componentInput = {
+    ...input,
+    message: { templateName: 'unmapped_approved', body: 'رسالة ثابتة', components: [{ type: 'body', parameters: [{ type: 'text', text: '{{name}}' }] }] }
+  };
+  const componentPreview = await f.quickSend.preview(componentInput, f.employeeId);
+  assert.ok(componentPreview.readiness.blockers.includes('whatsapp_template_mapping_required'));
+  assert.equal(f.whatsappCalls, 0);
+});
+
+test('missing variables are checked across the full resolved audience, not only the first preview page', async (t) => {
+  const f = await fixture(t);
+  const account = f.channels.createChannel({
+    name: 'WhatsApp Free Text', type: 'whatsapp_cloud', status: 'active',
+    config: { phoneNumberId: 'free-text', accessToken: 'mock', allowFreeText: true }
+  });
+  const recipients = Array.from({ length: 101 }, (_, index) => ({
+    ...CATALOG[7], customer_key: `user:${1000 + index}`, customer_id: 1000 + index,
+    name: index === 100 ? null : `عميل ${index}`,
+    phone: `+96770000${String(1000 + index).padStart(4, '0')}`
+  }));
+  f.store.audienceQuery = async () => ({ recipients, summary: { total: recipients.length }, pagination: { page: 1, pageSize: 1000, total: recipients.length, pages: 1 } });
+  const input = {
+    channel: 'whatsapp', accountId: account.id, mode: 'live',
+    audience: { mode: 'segment', segment: 'custom' }, message: { body: 'مرحبًا {{name}}' }
+  };
+  const preview = await f.quickSend.preview(input, f.employeeId);
+  assert.ok(preview.preview.items[0].content.includes('عميل 0'));
+  assert.deepEqual(preview.preview.missingVariables, ['name']);
+  assert.ok(preview.readiness.blockers.includes('missing_variables'));
+  await assert.rejects(f.quickSend.send({ ...input, confirm: true, approvalFingerprint: preview.previewHash }, f.employeeId), /غير جاهزة/);
+  assert.equal(f.whatsappCalls, 0);
 });
 
 test('product selection rejects missing and inactive products', async (t) => {
@@ -321,6 +391,25 @@ test('explicit approval is mandatory and bound to the exact preview', async (t) 
   assert.equal(f.whatsappCalls, 0);
 });
 
+test('approval fingerprint binds the actual delivery destination and invalid account IDs are rejected', async (t) => {
+  const f = await fixture(t);
+  const input = whatsappInput({ mode: 'single', customerIds: [7] });
+  const preview = await f.quickSend.preview(input, f.employeeId);
+  f.store.audienceQuery = async () => ({
+    recipients: [{ ...CATALOG[7], phone: '+967700000077' }],
+    summary: { total: 1 },
+    pagination: { page: 1, pageSize: 1000, total: 1, pages: 1 }
+  });
+  await assert.rejects(
+    f.quickSend.send({ ...input, confirm: true, approvalFingerprint: preview.previewHash }, f.employeeId),
+    /تغيّر المستلمون/
+  );
+  assert.equal(f.whatsappCalls, 0, 'a changed phone is never sent under the stale approval');
+  for (const accountId of ['not-a-number', '1.5', 0, -1]) {
+    await assert.rejects(f.quickSend.preview({ ...input, accountId }, f.employeeId), /معرّف حساب القناة غير صالح/);
+  }
+});
+
 test('quick send never creates a saved audience or a campaign/marketing task', async (t) => {
   const f = await fixture(t);
   await previewAndSend(f, whatsappInput({ mode: 'selected', customerIds: [7, 8] }));
@@ -353,6 +442,7 @@ test('idempotency: retried requests and connection drops never send twice', asyn
   const [a, b] = await Promise.all([f.quickSend.send(payload, f.employeeId), f.quickSend.send(payload, f.employeeId)]);
   assert.equal(a.send.id, b.send.id);
   assert.equal([a, b].filter((item) => item.deduplicated === false).length, 1);
+  assert.equal([a, b].every((item) => item.sendAttempted === true), true, 'an in-flight duplicate is never reported as not attempted');
   assert.equal(f.whatsappCalls, 1);
   // The client retries after "losing the connection": same preview, same key.
   const retry = await f.quickSend.send(payload, f.employeeId);
@@ -369,6 +459,56 @@ test('idempotency: retried requests and connection drops never send twice', asyn
   // Reusing a key for different content is a conflict, not a second send.
   await assert.rejects(f.quickSend.send({ ...input, confirm: true, approvalFingerprint: preview2.previewHash, idempotencyKey: 'ui-request-1', message: { ...input.message, templateName: 'other' } }, f.employeeId), (error) => error.status === 409);
   assert.equal(f.whatsappCalls, 2);
+});
+
+test('an idempotent retry during an active provider call reports that sending was attempted', async (t) => {
+  const f = await fixture(t);
+  const input = whatsappInput({ mode: 'single', customerIds: [7] });
+  const preview = await f.quickSend.preview(input, f.employeeId);
+  const payload = { ...input, confirm: true, approvalFingerprint: preview.previewHash };
+  let providerStarted;
+  const started = new Promise((resolve) => { providerStarted = resolve; });
+  let releaseProvider;
+  const providerGate = new Promise((resolve) => { releaseProvider = resolve; });
+  let calls = 0;
+  f.adapters.get('whatsapp').sendBatch = async ({ recipients }) => {
+    calls += 1;
+    providerStarted();
+    await providerGate;
+    return { provider: 'whatsapp_mock', results: recipients.map((recipient) => ({ customerKey: recipient.customerKey, status: 'sent', providerMessageId: 'wamid.in-flight' })) };
+  };
+  const firstPromise = f.quickSend.send(payload, f.employeeId);
+  await started;
+  const replay = await f.quickSend.send(payload, f.employeeId);
+  assert.equal(replay.deduplicated, true);
+  assert.equal(replay.send.status, 'sending');
+  assert.equal(replay.sendAttempted, true);
+  releaseProvider();
+  await firstPromise;
+  assert.equal(calls, 1);
+});
+
+test('an abandoned sending record is recovered as uncertain and is never re-sent', async (t) => {
+  const f = await fixture(t);
+  const old = '2000-01-01T00:00:00.000Z';
+  const hash = 'a'.repeat(64);
+  f.db.run(`INSERT INTO quick_sends (operation_id, idempotency_key, fingerprint, preview_hash, channel, status, approval_hash, approved_at, created_by, created_at, updated_at)
+    VALUES (?,?,?,?,?,'sending',?,?,?, ?, ?)`, ['abandoned-operation', 'abandoned-key', hash, hash, 'whatsapp', hash, old, f.employeeId, old, old]);
+  f.abandonedSendId = Number(f.db.lastId());
+  f.db.run(`INSERT INTO quick_send_recipients (send_id, customer_key, eligibility, status, created_at, updated_at)
+    VALUES (?,?,'eligible','pending',?,?)`, [f.abandonedSendId, 'user:7', old, old]);
+  const restartedService = createQuickSendService({
+    db: f.db, audience: f.audience, preflight: f.preflight, adapters: f.adapters,
+    templates: f.templates, execution: f.execution, logs: { info() {}, warn() {}, error() {} }
+  });
+  const recovered = restartedService.get(f.abandonedSendId);
+  assert.equal(recovered.status, 'uncertain');
+  assert.equal(recovered.result.sendAttempted, true);
+  assert.equal(recovered.recipients[0].status, 'uncertain');
+  assert.match(recovered.recipients[0].failureReason, /لا إعادة تلقائية/);
+  assert.equal(recovered.recipients[0].attempts, 1);
+  assert.equal(restartedService.recoverStaleSends(), 0, 'the recovered row is terminal');
+  assert.equal(f.whatsappCalls, 0);
 });
 
 test('WhatsApp connection failure is uncertain, logged per recipient, and never re-sent automatically', async (t) => {
@@ -405,7 +545,7 @@ test('definite provider rejection fails only that recipient and the whole channe
   // Whole channel unavailable at send time: nothing is sent, failure is recorded.
   const g = await fixture(t);
   g.setWhatsapp(async () => { throw new Error('fetch failed'); });
-  const input = { ...whatsappInput({ mode: 'single', customerIds: [7] }), channel: 'firebase', message: { title: 'عرض', body: 'مرحبًا {{name}}' } };
+  const input = { ...whatsappInput({ mode: 'single', customerIds: [7] }), channel: 'firebase', templateKey: undefined, message: { title: 'عرض', body: 'مرحبًا {{name}}' } };
   const preview = await g.quickSend.preview(input, g.employeeId);
   assert.ok(preview.readiness.blockers.includes('channel_preview_only'), 'FCM live is disabled: preview is not ready');
   await assert.rejects(g.quickSend.send({ ...input, confirm: true, approvalFingerprint: preview.previewHash }, g.employeeId), /غير جاهزة/);
@@ -459,9 +599,12 @@ test('SMS quick send queues on the approved phone, then reads real phone results
   assert.ok(result.send.recipients.every((row) => /^cmd-/.test(row.providerRefs.commandId)));
   assert.equal(f.execution.list().some((job) => job.type === 'marketing.quick_send.reconcile'), true, 'phone results are read asynchronously');
   for (const [commandId] of f.commands) f.commands.set(commandId, { status: 'succeeded', result: { ok: true, data: { messageId: `sms-${commandId}`, delivery: 'dispatched', sent: true } }, error: null });
-  const reconciled = await f.quickSend.reconcile(result.send.id);
+  const reconciled = await f.quickSend.reconcile(result.send.id, f.employeeId);
   assert.equal(reconciled.changed, true);
   assert.equal(reconciled.send.status, 'completed');
+  assert.equal(reconciled.send.result.reconcileEvents[0].actor.employeeId, f.employeeId);
+  assert.equal(reconciled.send.result.reconcileEvents[0].statusBefore, 'awaiting_channel');
+  assert.equal(reconciled.send.result.reconcileEvents[0].updates.length, 2);
   assert.equal(reconciled.send.recipients.every((row) => row.status === 'sent' && row.providerMessageId.startsWith('sms-cmd-')), true);
   assert.equal(f.count('marketing_recipients'), 0, 'quick send uses its own result log');
   // Reconciling an already completed send does not re-send or change anything.

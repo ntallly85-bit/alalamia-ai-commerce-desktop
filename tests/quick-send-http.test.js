@@ -40,6 +40,8 @@ test('HTTP quick send: real-time resolution, explicit approval, idempotency, no 
     assert.match(String(url), /graph\.facebook\.com/);
     const payload = JSON.parse(init.body);
     assert.equal(payload.template.name, 'promo_2026');
+    assert.equal(payload.template.components[0].type, 'body');
+    assert.equal(payload.template.components[0].parameters.length, 3);
     if (providerMode === 'throw') throw new Error('ECONNRESET');
     return { ok: true, status: 200, json: async () => ({ messages: [{ id: `wamid.HTTP${providerCalls}` }] }) };
   };
@@ -66,6 +68,7 @@ test('HTTP quick send: real-time resolution, explicit approval, idempotency, no 
     if (Number(id) !== 55) throw notFound('المنتج غير موجود في المتجر');
     return { product: { id: 55, name: 'ساعة ذكية', unit_price: 120, unit_price_formatted: '120.00 USD', currency: 'USD', current_stock: 12, status: 'active', slug: 'smart-watch' } };
   };
+  services.templates.save({ templateKey: 'promo_2026', name: 'عرض 2026', channel: 'whatsapp', body: 'مرحبًا {{name}}، {{product_name}} بسعر {{product_price}}' }, 1);
 
   async function api(route, method = 'GET', body, token) {
     const response = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -79,6 +82,7 @@ test('HTTP quick send: real-time resolution, explicit approval, idempotency, no 
 
   const baseInput = {
     channel: 'whatsapp', accountId: channel.id, mode: 'live',
+    templateKey: 'promo_2026',
     audience: { mode: 'selected', customerIds: [7, 8, 9, 10], customerKeys: ['user:7', 'user:8', 'user:9', 'user:10'] },
     message: { templateName: 'promo_2026', languageCode: 'ar', body: 'مرحبًا {{name}}، {{product_name}} بسعر {{product_price}}' },
     productId: 55
@@ -109,8 +113,15 @@ test('HTTP quick send: real-time resolution, explicit approval, idempotency, no 
   assert.equal((await api('/api/marketing/quick-send', 'POST', { ...baseInput, approvalFingerprint: p.previewHash }, token)).status, 400);
   assert.equal((await api('/api/marketing/quick-send', 'POST', { ...baseInput, confirm: true }, token)).status, 400);
   assert.equal((await api('/api/marketing/quick-send', 'POST', { ...baseInput, confirm: true, approvalFingerprint: 'a'.repeat(64) }, token)).status, 409);
+  assert.equal((await api('/api/marketing/quick-send/preview', 'POST', { ...baseInput, accountId: 'not-a-number' }, token)).status, 400);
   assert.equal(providerCalls, 0);
   assert.equal(count('quick_sends'), 0);
+
+  const originalReconcile = services.quickSend.reconcile;
+  services.quickSend.reconcile = async (sendId, employeeId) => ({ sendId, employeeId });
+  const reconcileIdentity = await api('/api/marketing/quick-sends/99/reconcile', 'POST', {}, token);
+  services.quickSend.reconcile = originalReconcile;
+  assert.deepEqual(reconcileIdentity.body.data, { sendId: 99, employeeId: 1 }, 'the authorized actor is forwarded to the operational audit');
 
   // Direct send
   const idempotencyKey = 'http-quick-send-1';
@@ -194,7 +205,7 @@ test('HTTP quick send: real-time resolution, explicit approval, idempotency, no 
 
   // Connection failure: uncertain, never auto-resent; reconcile only reads state.
   providerMode = 'throw';
-  const failInput = { ...baseInput, audience: { mode: 'single', customerIds: [7] }, message: { ...baseInput.message, body: 'رسالة الاتصال {{name}}' } };
+  const failInput = { ...baseInput, audience: { mode: 'single', customerIds: [7] }, message: { ...baseInput.message, body: 'رسالة الاتصال' } };
   const failPreview = await api('/api/marketing/quick-send/preview', 'POST', failInput, token);
   const callsBefore = providerCalls;
   const failed = await api('/api/marketing/quick-send', 'POST', { ...failInput, confirm: true, approvalFingerprint: failPreview.body.data.previewHash }, token);

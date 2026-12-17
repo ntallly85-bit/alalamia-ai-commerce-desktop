@@ -174,7 +174,7 @@ class WhatsAppAdapter {
     const results = [];
     for (const recipient of recipients) {
       try {
-        const result = await this.sendOne({ phone: recipient.phone, message, accountId, body: recipient.body });
+        const result = await this.sendOne({ phone: recipient.phone, message, accountId, body: recipient.body, components: recipient.components });
         results.push({ customerKey: recipient.customerKey, status: 'sent', providerMessageId: result.providerMessageId || null, providerStatus: result.providerStatus || 'accepted' });
       } catch (error) {
         results.push({ customerKey: recipient.customerKey, status: error.uncertain ? 'uncertain' : 'failed', error: safeError(error) });
@@ -185,7 +185,7 @@ class WhatsAppAdapter {
 
   // `body` is the message rendered for one recipient by quick send; template
   // messages do not carry it (variables are filled by the approved template).
-  async sendOne({ phone, message, accountId, body = null }) {
+  async sendOne({ phone, message, accountId, body = null, components = null }) {
     const channel = this.channels.listChannels().find((item) => item.type === 'whatsapp_cloud' && (!accountId || Number(item.id) === Number(accountId)));
     if (!channel) throw Object.assign(badRequest('قناة WhatsApp Cloud غير مهيأة'), { retryable: false });
     if (!channel.config?.phoneNumberId || !channel.config?.accessToken) throw Object.assign(badRequest('بيانات WhatsApp Cloud غير مكتملة'), { retryable: false });
@@ -199,7 +199,7 @@ class WhatsAppAdapter {
       template: {
         name: templateName,
         language: { code: String(message?.languageCode || 'ar') },
-        components: Array.isArray(message?.components) ? message.components : []
+        components: Array.isArray(components) ? components : (Array.isArray(message?.components) ? message.components : [])
       }
     } : {
       messaging_product: 'whatsapp',

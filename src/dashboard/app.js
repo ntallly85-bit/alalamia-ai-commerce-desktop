@@ -1099,7 +1099,10 @@ const QUICK_REASON_LABELS = {
   channel_not_configured: 'القناة غير مهيأة', whatsapp_template_required: 'واتساب التسويقي يتطلب قالبًا معتمدًا', guest_not_fcm: 'الضيف غير مسجل في التطبيق',
   fcm_target_missing: 'لا يوجد جهاز مسجل للعميل', fcm_ineligible: 'العميل غير مؤهل لإشعارات التطبيق', product_inactive: 'المنتج غير نشط',
   phone_not_allowed: 'الرقم غير مسموح به من مزود القناة',
-  audience_truncated: 'الجمهور أكبر من الحد المسموح؛ ضيّق الشروط', data_estimated: 'بيانات تقديرية', data_unverified: 'بيانات غير متحقق منها', data_stale: 'بيانات قديمة', data_unavailable: 'بيانات غير متاحة', data_pending_confirmation: 'بانتظار تأكيد البيانات'
+  audience_truncated: 'الجمهور أكبر من الحد المسموح؛ ضيّق الشروط',
+  whatsapp_template_mapping_required: 'اربط متغيرات قالب WhatsApp بقالب محفوظ مطابق قبل الإرسال',
+  missing_variables: 'توجد متغيرات بلا قيم لبعض المستلمين',
+  data_estimated: 'بيانات تقديرية', data_unverified: 'بيانات غير متحقق منها', data_stale: 'بيانات قديمة', data_unavailable: 'بيانات غير متاحة', data_pending_confirmation: 'بانتظار تأكيد البيانات'
 };
 
 function marketingReasonLabel(reason) {
@@ -1259,6 +1262,7 @@ function quickSendHtml() {
       <label class="field">لغة القالب<input id="qs-language" value="ar"></label>
       <label class="field">ربط الرسالة بمنتج حقيقي<select id="qs-product-link"><option value="message">لا — رسالة عامة</option><option value="product">نعم — رسالة مرتبطة بمنتج</option></select></label>
     </div>
+    <p class="small muted">إذا احتوى قالب WhatsApp على متغيرات، اختر قالبًا محفوظًا مطابقًا لنصه؛ ستُعرض وتُرسل قيم كل متغير لكل مستلم. اسم القالب واعتماده لدى Meta يحتاجان التحقق من إعدادات WhatsApp الخارجية.</p>
     <label class="field" style="margin-top:8px">نص الرسالة<textarea id="qs-body" rows="4" maxlength="4096" placeholder="مرحبًا {{name}}، {{product_name}}..."></textarea></label>
     <div id="qs-product" style="margin-top:10px;display:none">${productPickerHtml('qs', { label: 'المنتج المرتبط بالرسالة' })}</div>
     <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="qs-preview-btn">4. معاينة المستلمين والرسالة</button></div>
@@ -1287,7 +1291,7 @@ function quickPreviewHtml(preview) {
     <br><span class="small muted">المطابق من Laravel: ${esc(preview.audience?.total ?? 0)} · ${preview.mode === 'live' ? 'إرسال حقيقي' : 'Dry Run بلا إرسال'} · لم يُرسل شيء بعد</span></div>
     <dl class="kv"><dt>أسباب الاستبعاد</dt><dd>${esc(excludedEntries.map(([key, value]) => `${marketingReasonLabel(key)}: ${value}`).join(' · ') || 'لا يوجد')}</dd>
     <dt>متغيرات مفقودة</dt><dd>${esc((preview.preview?.missingVariables || []).join('، ') || 'لا يوجد')}</dd></dl>
-    ${(preview.preview?.items || []).length ? `<h4>معاينة الرسالة بعد الاستبدال</h4><div class="table-wrap"><table><thead><tr><th>النص</th><th>المستلم</th></tr></thead><tbody>${preview.preview.items.slice(0, 10).map((item) => `<tr><td class="dialogue-copy">${esc(item.content)}</td><td>${esc(item.name || item.customerKey)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${(preview.preview?.items || []).length ? `<h4>معاينة الرسالة بعد الاستبدال</h4><div class="table-wrap"><table><thead><tr><th>النص</th><th>معاملات القالب</th><th>المستلم</th></tr></thead><tbody>${preview.preview.items.slice(0, 10).map((item) => `<tr><td class="dialogue-copy">${esc(item.content)}</td><td class="small">${esc((item.templateComponents || []).flatMap((component) => (component.parameters || []).map((parameter) => parameter.text)).join(' · ') || '—')}</td><td>${esc(item.name || item.customerKey)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(preview.excludedItems || []).length ? `<h4>المستبعدون وأسبابهم</h4><div class="table-wrap"><table><thead><tr><th>المستلم</th><th>الهاتف</th><th>سبب الاستبعاد</th></tr></thead><tbody>${preview.excludedItems.slice(0, 50).map((item) => `<tr><td>${esc(item.name || item.customerKey)}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(marketingReasonLabel(item.reason))}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <label class="check" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="qs-approve"> وافقت على المعاينة النهائية: إرسال هذه الرسالة ${preview.mode === 'live' ? 'فعليًا الآن' : 'كـ Dry Run'} إلى ${esc(preview.eligibleCount)} مستلمًا فقط، دون المستبعدين.</label>
     <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="qs-send-btn" ${preview.mode === 'live' && (!preview.readiness?.ready || preview.readiness?.requiresDataAcknowledgement) ? 'disabled' : ''}>إرسال فوري الآن (${esc(preview.eligibleCount)})</button></div>`;
