@@ -43,15 +43,20 @@ test('MCP input schema mirrors the capability input rules', () => {
   });
 });
 
-test('MCP registry exposes exactly the phase-3 read-only capability', () => {
+test('MCP registry exposes exactly the read-only tool set', () => {
   const capabilities = capabilitiesWith();
   const registry = buildToolRegistry({ capabilities });
-  assert.deepEqual([...registry.keys()], ['store_products_search']);
-  assert.deepEqual([...EXPOSED_CAPABILITIES], ['store.products.search']);
+  assert.deepEqual([...registry.keys()], ['store_products_search', 'store_orders_today', 'store_sales_summary', 'crm_customers_search']);
+  assert.deepEqual([...EXPOSED_CAPABILITIES], ['store.products.search', 'store.orders.today', 'store.sales.summary', 'crm.customers.search']);
+  for (const entry of registry.values()) {
+    assert.equal(entry.capability.approval, false);
+    assert.equal(entry.capability.risk, 'low');
+    assert.equal(entry.capability.scope, 'desktop');
+    assert.equal(entry.definition.annotations.readOnlyHint, true);
+    assert.equal(entry.definition.annotations.destructiveHint, false);
+  }
   const entry = registry.get('store_products_search');
   assert.equal(entry.capability.id, 'store.products.search');
-  assert.equal(entry.definition.annotations.readOnlyHint, true);
-  assert.equal(entry.definition.annotations.destructiveHint, false);
 });
 
 test('MCP registry refuses approval-gated, high-risk, device and unknown capabilities', () => {

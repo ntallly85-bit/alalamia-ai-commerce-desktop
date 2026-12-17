@@ -18,10 +18,10 @@ test('MCP is wired in-process on the existing backend without a second listener'
   });
 
   assert.equal(app.services.mcp.unavailable, undefined, app.services.mcp.error || '');
-  assert.deepEqual(app.services.mcp.toolNames, ['store_products_search']);
+  assert.deepEqual(app.services.mcp.toolNames, ['store_products_search', 'store_orders_today', 'store_sales_summary', 'crm_customers_search']);
 
   const { tools } = await app.services.mcp.listTools();
-  assert.equal(tools.length, 1);
+  assert.equal(tools.length, 4);
   assert.equal(tools[0].name, 'store_products_search');
 
   // The MCP tool must call the same store service instance the backend exposes.
