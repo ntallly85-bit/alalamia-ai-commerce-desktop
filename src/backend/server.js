@@ -350,6 +350,14 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/ai\/environments\/resolve$/, PERMISSIONS.AI_VIEW, ({ body }) => services.environments.resolve(body.text));
   route('GET', /^\/api\/ai\/providers\/(\d+)\/models$/, PERMISSIONS.AI_VIEW, ({ params }) => services.aiProviderModels(Number(params[0])));
   route('POST', /^\/api\/ai\/prompts\/test$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.agent.testPrompt(body));
+  route('GET', /^\/api\/ssh\/connections$/, PERMISSIONS.AI_VIEW, () => ({ items: services.sshConnections.list() }));
+  route('POST', /^\/api\/ssh\/connections$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.sshConnections.save(body));
+  route('PATCH', /^\/api\/ssh\/connections\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.sshConnections.save(body, Number(params[0])));
+  route('DELETE', /^\/api\/ssh\/connections\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.sshConnections.remove(Number(params[0])));
+  route('POST', /^\/api\/ssh\/connections\/(\d+)\/test$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.sshConnections.test(Number(params[0])));
+  route('POST', /^\/api\/ssh\/connections\/(\d+)\/trust$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.sshConnections.trust(Number(params[0]), body.fingerprint));
+  route('POST', /^\/api\/ssh\/connections\/(\d+)\/exec$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.sshConnections.exec(Number(params[0]), body.command, { actorId: employee.id, confirm: body.confirm === true }));
+  route('GET', /^\/api\/ssh\/connections\/(\d+)\/runs$/, PERMISSIONS.AI_VIEW, ({ params, query }) => ({ items: services.sshConnections.runs(Number(params[0]), Number(query.limit) || 20) }));
   route('POST', /^\/api\/ai\/preview$/, PERMISSIONS.AI_MANAGE, async ({ body }) => {
     let conversationId = Number(body.conversationId) || null;
     if (!conversationId) {

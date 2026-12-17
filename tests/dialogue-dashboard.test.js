@@ -366,7 +366,7 @@ test('failed plan edit preserves editor text and admin send draft', async () => 
   assert.equal(ui.S.adminBusy, false);
 });
 
-test('environment bar shows real availability, disables unavailable Windows/SSH and keeps auto selected', () => {
+test('environment bar shows real availability, disables unavailable Windows but keeps SSH management reachable', () => {
   const { ui } = dashboard();
   const environments = [
     { id: 'termux', name: 'Termux / Android Shell', available: false, connected: false, reason: 'لا يوجد عامل Termux معتمد', items: [], capabilities: [] },
@@ -377,7 +377,8 @@ test('environment bar shows real availability, disables unavailable Windows/SSH 
   const html = ui.environmentBarHtml(environments, 'auto', { environmentReason: 'اخترت Termux لأن الطلب يذكره', autoEnvironment: 'termux' });
   assert.match(html, /data-env="auto"/);
   assert.match(html, /data-env="windows"[^>]*disabled/);
-  assert.match(html, /data-env="ssh"[^>]*disabled/);
+  assert.doesNotMatch(html, /data-env="ssh"[^>]*disabled/, 'SSH chip stays clickable so connections can be managed');
+  assert.match(html, /id="open-ssh-manager"/, 'SSH management is reachable from the environment panel');
   assert.match(html, /لا يوجد عامل Windows/);
   assert.match(html, /البيئة المقترحة للطلب الأخير: Termux/);
   assert.match(html, /data-env="desktop"/);
@@ -433,7 +434,8 @@ test('command center renders the environment bar, execution monitor, task filter
   const html = nodes.get('content').innerHTML;
   assert.match(html, /id="admin-chat-body"/);
   assert.match(html, /data-env="auto"/);
-  assert.match(html, /data-env="ssh"[^>]*disabled/);
+  assert.doesNotMatch(html, /data-env="ssh"[^>]*disabled/, 'SSH chip stays clickable so connections can be managed');
+  assert.match(html, /id="open-ssh-manager"/, 'SSH management is reachable from the environment panel');
   assert.match(html, /مراقبة التنفيذ/);
   assert.match(html, /data-retry-command="5"/);
   assert.match(html, /data-task-filter="active"/);

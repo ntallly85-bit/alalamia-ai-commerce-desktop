@@ -18,6 +18,8 @@ const S = {
   commandEnv: 'auto',
   commandTaskFilter: 'all',
   commandEnvironments: [],
+  sshForm: null,
+  sshNote: '',
   aiTab: 'providers',
   aiModels: {},
   aiTest: null,
@@ -2281,7 +2283,53 @@ function environmentDetailsHtml(environment) {
     ].filter(Boolean).join(' · ');
     return `<div class="env-item"><strong>${esc(item.name || '—')}</strong><span class="badge ${item.connected ? 'active' : 'pending'}">${item.connected ? 'متصل' : 'غير متصل'}</span>${extra ? `<div class="small muted" dir="auto">${esc(extra)}</div>` : ''}${Array.isArray(item.homeDirectories) && item.homeDirectories.length ? `<div class="small muted">مجلدات Home: ${esc(item.homeDirectories.slice(0, 8).join('، '))}</div>` : ''}</div>`;
   }).join('');
-  return `<div class="env-details"><div class="small muted">${esc(environment.description || '')}</div>${itemRows || `<div class="small muted">${environment.available ? 'لا توجد عناصر مسجلة' : 'لا يمكن عرض التفاصيل لأن البيئة غير متاحة'}</div>`}</div>`;
+  const manager = environment.id === 'ssh' ? sshManagerHtml(environment) : '';
+  return `<div class="env-details"><div class="small muted">${esc(environment.description || '')}</div>${itemRows || `<div class="small muted">${environment.available ? 'لا توجد عناصر مسجلة' : 'لا يمكن عرض التفاصيل لأن البيئة غير متاحة'}</div>`}${manager}</div>`;
+}
+
+function sshStatusBadge(item) {
+  if (!item.enabled) return '<span class="badge inactive">معطّل</span>';
+  if (!item.fingerprintTrusted) return '<span class="badge pending">بصمة غير معتمدة</span>';
+  if (item.connected) return '<span class="badge active">جاهز</span>';
+  return '<span class="badge error">يحتاج اختبارًا</span>';
+}
+
+function sshManagerHtml() {
+  const items = (S.commandEnvironments.find((item) => item.id === 'ssh')?.items || []);
+  const form = S.sshForm || null;
+  const cards = items.map((item) => `<div class="ssh-card">
+    <div class="ssh-card-head"><strong>${esc(item.name)}</strong>${sshStatusBadge(item)}</div>
+    <div class="small muted" dir="ltr">${esc(item.username)}@${esc(item.host)}:${esc(item.port)} · ${esc(item.authType === 'password' ? 'كلمة مرور' : 'مفتاح خاص')}${item.allowCustom ? ' · أوامر مخصصة مسموحة' : ''}</div>
+    ${item.fingerprint ? `<div class="small muted mono" dir="ltr">${esc(item.fingerprint)}</div>` : '<div class="small muted">لم تُقرأ بصمة المضيف بعد؛ اختبر الاتصال.</div>'}
+    ${item.lastError ? `<div class="note danger small">${esc(item.lastError)}</div>` : ''}
+    <div class="actions">
+      <button class="btn sm" type="button" data-ssh-test="${item.id}">اختبار</button>
+      ${item.fingerprint && !item.fingerprintTrusted ? `<button class="btn sm" type="button" data-ssh-trust="${item.id}" data-fingerprint="${esc(item.fingerprint)}">اعتماد البصمة</button>` : ''}
+      <button class="btn sm" type="button" data-ssh-diagnose="${item.id}" ${item.fingerprintTrusted && item.enabled ? '' : 'disabled'}>تشخيص</button>
+      <button class="btn sm" type="button" data-ssh-edit="${item.id}">تعديل</button>
+      <button class="btn sm danger" type="button" data-ssh-delete="${item.id}">حذف</button>
+    </div>
+  </div>`).join('');
+  const formHtml = form ? `<form class="ssh-form" id="ssh-form">
+    <div class="two-col-inner">
+      <label>الاسم<input id="ssh-name" value="${esc(form.name || '')}" maxlength="80" required></label>
+      <label>المضيف<input id="ssh-host" value="${esc(form.host || '')}" dir="ltr" placeholder="example.com أو 10.0.0.5" required></label>
+      <label>المنفذ<input id="ssh-port" type="number" min="1" max="65535" value="${esc(form.port || 22)}" required></label>
+      <label>المستخدم<input id="ssh-user" value="${esc(form.username || '')}" dir="ltr" required></label>
+      <label>المصادقة<select id="ssh-auth"><option value="key" ${form.authType === 'password' ? '' : 'selected'}>مفتاح خاص</option><option value="password" ${form.authType === 'password' ? 'selected' : ''}>كلمة مرور</option></select></label>
+      <label>${form.authType === 'password' ? 'كلمة المرور' : 'المفتاح الخاص'}${form.id ? ' (اتركه فارغًا للإبقاء على الحالي)' : ''}<textarea id="ssh-secret" rows="3" dir="ltr" autocomplete="off" spellcheck="false" ${form.id ? '' : 'required'}></textarea></label>
+      <label>عبارة المرور للمفتاح (اختياري)<input id="ssh-passphrase" type="password" dir="ltr" autocomplete="off"></label>
+      <label class="check"><input id="ssh-enabled" type="checkbox" ${form.enabled === false ? '' : 'checked'}> مفعّل</label>
+      <label class="check"><input id="ssh-custom" type="checkbox" ${form.allowCustom ? 'checked' : ''}> السماح بأوامر مخصصة (تحتاج تأكيدًا وموافقة)</label>
+    </div>
+    <div class="actions"><button class="btn primary sm" type="submit">حفظ الاتصال</button><button class="btn sm" type="button" id="ssh-cancel">إلغاء</button><span class="small muted">تُخزن بيانات الاعتماد مشفرة ولا تُعرض مرة أخرى.</span></div>
+  </form>` : '';
+  return `<div class="ssh-manager">
+    <div class="toolbar"><div><h4>إدارة اتصالات SSH</h4><div class="small muted">لا يُنفذ أي أمر قبل اعتماد بصمة مفتاح المضيف، والأوامر المخصصة تحتاج موافقة.</div></div><button class="btn sm" type="button" id="ssh-new">+ اتصال</button></div>
+    ${S.sshNote ? `<div class="note small">${esc(S.sshNote)}</div>` : ''}
+    ${cards || '<div class="small muted">لا توجد اتصالات محفوظة. أضف اتصالًا ثم اختبره واعتمد بصمته.</div>'}
+    ${formHtml}
+  </div>`;
 }
 
 function environmentBarHtml(environments, selected, dialogue) {
@@ -2294,13 +2342,13 @@ function environmentBarHtml(environments, selected, dialogue) {
     const active = selected === environment.id;
     const unavailable = !environment.available;
     const title = unavailable ? (environment.reason || 'غير متاح') : (environment.connected ? 'متصل' : 'مسجل وغير متصل حاليًا');
-    return `<button type="button" class="env-chip ${active ? 'active' : ''} ${unavailable ? 'unavailable' : ''}" data-env="${esc(environment.id)}" title="${esc(title)}" ${unavailable ? 'disabled' : ''} aria-pressed="${active}">
+    return `<button type="button" class="env-chip ${active ? 'active' : ''} ${unavailable ? 'unavailable' : ''}" data-env="${esc(environment.id)}" title="${esc(title)}" ${unavailable && environment.id !== 'ssh' ? 'disabled' : ''} aria-pressed="${active}">
       <span class="dot ${environmentDot(environment)}"></span><strong>${esc(environment.name)}</strong><span class="small">${esc(environmentSummaryLine(environment))}</span>
     </button>`;
   }).join('');
   return `<section class="env-bar" aria-label="بيئة التنفيذ">
     <div class="toolbar"><div><h3>بيئة التنفيذ</h3><div class="small muted">«تلقائي» يحدد البيئة من نص الطلب. البيئات غير المتاحة لا تُرسل أوامر وهمية.</div></div>
-      <button type="button" class="btn sm" id="resolve-environment">تحليل الطلب</button></div>
+      <div class="actions"><button type="button" class="btn sm" id="open-ssh-manager">إدارة SSH</button><button type="button" class="btn sm" id="resolve-environment">تحليل الطلب</button></div></div>
     <div class="env-chips">
       <button type="button" class="env-chip ${autoActive ? 'active' : ''}" data-env="auto" aria-pressed="${autoActive}"><span class="dot ok"></span><strong>تلقائي</strong><span class="small">حسب الطلب</span></button>
       ${chips}
@@ -2519,6 +2567,81 @@ async function renderCommandCenter() {
       if (S.adminBusy || button.disabled) return;
       S.commandEnv = button.dataset.env || 'auto';
       renderCommandCenter().catch((error) => toast(error.message, 'error'));
+    };
+  });
+  const sshRefresh = (note) => { S.sshNote = note || ''; return renderCommandCenter().catch((error) => toast(error.message, 'error')); };
+  const sshStepsNote = (result) => (Array.isArray(result?.steps) ? result.steps : []).map((step) => `${step.ok ? '✓' : '✕'} ${step.label}${step.detail ? `: ${step.detail}` : ''}`).join(' · ');
+  $('#open-ssh-manager')?.addEventListener('click', () => { S.commandEnv = 'ssh'; renderCommandCenter().catch((error) => toast(error.message, 'error')); });
+  $('#ssh-new')?.addEventListener('click', () => { S.sshForm = { authType: 'key', port: 22, enabled: true }; renderCommandCenter().catch((error) => toast(error.message, 'error')); });
+  $('#ssh-cancel')?.addEventListener('click', () => { S.sshForm = null; renderCommandCenter().catch((error) => toast(error.message, 'error')); });
+  $('#ssh-auth')?.addEventListener('change', () => {
+    if (!S.sshForm) return;
+    S.sshForm = { ...S.sshForm, authType: $('#ssh-auth').value, name: $('#ssh-name').value, host: $('#ssh-host').value, port: $('#ssh-port').value, username: $('#ssh-user').value };
+    renderCommandCenter().catch((error) => toast(error.message, 'error'));
+  });
+  $$('[data-ssh-edit]').forEach((button) => {
+    button.onclick = () => {
+      const item = (S.commandEnvironments.find((env) => env.id === 'ssh')?.items || []).find((row) => String(row.id) === button.dataset.sshEdit);
+      if (!item) return;
+      S.sshForm = { ...item, secret: '', passphrase: '' };
+      renderCommandCenter().catch((error) => toast(error.message, 'error'));
+    };
+  });
+  $('#ssh-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const payload = {
+      name: $('#ssh-name').value.trim(),
+      host: $('#ssh-host').value.trim(),
+      port: Number($('#ssh-port').value) || 22,
+      username: $('#ssh-user').value.trim(),
+      authType: $('#ssh-auth').value,
+      secret: $('#ssh-secret').value,
+      passphrase: $('#ssh-passphrase').value,
+      enabled: $('#ssh-enabled').checked,
+      allowCustom: $('#ssh-custom').checked
+    };
+    try {
+      if (S.sshForm?.id) await api(`/api/ssh/connections/${S.sshForm.id}`, { method: 'PATCH', body: payload });
+      else await api('/api/ssh/connections', { method: 'POST', body: payload });
+      S.sshForm = null;
+      await sshRefresh('تم حفظ الاتصال. اختبره ثم اعتمد بصمة مفتاح المضيف قبل التشخيص.');
+    } catch (error) { S.sshNote = error.message; await sshRefresh(error.message); }
+  });
+  $$('[data-ssh-test]').forEach((button) => {
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const result = await api(`/api/ssh/connections/${button.dataset.sshTest}/test`, { method: 'POST' });
+        await sshRefresh(`${result.ok ? 'نجح الاختبار' : 'فشل الاختبار'} — ${sshStepsNote(result) || result.error || ''}`);
+      } catch (error) { await sshRefresh(`تعذر الاختبار: ${error.message}`); }
+    };
+  });
+  $$('[data-ssh-trust]').forEach((button) => {
+    button.onclick = async () => {
+      if (!confirm('اعتماد بصمة مفتاح المضيف هذه؟ لن يُقبل اتصال ببصمة مختلفة بعد الآن.')) return;
+      try {
+        await api(`/api/ssh/connections/${button.dataset.sshTrust}/trust`, { method: 'POST', body: { fingerprint: button.dataset.fingerprint } });
+        await sshRefresh('تم اعتماد بصمة المضيف. يمكنك الآن تشغيل التشخيص.');
+      } catch (error) { await sshRefresh(`تعذر اعتماد البصمة: ${error.message}`); }
+    };
+  });
+  $$('[data-ssh-diagnose]').forEach((button) => {
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const result = await api('/api/ai/chat/route', { method: 'POST', body: { capability: 'ssh.diagnose', params: { connectionId: Number(button.dataset.sshDiagnose) }, execute: true } });
+        const report = result?.result?.data?.report || result?.result?.message || result?.error;
+        await sshRefresh(report ? `نتيجة التشخيص: ${report}` : 'أُرسل التشخيص؛ راجع المهام للتفاصيل.');
+      } catch (error) { await sshRefresh(`فشل التشخيص: ${error.message}`); }
+    };
+  });
+  $$('[data-ssh-delete]').forEach((button) => {
+    button.onclick = async () => {
+      if (!confirm('حذف اتصال SSH هذا وسجل تنفيذه؟ لا يمكن التراجع.')) return;
+      try {
+        await api(`/api/ssh/connections/${button.dataset.sshDelete}`, { method: 'DELETE' });
+        await sshRefresh('تم حذف الاتصال.');
+      } catch (error) { await sshRefresh(`تعذر الحذف: ${error.message}`); }
     };
   });
   $('#resolve-environment').onclick = async () => {

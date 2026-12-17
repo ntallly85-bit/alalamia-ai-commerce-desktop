@@ -14,7 +14,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const stamp = () => new Date().toISOString();
 const digits = (text) => normalizeDigits(String(text || ''));
 
-function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, audience, reminders, eventCalendar, marketingPreflight, marketingTasks } = {}) {
+function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks } = {}) {
   if (!commandCenter || !capabilities) throw new Error('Admin dialogue requires commandCenter and capabilities');
   const contexts = dialogueStore || createDialogueStore({ db });
   const chatTools = createAdminChatTools({ admin, scheduler, aiSettings });
@@ -36,6 +36,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   function environmentForCapability(a) {
     if (String(a.capability).startsWith('worker.termux.')) return 'termux';
     if (String(a.capability).startsWith('device.')) return 'android';
+    if (String(a.capability).startsWith('ssh.')) return 'ssh';
     return 'desktop';
   }
   function environmentMismatch(state, a) {
@@ -43,7 +44,8 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     if (!selected) return null;
     const needed = environmentForCapability(a);
     if (needed !== 'desktop' && selected.id !== needed) {
-      return `البيئة المختارة «${selected.name}» لا تنفذ هذه القدرة. المطلوب ${needed === 'termux' ? 'عامل Termux معتمد' : 'هاتف Android معتمد'}. اختر «تلقائي» أو البيئة الصحيحة.`;
+      const required = needed === 'termux' ? 'عامل Termux معتمد' : needed === 'ssh' ? 'اتصال SSH معتمد' : 'هاتف Android معتمد';
+      return `البيئة المختارة «${selected.name}» لا تنفذ هذه القدرة. المطلوب ${required}. اختر «تلقائي» أو البيئة الصحيحة.`;
     }
     if (!selected.available) return `${selected.name} غير متاحة: ${selected.reason}`;
     return null;
@@ -156,6 +158,17 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     return 'ما التفاصيل الناقصة للطلب؟';
   }
 
+  function sshCommandFrom(raw) {
+    const quoted = raw.match(/["“”'`]([^"“”'`]{1,500})["“”'`]/);
+    if (quoted) return quoted[1].trim();
+    const labeled = raw.match(/(?:الأمر|الامر|command)\s*[:：]\s*([\w\s./-]{1,200})/i);
+    if (labeled) return labeled[1].trim();
+    const inline = raw.match(/(?:نفذ|شغل|run|exec(?:ute)?)\s+(?:الأمر\s+)?([\w][\w\s./-]{0,120})/i);
+    const candidate = inline ? inline[1].replace(/\s+(?:على|عبر|في|داخل)\s+.*$/i, '').trim() : '';
+    if (candidate) return candidate;
+    return ['uptime', 'df -h', 'free -m', 'uname -a', 'whoami'].find((cmd) => raw.toLowerCase().includes(cmd)) || null;
+  }
+
   async function interpret(text) {
     const raw = digits(text).trim();
     const n = normalizeText(raw);
@@ -164,9 +177,25 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     const deviceId = device ? Number(device[1]) : undefined;
     const id = productId(n);
     const wantsSsh = /(?:ssh|vps)/.test(n) || (/(?:خادم|سيرفر|server)/.test(n) && /(?:انتاج|production|بعيد|remote|اتصال|connect)/.test(n));
-    if (wantsSsh && /(?:افحص|اتصل|شغل|فحص|connect|check|حاله|حالة|status|ادخل|login)/.test(n)) {
-      const environment = environments?.get?.('ssh');
-      return { unavailable: true, question: `${environment?.reason || 'SSH غير متاح في هذا الإصدار.'} يمكنك بدلًا من ذلك فحص مشروع على Termux أو قراءة بيانات المتجر من الجسر.` };
+    if (wantsSsh) {
+      const connections = (sshConnections?.list?.() || []).filter((item) => item.enabled);
+      if (!connections.length) {
+        const environment = environments?.get?.('ssh');
+        return { unavailable: true, question: `${environment?.reason || 'لا توجد اتصالات SSH محفوظة.'} أضف اتصالًا من «إدارة اتصالات SSH» ثم اختبره واعتمد بصمة مفتاح المضيف.` };
+      }
+      const named = connections.filter((item) => n.includes(normalizeText(item.name)) || n.includes(normalizeText(item.host)));
+      const chosen = named[0] || (connections.length === 1 ? connections[0] : null);
+      const wantsExec = /(?:نفذ|تشغيل|شغل|run|exec(?:ute)?)/.test(n);
+      if (wantsExec) {
+        if (!chosen) return { question: `أي خادم SSH تقصد؟ الاتصالات المتاحة: ${connections.map((item) => `${item.name} (${item.host})`).join('، ')}` };
+        const command = sshCommandFrom(raw);
+        if (!command) return { question: 'ما الأمر الذي تريد تنفيذه على خادم SSH؟ سيُعرض في خطة للموافقة قبل التنفيذ.' };
+        return action('ssh.exec', { connectionId: chosen.id, command }, raw, { contextual: true });
+      }
+      if (/(?:افحص|اتصل|فحص|connect|check|حاله|حالة|status|ادخل|login)/.test(n)) {
+        if (!chosen) return { question: `أي خادم SSH تقصد؟ الاتصالات المتاحة: ${connections.map((item) => `${item.name} (${item.host})`).join('، ')}` };
+        return action('ssh.diagnose', { connectionId: chosen.id }, raw, { contextual: true });
+      }
     }
     if (/(?:windows|ويندوز|cmd|powershell)/.test(n) && /(?:افحص|نفذ|شغل|فحص|run|exec|فتح)/.test(n)) {
       const environment = environments?.get?.('windows');
@@ -656,7 +685,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       else if (analysis.isConfirmation && state.lastAction?.commandId) {
         const previous = ownedCommand(state, state.lastAction.commandId);
         response = { ...previous, reply: replyFor(previous), dialogue: dialogue(state) };
-      } else if (/^(?:نفذ الخطه|نفذ|اعتمد الخطه)/.test(n)) response = answer(state, 'لا توجد خطة محفوظة في هذه الجلسة. ما المهام التي تريد تنفيذها؟');
+      } else if (/^(?:نفذ|اعتمد)\s*(?:الخطه|الخطة)?[.!؟?]*$/.test(n)) response = answer(state, 'لا توجد خطة محفوظة في هذه الجلسة. ما المهام التي تريد تنفيذها؟');
       else if (state.plan && /^(?:احذف|الغ|اضف|ضيف|عدل|غير|استبدل).*(?:مهمه|خطوه|للخطه|الخطه)/.test(n)) {
         const ordinal = n.match(/(?:مهمه|خطوه)\s*(\d+)/)?.[1] || (/الاول/.test(n) ? 1 : /الثاني/.test(n) ? 2 : /الثالث/.test(n) ? 3 : null);
         const operation = /^(?:احذف|الغ)/.test(n) ? 'remove' : /^(?:اضف|ضيف)/.test(n) ? 'add' : 'replace';

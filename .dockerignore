@@ -1,0 +1,13 @@
+node_modules
+data
+.git
+.agent_tmp
+tests
+docs
+electron
+installer
+bridge
+*.md
+!README.md
+*.log
+.DS_Store

@@ -27,7 +27,7 @@ function normalizeArabic(text) {
  * Nothing is advertised as available without a registered worker, device or
  * bridge configuration behind it.
  */
-function createEnvironmentsService({ db, admin, aiSettings, bridgeStatus, listCapabilities }) {
+function createEnvironmentsService({ db, admin, aiSettings, ssh, bridgeStatus, listCapabilities }) {
   function capabilityList() {
     try { return listCapabilities?.() || []; } catch { return []; }
   }
@@ -37,7 +37,8 @@ function createEnvironmentsService({ db, admin, aiSettings, bridgeStatus, listCa
       .filter((item) => {
         if (executor === 'termux') return String(item.id).startsWith('worker.termux.');
         if (executor === 'android') return String(item.id).startsWith('device.');
-        if (executor === 'desktop') return !String(item.id).startsWith('device.') && !String(item.id).startsWith('worker.termux.');
+        if (executor === 'ssh') return String(item.id).startsWith('ssh.');
+        if (executor === 'desktop') return !String(item.id).startsWith('device.') && !String(item.id).startsWith('worker.termux.') && !String(item.id).startsWith('ssh.');
         return false;
       })
       .map((item) => ({ id: item.id, name: item.name, risk: item.risk, approval: item.approval, available: item.available !== false }));
@@ -54,6 +55,12 @@ function createEnvironmentsService({ db, admin, aiSettings, bridgeStatus, listCa
       WHERE device_id = ? AND capability = ? AND status = 'succeeded'
       ORDER BY finished_at DESC LIMIT 1`, [Number(deviceId), capability]);
     return row ? { data: parseJson(row.result), at: row.finished_at } : null;
+  }
+
+  function freshTimestamp(value) {
+    if (!value) return false;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) && Date.now() - parsed <= FRESH_MS;
   }
 
   function presence(row) {
@@ -181,15 +188,43 @@ function createEnvironmentsService({ db, admin, aiSettings, bridgeStatus, listCa
   }
 
   function sshEnvironment() {
+    const rows = ssh?.list?.() || [];
+    const items = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      host: row.host,
+      port: row.port,
+      username: row.username,
+      authType: row.authType,
+      fingerprint: row.fingerprint,
+      fingerprintTrusted: row.fingerprintTrusted,
+      enabled: row.enabled,
+      allowCustom: row.allowCustom,
+      connected: row.enabled && row.status === 'ready' && freshTimestamp(row.lastOkAt),
+      status: row.status,
+      lastTestAt: row.lastTestAt,
+      lastOkAt: row.lastOkAt,
+      lastError: row.lastError
+    }));
+    const enabled = items.filter((item) => item.enabled);
+    const connected = enabled.filter((item) => item.connected);
+    const untrusted = enabled.filter((item) => item.fingerprint && !item.fingerprintTrusted);
     return {
       id: 'ssh',
       name: 'SSH',
-      description: 'إدارة اتصالات SSH تحتاج مخزن اعتمادات مشفرًا ومنفّذ SSH معتمدًا؛ غير موجودين في هذا الإصدار.',
+      description: 'تشغيل أوامر تشخيص للقراءة فقط على خوادم معتمدة بعد التحقق من بصمة مفتاح المضيف؛ لا أوامر قبل الموافقة.',
       executor: 'ssh',
-      available: false,
-      connected: false,
-      reason: 'غير متاح: لا توجد اتصالات SSH محفوظة ولا منفّذ SSH مسجل في هذا الإصدار. لم يُستخدم أي خادم افتراضي.',
-      items: [],
+      available: enabled.length > 0,
+      connected: connected.length > 0,
+      reason: enabled.length === 0
+        ? (rows.length ? 'كل اتصالات SSH معطّلة. فعّل اتصالًا من إدارة اتصالات SSH.' : 'لا توجد اتصالات SSH محفوظة. أضف اتصالًا واختبره واعتمد بصمة مفتاح المضيف قبل أي تنفيذ.')
+        : connected.length > 0 ? null
+          : untrusted.length
+            ? 'الاتصال موجود لكن بصمة مفتاح المضيف لم تُعتمد بعد؛ اختبر الاتصال ثم اعتمد البصمة.'
+            : enabled.some((item) => item.status === 'unknown')
+              ? 'الاتصال مسجل ولم يُختبر بعد؛ اختبر الاتصال ثم اعتمد بصمة مفتاح المضيف.'
+              : 'لا يوجد اتصال SSH ناجح حديثًا؛ اختبر الاتصال لعرض سبب الفشل.',
+      items,
       capabilities: capabilitiesFor('ssh')
     };
   }
