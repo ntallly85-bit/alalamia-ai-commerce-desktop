@@ -10,6 +10,7 @@ const { createAuthService } = require('./services/auth');
 const { createAdminService } = require('./services/admin');
 const { createAiSettingsService } = require('./services/ai-settings');
 const { createEnvironmentsService } = require('./services/environments');
+const { createSshConnectionsService } = require('./services/ssh-connections');
 const { createMessagingService } = require('./services/messaging');
 const { createChannelsService } = require('./services/channels');
 const { createBackupService, createTaskService } = require('./services/backup');
@@ -89,6 +90,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const admin = createAdminService({ db, config, key, logs, events });
   const aiSettings = createAiSettingsService({ db, config });
   aiSettings.seedLocalProvider();
+  const sshConnections = createSshConnectionsService({ db, key, logs });
   const sync = createSyncService({ db });
   const messaging = createMessagingService({ db, logs, events, sync });
   const channels = createChannelsService({ db, key, logs, events });
@@ -146,9 +148,9 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     return { status: outcome.status === 'failed' ? 'failed' : 'succeeded', sendId: Number(payload.sendId), sendStatus: outcome.status };
   });
   const devices = createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove: process.env.ALALAMIA_ANDROID_AUTO_APPROVE === 'true' || !!config.androidConnection?.autoApproveNewDevices });
-  capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks });
+  capabilities = createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh: sshConnections });
   const commandCenter = createCommandCenter({ db, logs, admin, messaging, store, capabilities, aiSettings });
-  const environments = createEnvironmentsService({ db, admin, aiSettings, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list() });
+  const environments = createEnvironmentsService({ db, admin, aiSettings, ssh: sshConnections, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list() });
   const executionRouter = createExecutionRouter({ capabilities, commandCenter, logs });
   execution.register('admin.command', async (payload, job) => logs.withContext({ employeeId: payload.employeeId, sessionId: payload.sessionId || 'default', jobId: job.id }, async () => {
     const result = await commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true, freshRead: true });
@@ -157,7 +159,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     return result;
   }));
   const dialogueStore = createDialogueStore({ db });
-  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, audience, reminders, eventCalendar, marketingPreflight, marketingTasks });
+  const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
@@ -166,7 +168,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, backup, bridge, store, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     provisioning,
     channelManager,

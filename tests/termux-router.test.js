@@ -51,7 +51,9 @@ test('router/real process: chat -> signed queue -> standalone worker -> verified
 test('router: Termux and Android have distinct compatible executors and unknown capabilities are rejected', async (t) => {
   const app = await setup(t);
   assert.throws(() => app.services.executionRouter.route({ capability: 'device.send_sms', params: { to: '0501234567', text: 'test' }, deviceId: app.device.id }), /نوع منفذ/);
-  assert.throws(() => app.services.executionRouter.route({ capability: 'ssh.exec', params: { command: 'anything' } }), /غير مسجلة/);
+  assert.throws(() => app.services.executionRouter.route({ capability: 'ssh.unknown', params: {} }), /غير مسجلة/);
+  assert.equal(app.services.capabilities.list().find((item) => item.id === 'ssh.exec').approval, true, 'SSH commands require approval');
+  assert.equal(app.services.capabilities.list().find((item) => item.id === 'ssh.diagnose').approval, false);
   const items = app.services.capabilities.list();
   assert.equal(new Set(items.map((item) => item.id)).size, items.length);
   const phone = app.services.devices.register({ deviceUuid: 'android-phone-001', deviceName: 'Android test agent', appVersion: '0.1.0' }).device;

@@ -986,6 +986,43 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_marketing_ai_decisions_plan ON marketing_ai_decisions(plan_id, id);
   ` }
+  ,{ version: 29, name: 'ssh-connections-and-runs', sql: `
+    CREATE TABLE IF NOT EXISTS ssh_connections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      host TEXT NOT NULL,
+      port INTEGER NOT NULL DEFAULT 22,
+      username TEXT NOT NULL,
+      auth_type TEXT NOT NULL DEFAULT 'key',
+      secret_enc TEXT,
+      passphrase_enc TEXT,
+      host_fingerprint TEXT,
+      fingerprint_trusted INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      allow_custom INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'unknown',
+      last_test_at TEXT,
+      last_ok_at TEXT,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ssh_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      connection_id INTEGER NOT NULL,
+      command TEXT NOT NULL,
+      exit_code INTEGER,
+      duration_ms INTEGER,
+      ok INTEGER NOT NULL DEFAULT 0,
+      stdout TEXT,
+      stderr TEXT,
+      error TEXT,
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (connection_id) REFERENCES ssh_connections(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_ssh_runs_connection ON ssh_runs(connection_id, id);
+  ` }
 ];
 
 class Database {

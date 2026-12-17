@@ -81,6 +81,33 @@ const CAPABILITIES = [
     verify: (result) => Boolean(result?.ok === true && result.data?.worker === 'termux' && Array.isArray(result.data?.files))
   },
   {
+    id: 'ssh.diagnose', scope: 'desktop', name: 'تشخيص خادم عبر SSH',
+    description: 'تشغيل أوامر تشخيص للقراءة فقط (uptime, uname, df, free) عبر اتصال SSH معتمد بعد التحقق من بصمة المضيف.',
+    risk: 'low', approval: false, ttlSeconds: 180,
+    inputs: { connectionId: { type: 'integer', required: true, min: 1 } },
+    plan: ['التحقق من الاتصال وبصمة مفتاح المضيف', 'تشغيل أوامر القراءة فقط', 'تجميع التقرير والتحقق من النتائج'],
+    verify: (result) => Boolean(result?.ok === true && Array.isArray(result.sections)),
+    async execute({ params, services }) {
+      if (!services.ssh) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'خدمة SSH غير مهيأة في هذا التشغيل', 503);
+      return services.ssh.diagnose(params.connectionId);
+    }
+  },
+  {
+    id: 'ssh.exec', scope: 'desktop', name: 'تنفيذ أمر على خادم SSH',
+    description: 'تنفيذ أمر واحد على اتصال SSH معتمد. الأوامر المخصصة تحتاج تفعيلها للاتصال وموافقة إدارية قبل التنفيذ.',
+    risk: 'medium', approval: true, ttlSeconds: 120,
+    inputs: {
+      connectionId: { type: 'integer', required: true, min: 1 },
+      command: { type: 'string', required: true, max: 500 }
+    },
+    plan: ['التحقق من بصمة مفتاح المضيف', 'التحقق من أن الأمر مسموح', 'تنفيذ الأمر على الخادم', 'عرض المخرجات ورمز الخروج'],
+    verify: (result) => Boolean(result && typeof result.ok === 'boolean' && typeof result.exitCode !== 'undefined'),
+    async execute({ params, services }) {
+      if (!services.ssh) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'خدمة SSH غير مهيأة في هذا التشغيل', 503);
+      return services.ssh.exec(params.connectionId, params.command);
+    }
+  },
+  {
     id: 'device.status',
     scope: 'android',
     name: 'حالة الهاتف',
@@ -623,9 +650,9 @@ const CAPABILITIES = [
   }
 ];
 
-function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks }) {
+function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh }) {
   const byId = new Map(CAPABILITIES.map((item) => [item.id, item]));
-  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks };
+  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh };
 
   function list() {
     return CAPABILITIES.map((item) => ({
@@ -680,7 +707,8 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     }
     const executor = capability.id.startsWith('worker.termux.')
       ? 'termux'
-      : capability.scope === 'android' ? 'android' : 'desktop';
+      : capability.id.startsWith('ssh.') ? 'ssh'
+        : capability.scope === 'android' ? 'android' : 'desktop';
     return {
       capability: capability.id,
       scope: capability.scope,
@@ -701,6 +729,8 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     if (capability.id === 'device.status') return `قراءة حالة ${device?.device_name || 'الهاتف'}`;
     if (capability.id === 'worker.termux.project.scan') return `فحص ملفات المشروع «${params.path}» داخل ${device?.device_name || 'عامل Termux'}`;
     if (capability.id === 'device.status.all') return 'قراءة حالة جميع الأجهزة المسجلة والمتصلة';
+    if (capability.id === 'ssh.diagnose') return `تشخيص خادم SSH رقم ${params.connectionId}`;
+    if (capability.id === 'ssh.exec') return `تنفيذ أمر على خادم SSH رقم ${params.connectionId}:\n${params.command}`;
     if (capability.id === 'store.products.low_stock') return `منتجات بمخزون ${params.threshold} أو أقل`;
     if (capability.id === 'store.products.search') return `البحث عن «${params.query}» في المتجر`;
     if (capability.id === 'store.orders.today') return `طلبات آخر ${params.days} يوم`;

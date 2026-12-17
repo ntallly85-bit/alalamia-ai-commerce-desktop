@@ -3,8 +3,7 @@
 function createExecutionRouter({ capabilities, commandCenter, logs }) {
   function route({ capability, params = {}, deviceId }) {
     const planned = capabilities.plan(capability, params, deviceId);
-    const executor = capability.startsWith('worker.termux.') ? 'termux' : planned.scope === 'android' ? 'android' : 'desktop';
-    return { ...planned, executor };
+    return { ...planned, executor: planned.executor };
   }
   async function submit(input) {
     const planned = route(input);
