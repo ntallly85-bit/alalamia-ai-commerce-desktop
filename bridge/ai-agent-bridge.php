@@ -21,7 +21,7 @@ declare(strict_types=1);
  *   ALAMIA_BRIDGE_ALLOW_HTTP   "1" only for local testing over plain HTTP
  */
 
-const ALAMIA_BRIDGE_VERSION = '1.0.1';
+const ALAMIA_BRIDGE_VERSION = '1.0.2';
 const ALAMIA_API_VERSION = 'v1';
 const ALAMIA_MAX_BODY = 1048576;
 const ALAMIA_CLOCK_SKEW = 300;
@@ -375,6 +375,17 @@ function alamia_dispatch(string $action, array $payload): array
         case 'capabilities':
             return alamia_capabilities();
 
+        case 'crm.customers.insights':
+            return alamia_customers_insights($payload);
+        case 'crm.customers.notification_targets':
+            return alamia_customer_notification_targets($payload);
+        case 'crm.audience.query':
+            return app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
+        case 'crm.reminders.query':
+            return app(\Modules\NotificationCenter\app\Services\StoreReminderQueryService::class)->query($payload);
+        case 'notifications.fcm.send':
+            return alamia_notifications_fcm_send($payload);
+
         case 'products.search':
             return alamia_products_search($payload);
 
@@ -424,14 +435,8 @@ function alamia_dispatch(string $action, array $payload): array
         case 'sales.summary':
             return alamia_sales_summary($payload);
 
-        case 'crm.customers.insights':
-            return alamia_customers_insights($payload);
-
-        case 'crm.customers.notification_targets':
-            return alamia_customer_notification_targets($payload);
-
-        case 'crm.audience.query':
-            return alamia_test_action('crm.audience.query', $payload);
+        case 'products.sales':
+            return alamia_products_sales($payload);
 
         case 'products.low_stock':
             return alamia_products_low_stock($payload);
@@ -485,7 +490,7 @@ function alamia_capabilities(): array
             'health', 'capabilities', 'products.search', 'products.get', 'products.similar',
             'catalog.categories', 'catalog.vendors', 'catalog.brands', 'catalog.offers',
             'cart.create', 'cart.get', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link',
-            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'crm.customers.insights', 'crm.customers.notification_targets', 'crm.audience.query', 'products.low_stock',
+            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'products.sales', 'products.low_stock', 'crm.customers.insights', 'crm.customers.notification_targets', 'crm.audience.query', 'crm.reminders.query', 'notifications.fcm.send',
             'products.update', 'products.archive', 'orders.update_status',
         ],
         'local_shopping_engine_used' => false,
@@ -497,6 +502,67 @@ function alamia_limit(array $payload, int $default = 10, int $max = 20): int
 {
     $limit = isset($payload['limit']) ? (int) $payload['limit'] : $default;
     return max(1, min($max, $limit));
+}
+
+function alamia_customers_insights(array $payload): array
+{
+    alamia_require_table('users');
+    alamia_require_table('orders');
+    $userColumns = alamia_columns('users');
+    $orderColumns = alamia_columns('orders');
+    $detailColumns = \Illuminate\Support\Facades\Schema::hasTable('order_details') ? alamia_columns('order_details') : [];
+    $limit = alamia_limit($payload, 5000, 5000);
+    $parseDate = static function ($value, string $field): ?string {
+        if ($value === null || $value === '') return null;
+        $text = trim((string) $value);
+        $date = \DateTimeImmutable::createFromFormat(\DATE_ATOM, $text) ?: \DateTimeImmutable::createFromFormat('!Y-m-d', $text);
+        if (!$date) throw new \InvalidArgumentException($field . ' غير صالح');
+        return $date->format('Y-m-d H:i:s');
+    };
+    $from = $parseDate($payload['from'] ?? null, 'from');
+    $to = $parseDate($payload['to'] ?? null, 'to');
+    if ($from && $to && $from > $to) throw new InvalidArgumentException('from يجب أن يسبق to');
+    $select = ['id'];
+    foreach (['name', 'f_name', 'l_name', 'phone'] as $column) if (in_array($column, $userColumns, true)) $select[] = $column;
+    $customers = \Illuminate\Support\Facades\DB::table('users')->select($select)->whereNotNull('id')->orderBy('id')->limit($limit)->get();
+    if ($customers->isEmpty()) return ['customers' => [], 'count' => 0, 'from' => $from, 'to' => $to, 'source' => 'Laravel users/orders/order_details/carts'];
+    $ids = $customers->pluck('id')->map(static fn ($id) => (int) $id)->all();
+    $orders = collect();
+    if (in_array('customer_id', $orderColumns, true)) {
+        $query = \Illuminate\Support\Facades\DB::table('orders')->whereIn('customer_id', $ids);
+        if ($from && in_array('created_at', $orderColumns, true)) $query->where('created_at', '>=', $from);
+        if ($to && in_array('created_at', $orderColumns, true)) $query->where('created_at', '<=', $to);
+        if (in_array('order_status', $orderColumns, true)) $query->whereNotIn('order_status', ['canceled', 'cancelled', 'returned', 'failed']);
+        $raw = 'customer_id, COUNT(*) as orders_count';
+        if (in_array('order_amount', $orderColumns, true)) $raw .= ', COALESCE(SUM(order_amount),0) as total_spent, COALESCE(AVG(order_amount),0) as avg_order_value';
+        if (in_array('created_at', $orderColumns, true)) $raw .= ', MIN(created_at) as first_order_at, MAX(created_at) as last_order_at';
+        $orders = $query->selectRaw($raw)->groupBy('customer_id')->get()->keyBy('customer_id');
+    }
+    $products = collect();
+    if ($detailColumns && in_array('order_id', $detailColumns, true) && in_array('product_id', $detailColumns, true)) {
+        $query = \Illuminate\Support\Facades\DB::table('orders as o')->join('order_details as od', 'od.order_id', '=', 'o.id')->leftJoin('products as p', 'p.id', '=', 'od.product_id')->whereIn('o.customer_id', $ids);
+        if ($from && in_array('created_at', $orderColumns, true)) $query->where('o.created_at', '>=', $from);
+        if ($to && in_array('created_at', $orderColumns, true)) $query->where('o.created_at', '<=', $to);
+        $products = $query->selectRaw("o.customer_id, GROUP_CONCAT(DISTINCT od.product_id) as product_ids, GROUP_CONCAT(DISTINCT p.name SEPARATOR ' | ') as product_names")->groupBy('o.customer_id')->get()->keyBy('customer_id');
+    }
+    $carts = collect();
+    if (\Illuminate\Support\Facades\Schema::hasTable('carts')) {
+        $cartColumns = alamia_columns('carts');
+        if (in_array('customer_id', $cartColumns, true)) {
+            $query = \Illuminate\Support\Facades\DB::table('carts')->whereIn('customer_id', $ids);
+            if (in_array('is_guest', $cartColumns, true)) $query->where('is_guest', 0);
+            $raw = 'customer_id, COUNT(*) as abandoned_cart_count';
+            if (in_array('updated_at', $cartColumns, true)) $raw .= ', MAX(updated_at) as last_cart_at';
+            $carts = $query->selectRaw($raw)->groupBy('customer_id')->get()->keyBy('customer_id');
+        }
+    }
+    $result = [];
+    foreach ($customers as $customer) {
+        $id = (int) $customer->id; $order = $orders->get($id); $product = $products->get($id); $cart = $carts->get($id);
+        $name = $customer->name ?? trim(($customer->f_name ?? '') . ' ' . ($customer->l_name ?? ''));
+        $result[] = ['customer_id' => $id, 'name' => $name !== '' ? $name : null, 'phone' => $customer->phone ?? null, 'orders_count' => (int) ($order->orders_count ?? 0), 'total_spent' => (float) ($order->total_spent ?? 0), 'last_order_at' => $order->last_order_at ?? null, 'first_order_at' => $order->first_order_at ?? null, 'avg_order_value' => (float) ($order->avg_order_value ?? 0), 'product_ids' => $product && $product->product_ids ? array_values(array_filter(array_map('intval', explode(',', $product->product_ids)))) : [], 'product_names' => $product && $product->product_names ? array_values(array_filter(array_map('trim', explode(' | ', $product->product_names)))) : [], 'abandoned_cart_count' => (int) ($cart->abandoned_cart_count ?? 0), 'last_cart_at' => $cart->last_cart_at ?? null, 'source' => 'Laravel users/orders/order_details/carts'];
+    }
+    return ['customers' => $result, 'count' => count($result), 'from' => $from, 'to' => $to, 'source' => 'Laravel users/orders/order_details/carts'];
 }
 
 function alamia_products_search(array $payload): array
@@ -1017,19 +1083,9 @@ function alamia_sales_summary(array $payload): array
     alamia_require_table('orders');
     $columns = alamia_columns('orders');
     $days = max(1, min(90, (int) ($payload['days'] ?? 7)));
-    $from = isset($payload['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $payload['from']) ? (string) $payload['from'] : null;
-    $to = isset($payload['to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $payload['to']) ? (string) $payload['to'] : null;
-    if ((($payload['from'] ?? null) !== null && !$from) || (($payload['to'] ?? null) !== null && !$to)) {
-        alamia_error(422, 'INVALID_PERIOD', 'يجب أن تكون حدود الفترة بصيغة YYYY-MM-DD');
-    }
-    if ($from && $to && $from > $to) {
-        alamia_error(422, 'INVALID_PERIOD', 'بداية الفترة لا يمكن أن تتجاوز نهايتها');
-    }
     $query = \Illuminate\Support\Facades\DB::table('orders');
     if (in_array('created_at', $columns, true)) {
-        if ($from) $query->whereDate('created_at', '>=', $from);
-        else $query->where('created_at', '>=', now()->subDays($days));
-        if ($to) $query->whereDate('created_at', '<=', $to);
+        $query->where('created_at', '>=', now()->subDays($days));
     }
     if (in_array('order_status', $columns, true)) {
         $query->whereNotIn('order_status', ['canceled', 'cancelled', 'returned', 'failed']);
@@ -1052,12 +1108,94 @@ function alamia_sales_summary(array $payload): array
     $revenue = $amountColumn ? (float) (clone $query)->sum($amountColumn) : null;
     return [
         'days' => $days,
-        'from' => $from,
-        'to' => $to,
         'daily' => $daily,
         'totals' => ['orders' => $orders, 'revenue' => $revenue],
         'currency' => alamia_currency_code(),
         'source' => 'Laravel orders',
+    ];
+}
+
+function alamia_products_sales(array $payload): array
+{
+    alamia_require_table('order_details');
+    alamia_require_table('orders');
+    $detailColumns = alamia_columns('order_details');
+    $orderColumns = alamia_columns('orders');
+    foreach (['product_id', 'order_id', 'qty', 'price'] as $required) {
+        if (!in_array($required, $detailColumns, true)) {
+            alamia_error(501, 'NOT_CONFIGURED', 'حقل مبيعات المنتجات غير متاح: ' . $required);
+        }
+    }
+    if (!in_array('id', $orderColumns, true) || !in_array('created_at', $orderColumns, true)) {
+        alamia_error(501, 'NOT_CONFIGURED', 'حقول الطلبات اللازمة للفترة غير متاحة');
+    }
+
+    $days = max(1, min(366, (int) ($payload['days'] ?? 30)));
+    $limit = alamia_limit($payload, 50, 200);
+    $query = \Illuminate\Support\Facades\DB::table('order_details as od')
+        ->join('orders as o', 'o.id', '=', 'od.order_id')
+        ->where('o.created_at', '>=', now()->subDays($days));
+    if (in_array('order_status', $orderColumns, true)) {
+        $query->whereNotIn('o.order_status', ['canceled', 'cancelled', 'returned', 'failed']);
+    }
+
+    $hasProducts = false;
+    $productColumns = [];
+    if (\Illuminate\Support\Facades\Schema::hasTable('products')) {
+        $productColumns = alamia_columns('products');
+        $hasProducts = in_array('id', $productColumns, true);
+        if ($hasProducts) {
+            $query->leftJoin('products as p', 'p.id', '=', 'od.product_id');
+        }
+    }
+
+    $currencyColumn = null;
+    foreach (['currency_code', 'currency'] as $candidate) {
+        if (in_array($candidate, $orderColumns, true)) {
+            $currencyColumn = $candidate;
+            break;
+        }
+    }
+    $nameSelect = $hasProducts && in_array('name', $productColumns, true)
+        ? 'p.name as product_name'
+        : 'NULL as product_name';
+    $currencySelect = $currencyColumn ? ', o.' . $currencyColumn . ' as currency' : '';
+    $groupBy = ['od.product_id', 'product_name'];
+    if ($currencyColumn) {
+        $groupBy[] = 'o.' . $currencyColumn;
+    }
+    $rows = $query
+        ->selectRaw('od.product_id, ' . $nameSelect . $currencySelect . ', SUM(od.qty) as quantity_sold, SUM(od.qty * od.price) as sales_total, COUNT(DISTINCT od.order_id) as orders_count')
+        ->groupBy($groupBy)
+        ->orderByDesc('sales_total')
+        ->limit($limit)
+        ->get();
+
+    $currency = alamia_currency_code();
+    $products = $rows->map(static function ($row) use ($currencyColumn, $currency) {
+        $rowCurrency = $currencyColumn ? ($row->currency ?: null) : $currency;
+        return [
+            'product_id' => (int) $row->product_id,
+            'name' => $row->product_name ?: null,
+            'quantity_sold' => (int) $row->quantity_sold,
+            'sales_total' => (float) $row->sales_total,
+            'orders_count' => (int) $row->orders_count,
+            'currency' => $rowCurrency,
+            'data_complete' => $row->product_id !== null && $row->quantity_sold !== null && $row->sales_total !== null,
+        ];
+    })->values()->all();
+
+    return [
+        'period' => [
+            'from' => now()->subDays($days)->toISOString(),
+            'to' => now()->toISOString(),
+            'days' => $days,
+        ],
+        'currency' => $currencyColumn ? null : $currency,
+        'products' => $products,
+        'total' => count($products),
+        'source' => 'Laravel order_details joined to orders',
+        'currency_source' => $currencyColumn ? 'orders.' . $currencyColumn : 'application default currency; order currency column unavailable',
     ];
 }
 
@@ -1187,46 +1325,157 @@ function alamia_orders_update_status(array $payload): array
 /* Test mode (local only)                                                     */
 /* ------------------------------------------------------------------------- */
 
-function alamia_customers_insights(array $payload): array
+
+function alamia_fcm_approval(array $payload): array
 {
-    $from = isset($payload['from']) && $payload['from'] !== '' ? (string) $payload['from'] : null;
-    $to = isset($payload['to']) && $payload['to'] !== '' ? (string) $payload['to'] : null;
-    foreach (['from' => $from, 'to' => $to] as $key => $date) {
-        if ($date !== null && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-            throw new InvalidArgumentException("{$key} يجب أن يكون بصيغة YYYY-MM-DD");
-        }
+    $planId = trim((string) ($payload['plan_id'] ?? ''));
+    $campaignId = trim((string) ($payload['campaign_id'] ?? ''));
+    $approvedBy = filter_var($payload['approved_by'] ?? null, FILTER_VALIDATE_INT);
+    $liveConfirmedBy = filter_var($payload['live_confirmed_by'] ?? null, FILTER_VALIDATE_INT);
+    $approvedAt = alamia_parse_datetime($payload['approved_at'] ?? null);
+    $liveConfirmedAt = alamia_parse_datetime($payload['live_confirmed_at'] ?? null);
+
+    if ($planId === '' || $campaignId === '' || $campaignId === 'manual') {
+        throw new InvalidArgumentException('plan_id وcampaign_id مطلوبان للإرسال الحقيقي.');
     }
-    if ($from && $to && $from > $to) throw new InvalidArgumentException('from يجب ألا يكون بعد to');
-    $limit = max(1, min(5000, (int) ($payload['limit'] ?? 5000)));
-    $cancelled = ['canceled', 'cancelled', 'returned', 'failed'];
-    $ordersQuery = DB::table('orders')->where('is_guest', 0)->whereNotIn('order_status', $cancelled);
-    if ($from) $ordersQuery->whereDate('created_at', '>=', $from);
-    if ($to) $ordersQuery->whereDate('created_at', '<=', $to);
-    $orders = $ordersQuery->orderBy('created_at')->get();
-    $ids = $orders->pluck('customer_id')->filter()->unique()->values()->all();
-    $users = $ids ? DB::table('users')->whereIn('id', $ids)->get()->keyBy('id') : collect();
-    $details = $orders->isEmpty() ? collect() : DB::table('order_details')->whereIn('order_id', $orders->pluck('id')->all())->get()->groupBy('order_id');
-    $out = [];
-    foreach ($orders->groupBy('customer_id') as $customerId => $customerOrders) {
-        $row = $users->get($customerId);
-        if (!$row) continue;
-        $products = [];
-        foreach ($customerOrders as $order) foreach ($details->get($order->id, []) as $detail) {
-            $productId = (int) ($detail->product_id ?? 0);
-            if ($productId) $products[$productId] = true;
-        }
-        $productNames = $products ? DB::table('products')->whereIn('id', array_keys($products))->pluck('name', 'id')->values()->all() : [];
-        $first = $customerOrders->first()->created_at;
-        $last = $customerOrders->last()->created_at;
-        $spent = (float) $customerOrders->sum(fn ($order) => (float) ($order->order_amount ?? 0));
-        $carts = DB::table('carts')->where('customer_id', $customerId)->where('is_guest', 0)->get();
-        $abandoned = $carts->filter(fn ($cart) => !$customerOrders->contains(fn ($order) => $order->created_at > ($cart->updated_at ?? $cart->created_at)));
-        $out[] = ['customer_id' => (int) $customerId, 'name' => $row->name, 'phone' => $row->phone, 'orders_count' => $customerOrders->count(),
-            'total_spent' => $spent, 'last_order_at' => $last, 'first_order_at' => $first, 'avg_order_value' => $customerOrders->count() ? $spent / $customerOrders->count() : 0,
-            'product_ids' => array_map('intval', array_keys($products)), 'product_names' => $productNames, 'abandoned_cart_count' => $abandoned->count(),
-            'last_cart_at' => $abandoned->max('updated_at'), 'source' => 'Laravel read-only aggregates'];
+    if ($approvedBy === false || $approvedBy <= 0 || $liveConfirmedBy === false || $liveConfirmedBy <= 0) {
+        throw new InvalidArgumentException('موافقة المدير وتأكيد الإرسال المستقل مطلوبان.');
     }
-    return ['customers' => array_slice($out, 0, $limit), 'total' => count($out), 'from' => $from, 'to' => $to, 'currency' => config('app.currency', 'USD'), 'source' => 'Laravel read-only aggregates'];
+    if ($approvedAt === null || $liveConfirmedAt === null) {
+        throw new InvalidArgumentException('وقت الموافقة ووقت تأكيد الإرسال مطلوبان.');
+    }
+    if ($liveConfirmedAt < $approvedAt) {
+        throw new InvalidArgumentException('تأكيد الإرسال يسبق الموافقة.');
+    }
+    if ($liveConfirmedAt > new DateTimeImmutable('+5 minutes')) {
+        throw new InvalidArgumentException('وقت تأكيد الإرسال في المستقبل.');
+    }
+
+    try {
+        \Illuminate\Support\Facades\DB::table('ncp_audit_logs')->insert([
+            'actor_id' => $approvedBy,
+            'action' => 'fcm.live_send.approval_claim',
+            'subject_type' => 'notification_campaign',
+            'subject_id' => ctype_digit($planId) ? (int) $planId : null,
+            'context' => json_encode([
+                'plan_id' => $planId,
+                'campaign_id' => $campaignId,
+                'approved_by' => $approvedBy,
+                'approved_at' => $approvedAt->format(DATE_ATOM),
+                'live_confirmed_by' => $liveConfirmedBy,
+                'live_confirmed_at' => $liveConfirmedAt->format(DATE_ATOM),
+                'correlation_id' => (string) ($payload['correlation_id'] ?? ''),
+                'customer_count' => count((array) ($payload['customer_ids'] ?? [])),
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    } catch (Throwable $e) {
+        error_log('[alalamia-bridge] fcm approval audit failed class=' . get_class($e));
+        throw new RuntimeException('تعذر تسجيل موافقة الإرسال في سجل التدقيق.');
+    }
+
+    return [
+        'plan_id' => $planId,
+        'campaign_id' => $campaignId,
+        'approved_by' => (int) $approvedBy,
+        'live_confirmed_by' => (int) $liveConfirmedBy,
+    ];
+}
+
+function alamia_parse_datetime(mixed $value): ?DateTimeImmutable
+{
+    if (!is_string($value) || trim($value) === '') return null;
+    try {
+        return new DateTimeImmutable(trim($value));
+    } catch (Throwable) {
+        return null;
+    }
+}
+
+
+function alamia_notifications_fcm_send(array $payload): array
+{
+    $ids = $payload['customer_ids'] ?? [];
+    $title = trim((string) ($payload['title'] ?? ''));
+    $body = trim((string) ($payload['body'] ?? ''));
+    $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+    $campaignId = mb_substr(trim((string) ($payload['campaign_id'] ?? 'manual')), 0, 120) ?: 'manual';
+    $correlationId = trim((string) ($payload['correlation_id'] ?? ''));
+    if (!preg_match('/^[A-Za-z0-9._:-]{8,128}$/', $correlationId)) {
+        $correlationId = 'corr_' . bin2hex(random_bytes(8));
+    }
+    if (!is_array($ids) || count($ids) > 5000) throw new InvalidArgumentException('customer_ids يجب أن تكون قائمة لا تتجاوز 5000 عنصر');
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
+    if ($ids === [] || $title === '' || $body === '') throw new InvalidArgumentException('customer_ids والعنوان والنص مطلوبة');
+    if (mb_strlen($title) > 255 || mb_strlen($body) > 10000) throw new InvalidArgumentException('حجم عنوان أو نص الإشعار غير صالح');
+    alamia_fcm_approval($payload);
+
+    $eligibility = app(\Modules\NotificationCenter\app\Services\FcmEligibilityService::class);
+    $intake = app(\App\Services\FcmDeliveryIntakeService::class);
+    $results = app(\App\Services\FcmDeliveryResultService::class);
+    $deliveries = [];
+
+    foreach ($ids as $customerId) {
+        $user = \Illuminate\Support\Facades\DB::table('users')->where('id', $customerId)->first(['id', 'phone']);
+        if (!$user) {
+            $deliveries[] = $results->result($customerId, null, null, $correlationId, ['customer_not_found']);
+            continue;
+        }
+        $phone = trim((string) ($user->phone ?? ''));
+        if ($phone === '') {
+            $deliveries[] = $results->result($customerId, null, null, $correlationId, ['phone_missing']);
+            continue;
+        }
+
+        $state = $eligibility->evaluate($customerId, $phone);
+        if (($state['eligible'] ?? false) !== true) {
+            $deliveries[] = $results->result($customerId, null, null, $correlationId, (array) ($state['blockers'] ?? ['not_eligible']));
+            continue;
+        }
+        if ($eligibility->eligibleTokens($customerId, $phone) === []) {
+            $deliveries[] = $results->result($customerId, null, null, $correlationId, ['no_eligible_token']);
+            continue;
+        }
+
+        try {
+            $created = $intake->create($customerId, $phone, $campaignId, $title, $body, $data, $correlationId);
+        } catch (\Throwable $e) {
+            error_log('[alalamia-bridge] fcm intake failed customer=' . $customerId . ' class=' . get_class($e));
+            $deliveries[] = $results->result($customerId, null, null, $correlationId, ['intake_failed']);
+            continue;
+        }
+
+        if (($created['replayed'] ?? false) !== true) {
+            try {
+                \Modules\NotificationCenter\app\Jobs\DispatchDeliveryJob::dispatchSync((int) $created['delivery_id']);
+            } catch (\Throwable $e) {
+                error_log('[alalamia-bridge] fcm dispatch failed delivery=' . (int) $created['delivery_id'] . ' class=' . get_class($e));
+            }
+        }
+
+        $deliveries[] = $results->result(
+            $customerId,
+            (int) $created['message_id'],
+            (int) $created['delivery_id'],
+            $correlationId,
+            [],
+            (bool) ($created['replayed'] ?? false)
+        );
+    }
+
+    $dryRun = (bool) config('notification-center.dry_run', true);
+    $summary = \App\Services\FcmSendResultAggregator::aggregate($deliveries, $dryRun);
+    $first = $deliveries[0] ?? null;
+
+    return array_merge($summary, [
+        'source' => 'Laravel Notification Center',
+        'provider' => 'fcm_v1_http',
+        'deliveries' => $deliveries,
+        'correlation_id' => $correlationId,
+        'message_id' => $first['message_id'] ?? null,
+        'delivery_id' => $first['delivery_id'] ?? null,
+    ]);
 }
 
 function alamia_customer_notification_targets(array $payload): array
@@ -1234,17 +1483,67 @@ function alamia_customer_notification_targets(array $payload): array
     $ids = $payload['customer_ids'] ?? [];
     if (!is_array($ids) || count($ids) > 5000) throw new InvalidArgumentException('customer_ids يجب أن تكون قائمة لا تتجاوز 5000 عنصر');
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
-    $registry = app(\App\Services\UserFcmTokenRegistry::class);
-    $includeRegistry = (bool) config('notification-center.fcm_user_token_registry', false);
+    $eligibility = app(\Modules\NotificationCenter\app\Services\FcmEligibilityService::class);
     $targets = [];
+
     foreach ($ids as $customerId) {
-        $tokens = $registry->tokensForUser($customerId, $includeRegistry);
-        $targets[] = ['customer_id' => $customerId, 'token_count' => count($tokens), 'eligible' => count($tokens) > 0];
+        $user = \Illuminate\Support\Facades\DB::table('users')->where('id', $customerId)->first(['id', 'phone']);
+        if (!$user) {
+            $targets[] = [
+                'customer_id' => $customerId, 'token_count' => 0, 'eligible_token_count' => 0,
+                'eligible' => false, 'token_status' => 'missing', 'token_active_verified' => false,
+                'opt_out' => null, 'opt_out_status' => 'unknown', 'opt_out_source' => null,
+                'opt_out_changed_at' => null, 'token_states' => [], 'tokens' => [],
+                'blockers' => ['customer_not_found'],
+            ];
+            continue;
+        }
+        $phone = trim((string) ($user->phone ?? ''));
+        if ($phone === '') {
+            $targets[] = [
+                'customer_id' => $customerId, 'token_count' => 0, 'eligible_token_count' => 0,
+                'eligible' => false, 'token_status' => 'missing', 'token_active_verified' => false,
+                'opt_out' => null, 'opt_out_status' => 'unknown', 'opt_out_source' => null,
+                'opt_out_changed_at' => null, 'token_states' => [], 'tokens' => [],
+                'blockers' => ['phone_missing'],
+            ];
+            continue;
+        }
+
+        $state = $eligibility->evaluate($customerId, $phone);
+        $targets[] = [
+            'customer_id' => $customerId,
+            'token_count' => (int) ($state['token_count'] ?? 0),
+            'eligible_token_count' => (int) ($state['eligible_token_count'] ?? 0),
+            'eligible' => (bool) ($state['eligible'] ?? false),
+            'token_status' => (string) ($state['token_status'] ?? 'unknown'),
+            'token_active_verified' => (bool) ($state['token_active_verified'] ?? false),
+            'opt_out' => $state['opt_out_boolean'] ?? null,
+            'opt_out_status' => (string) ($state['opt_out']['status'] ?? 'unknown'),
+            'opt_out_source' => $state['opt_out']['source'] ?? null,
+            'opt_out_changed_at' => $state['opt_out']['changed_at'] ?? null,
+            'token_states' => (array) ($state['token_states'] ?? []),
+            'tokens' => (array) ($state['tokens'] ?? []),
+            'blockers' => (array) ($state['blockers'] ?? []),
+        ];
     }
-    $eligible = array_values(array_filter($targets, fn ($target) => $target['eligible']));
-    return ['targets' => $targets, 'customer_count' => count($ids), 'eligible_customer_count' => count($eligible),
-        'token_count' => array_sum(array_column($targets, 'token_count')), 'token_status' => 'registered_unverified',
-        'registry_enabled' => $includeRegistry, 'source' => 'Laravel UserFcmTokenRegistry read-only'];
+
+    $eligible = array_values(array_filter($targets, fn ($target) => ($target['eligible'] ?? false) === true));
+    $statuses = array_column($targets, 'token_status');
+    $aggregateStatus = in_array('active', $statuses, true) ? 'active'
+        : (in_array('verified', $statuses, true) ? 'verified'
+        : (in_array('registered_unverified', $statuses, true) ? 'registered_unverified'
+        : (in_array('unverified', $statuses, true) ? 'unverified'
+        : (in_array('missing', $statuses, true) ? 'missing' : 'unknown'))));
+
+    return [
+        'targets' => $targets, 'customer_count' => count($ids), 'eligible_customer_count' => count($eligible),
+        'token_count' => array_sum(array_column($targets, 'token_count')),
+        'token_status' => $aggregateStatus,
+        'registry_enabled' => (bool) config('notification-center.fcm_user_token_registry', false),
+        'require_verified_token' => (bool) config('notification-center.fcm_require_verified_token', true),
+        'source' => 'Laravel FcmEligibilityService read-only',
+    ];
 }
 
 function alamia_test_action(string $action, array $payload): array
@@ -1268,6 +1567,7 @@ function alamia_test_action(string $action, array $payload): array
             ['customer_key' => 'user:1', 'customer_id' => 1, 'contact_id' => null, 'external_type' => 'user', 'external_id' => 1, 'name' => 'عميل VIP تجريبي', 'phone' => '+967501234567', 'email' => null, 'is_guest' => false, 'source' => 'store_user', 'orders_count' => 3, 'total_spent' => 350, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 116.67, 'product_ids' => [101, 102], 'product_names' => ['منتج اختبار'], 'category_ids' => [5], 'abandoned_cart_count' => 0, 'last_cart_at' => null, 'last_activity_at' => gmdate('c'), 'registered_at' => gmdate('c'), 'identity_sources' => ['user'], 'channels' => ['firebase' => true, 'whatsapp' => true, 'sms' => true], 'exclusions' => [], 'opt_out' => ['status' => 'unknown', 'source' => null, 'changed_at' => null]],
             ['customer_key' => 'guest:+967777000111', 'customer_id' => null, 'contact_id' => null, 'external_type' => 'guest', 'external_id' => null, 'name' => 'ضيف تجريبي', 'phone' => '+967777000111', 'email' => null, 'is_guest' => true, 'source' => 'store_guest_order', 'orders_count' => 1, 'total_spent' => 80, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 80, 'product_ids' => [101], 'product_names' => ['منتج اختبار'], 'category_ids' => [5], 'abandoned_cart_count' => 0, 'last_cart_at' => null, 'last_activity_at' => gmdate('c'), 'registered_at' => null, 'identity_sources' => ['guest_order'], 'channels' => ['firebase' => false, 'whatsapp' => true, 'sms' => true], 'exclusions' => ['firebase' => 'guest_not_fcm'], 'opt_out' => ['status' => 'unknown', 'source' => null, 'changed_at' => null]]
         ], 'summary' => ['total' => 2, 'registered' => 1, 'guests' => 1, 'duplicates' => 0, 'invalid_phones' => 0, 'per_channel' => ['firebase' => 1, 'whatsapp' => 2, 'sms' => 2], 'excluded' => ['guest_not_fcm' => 1]], 'source' => 'fixture:test-mode', 'generated_at' => gmdate('c')],
+        'crm.reminders.query' => ['items' => [], 'total' => 0, 'source' => 'fixture:test-mode'],
         'orders.status' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
         'orders.get' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
         'products.update' => ['updated' => true, 'product' => ['id' => (int) ($payload['id'] ?? 1), 'name' => 'منتج محدث'], 'changed' => array_keys(is_array($payload['fields'] ?? null) ? $payload['fields'] : [])],
