@@ -2952,13 +2952,13 @@ function aiProviderStatus(provider, statusById, lastTestById) {
 
 function aiProviderRows(providers, statusById, lastTestById) {
   return providers.map((provider) => `<tr>
-    <td><strong>${esc(provider.name)}</strong><div class="small muted">${esc(provider.type === 'ollama' ? 'Ollama محلي' : 'متوافق مع OpenAI')}</div></td>
-    <td class="small" dir="ltr">${esc(provider.baseUrl || '—')}</td>
-    <td class="small" dir="ltr">${esc(provider.model || '—')}</td>
-    <td>${provider.priority}</td>
-    <td>${provider.enabled ? '<span class="badge active">مفعّل</span>' : '<span class="badge inactive">متوقف</span>'}</td>
-    <td>${aiProviderStatus(provider, statusById, lastTestById)}</td>
-    <td><div class="actions"><button class="btn sm" data-test-ai="${provider.id}">اختبار</button><button class="btn sm" data-ai-models="${provider.id}">النماذج</button><button class="btn sm" data-edit-ai="${provider.id}">تعديل</button><button class="btn sm" data-toggle-ai="${provider.id}" data-enabled="${provider.enabled ? 'false' : 'true'}">${provider.enabled ? 'إيقاف' : 'تفعيل'}</button><button class="btn sm danger" data-del-ai="${provider.id}">حذف</button></div></td>
+    <td data-label="المزود"><strong>${esc(provider.name)}</strong><div class="small muted">${esc(provider.type === 'ollama' ? 'Ollama محلي' : 'متوافق مع OpenAI')}</div></td>
+    <td data-label="Base URL" class="small" dir="ltr">${esc(provider.baseUrl || '—')}</td>
+    <td data-label="النموذج" class="small" dir="ltr">${esc(provider.model || '—')}</td>
+    <td data-label="الأولوية">${provider.priority}</td>
+    <td data-label="التفعيل">${provider.enabled ? '<span class="badge active">مفعّل</span>' : '<span class="badge inactive">متوقف</span>'}</td>
+    <td data-label="الاتصال">${aiProviderStatus(provider, statusById, lastTestById)}</td>
+    <td data-label="إجراءات"><div class="actions"><button class="btn sm" data-test-ai="${provider.id}">اختبار</button><button class="btn sm" data-ai-models="${provider.id}">النماذج</button><button class="btn sm" data-edit-ai="${provider.id}">تعديل</button><button class="btn sm" data-toggle-ai="${provider.id}" data-enabled="${provider.enabled ? 'false' : 'true'}">${provider.enabled ? 'إيقاف' : 'تفعيل'}</button><button class="btn sm danger" data-del-ai="${provider.id}">حذف</button></div></td>
   </tr>`).join('');
 }
 
@@ -3085,9 +3085,8 @@ async function renderAI() {
   const lastTestById = tests.providerStatus || {};
   const ollama = aiStatus.ollama;
   const tab = S.aiTab || 'providers';
-  const tabs = AI_TABS.map(([key, label]) => `<button type="button" data-ai-tab="${key}" class="${tab === key ? 'active' : ''}">${label}</button>`).join('');
+  const tabs = AI_TABS.map(([key, label]) => `<button type="button" role="tab" id="ai-tab-${key}" data-ai-tab="${key}" aria-selected="${tab === key}" aria-controls="ai-tab-panel" tabindex="${tab === key ? 0 : -1}" class="${tab === key ? 'active' : ''}">${label}</button>`).join('');
   const primaryProvider = providerItems.find((provider) => provider.enabled && String(provider.id) === String(ai.provider)) || null;
-  const ollamaLine = ollama ? `${esc(ollama.model || 'بدون نموذج')} — ${ollama.ok && ollama.hasModel ? 'جاهز' : `غير جاهز: ${esc(ollama.error || '')}`}` : 'لا يوجد مزود Ollama مُعد';
   let body = '';
   if (tab === 'providers') {
     body = `<div class="card inner"><div class="toolbar"><div><h3>المزودات المسجلة</h3><div class="small muted">الحالة الفعلية من فحص حي لعنوان المزود والنموذج المحدد.</div></div><button class="btn primary" id="add-provider">إضافة مزود</button></div>
@@ -3113,16 +3112,38 @@ async function renderAI() {
   } else if (tab === 'log') {
     body = aiLogHtml(tests, monitoring);
   }
+  const latestTest = (tests.items || [])[0] || null;
+  const statusTiles = [
+    { label: 'المزود الأساسي', value: primaryProvider ? primaryProvider.name : 'تلقائي حسب الأولوية', hint: primaryProvider ? (primaryProvider.type === 'ollama' ? 'Ollama محلي' : 'متوافق مع OpenAI') : 'لم يُحدد مزود أساسي بعد', state: primaryProvider ? 'ok' : 'warn' },
+    { label: 'النموذج النشط', value: ollama?.model || primaryProvider?.model || 'غير محدد', hint: ollama ? (ollama.hasModel === false ? 'غير مثبت على المزود' : 'مثبت على المزود') : 'لا يوجد مزود Ollama مُعد', state: ollama ? (ollama.hasModel === false ? 'warn' : 'ok') : 'off', ltr: true },
+    { label: 'حالة الاتصال', value: ollama?.ok ? 'متصل' : 'غير متاح', hint: ollama?.ok ? 'استجاب المزود للنموذج المحدد' : (ollama?.error || 'لم يُفحص الاتصال بعد'), state: ollama?.ok ? 'ok' : 'off' },
+    { label: 'آخر اختبار', value: latestTest ? (latestTest.ok ? 'ناجح' : 'فاشل') : 'لم يُختبر', hint: latestTest ? `${fmt(latestTest.at)}${latestTest.latencyMs ? ` · ${latestTest.latencyMs}ms` : ''}` : 'شغّل الاختبار من تبويب الاتصال والاختبار', state: latestTest ? (latestTest.ok ? 'ok' : 'off') : 'warn' }
+  ];
+  const tiles = statusTiles.map((tile) => `<div class="ai-tile ${tile.state}"><span class="ai-tile-label">${esc(tile.label)}</span><span class="ai-tile-value" ${tile.ltr ? 'dir="ltr"' : ''}>${esc(tile.value)}</span><span class="small muted" ${tile.ltr ? 'dir="auto"' : ''}>${esc(tile.hint)}</span></div>`).join('');
+  const disabledBanner = ai.enabled ? '' : '<div class="note danger ai-banner">تحليل الذكاء معطّل من إعدادات الأداء: يُستخدم محلل الأوامر المحلي ولا تُرسل بيانات إلى أي مزود.</div>';
   $('#content').innerHTML = `<div class="ai-shell">
     <div class="card ai-summary">
       <div class="ai-summary-head"><div><h3>حالة الذكاء الاصطناعي</h3><div class="small muted">النموذج المحلي هو الخيار المفضل. لا تُفعّل خدمات مدفوعة تلقائيًا.</div></div>
-        <div class="actions"><span class="status-pill ${ai.enabled ? 'ok' : 'off'}">${ai.enabled ? 'مفعّل' : 'معطّل'}</span><span class="status-pill ${ollama?.ok && ollama?.hasModel ? 'ok' : 'warn'}">Ollama: ${ollama?.ok && ollama?.hasModel ? 'جاهز' : 'غير جاهز'}</span><span class="status-pill ${primaryProvider ? 'ok' : 'warn'}">الأساسي: ${esc(primaryProvider?.name || 'تلقائي')}</span><button class="btn sm primary" id="new-prompt">إصدار تعليمات جديد</button></div></div>
-      <div class="small muted" style="margin-top:8px">النموذج المحلي: <strong>${ollamaLine}</strong></div>
+        <div class="actions"><span class="status-pill ${ai.enabled ? 'ok' : 'off'}">${ai.enabled ? 'مفعّل' : 'معطّل'}</span><span class="status-pill ${ollama?.ok && ollama?.hasModel ? 'ok' : 'warn'}">Ollama: ${ollama?.ok && ollama?.hasModel ? 'جاهز' : 'غير جاهز'}</span><button class="btn sm primary" id="new-prompt">إصدار تعليمات جديد</button></div></div>
+      <div class="ai-tiles">${tiles}</div>
     </div>
-    <div class="tabs ai-tabs" role="tablist">${tabs}</div>
-    ${body}
+    <div class="tabs ai-tabs" role="tablist" aria-label="أقسام إعدادات الذكاء">${tabs}</div>
+    ${disabledBanner}
+    <div class="ai-panel" id="ai-tab-panel" role="tabpanel" aria-labelledby="ai-tab-${tab}" tabindex="0">${body}</div>
   </div>`;
-  $$('[data-ai-tab]').forEach((button) => { button.onclick = () => { S.aiTab = button.dataset.aiTab; renderAI().catch((error) => toast(error.message, 'error')); }; });
+  const tabButtons = $$('[data-ai-tab]');
+  tabButtons.forEach((button, index) => {
+    const open = () => { S.aiTab = button.dataset.aiTab; renderAI().catch((error) => toast(error.message, 'error')); };
+    button.onclick = open;
+    button.onkeydown = (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const step = event.key === 'Home' ? 0 : event.key === 'End' ? tabButtons.length - 1 : null;
+      const next = step === null ? (index + (event.key === 'ArrowLeft' ? 1 : -1) + tabButtons.length) % tabButtons.length : step;
+      S.aiTab = tabButtons[next].dataset.aiTab;
+      renderAI().catch((error) => toast(error.message, 'error')).then(() => $$('[data-ai-tab]')[next]?.focus());
+    };
+  });
   const addProvider = $('#add-provider');
   if (addProvider) addProvider.onclick = () => providerModal();
   $$('[data-edit-ai]').forEach((btn) => { btn.onclick = () => providerModal(providerItems.find((p) => p.id === Number(btn.dataset.editAi))); });

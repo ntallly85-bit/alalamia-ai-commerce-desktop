@@ -87,7 +87,7 @@ function dashboard() {
     setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
     confirm() { return true; }, console
   });
-  vm.runInContext(`${source}\nglobalThis.ui = { S, isAdmin, esc, adminDialogueHistory, adminDialogueMessage, draftPlanHtml, customerDiagnosticsHtml, loadCustomerDiagnostics, adminChatRequest, renderCommandCenter, renderAI, renderConversations, navigate, openWhatsappWebManually, environmentBarHtml, executionPanelHtml, taskFilterMatch, aiProviderRows, aiModelsHtml, aiPriorityHtml, aiContextHtml, setApi(fn) { api = fn; } };`, context);
+  vm.runInContext(`${source}\nglobalThis.ui = { S, isAdmin, esc, adminDialogueHistory, adminDialogueMessage, draftPlanHtml, customerDiagnosticsHtml, loadCustomerDiagnostics, adminChatRequest, renderCommandCenter, renderAI, renderConversations, navigate, openWhatsappWebManually, environmentBarHtml, environmentDetailsBlock, adminEmptyStateHtml, executionPanelHtml, taskFilterMatch, aiProviderRows, aiModelsHtml, aiPriorityHtml, aiContextHtml, setApi(fn) { api = fn; } };`, context);
   return { ui: context.ui, nodes, all, window: context.window };
 }
 
@@ -489,4 +489,56 @@ test('AI models, priority and context views expose only real values and explicit
   assert.match(priority, /أساسي/);
   assert.match(priority, /انتهت المهلة/);
   assert.match(priority, /لا يُستخدم مزود متوقف كبديل/);
+});
+
+test('environment chips follow intent order and only non-SSH details fold', () => {
+  const { ui } = dashboard();
+  const environments = [
+    { id: 'termux', name: 'Termux', available: false, connected: false, reason: 'لا يوجد عامل', items: [], capabilities: [] },
+    { id: 'android', name: 'هاتف Android', available: false, connected: false, reason: 'لا يوجد جهاز', items: [], capabilities: [] },
+    { id: 'desktop', name: 'سطح المكتب', available: true, connected: true, items: [{ id: 'desktop', name: 'خدمات سطح المكتب', connected: true }], capabilities: [] },
+    { id: 'windows', name: 'Windows CMD', available: false, connected: false, reason: 'لا يوجد عامل', items: [], capabilities: [] },
+    { id: 'ssh', name: 'SSH', available: false, connected: false, reason: 'لا توجد اتصالات', items: [], capabilities: [] },
+    { id: 'store', name: 'جسر المتجر', available: false, connected: false, reason: 'غير مهيأ', items: [], capabilities: [] },
+    { id: 'ai', name: 'مزود الذكاء', available: true, connected: null, items: [], capabilities: [] }
+  ];
+  const order = [...ui.environmentBarHtml(environments, 'auto', {}).matchAll(/data-env="([a-z]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(order, ['auto', 'ssh', 'ai', 'termux', 'windows', 'desktop', 'android', 'store']);
+  assert.match(ui.environmentBarHtml(environments, 'desktop', {}), /<details class="env-details-fold">/);
+  assert.doesNotMatch(ui.environmentBarHtml(environments, 'ssh', {}), /env-details-fold/, 'SSH keeps its manager expanded');
+});
+
+test('admin empty state offers examples that only fill the composer', () => {
+  const { ui } = dashboard();
+  const html = ui.adminEmptyStateHtml();
+  assert.match(html, /data-suggestion="افحص مشروع Desktop في Termux"/);
+  assert.match(html, /لا تنفّذ شيئًا/);
+  assert.doesNotMatch(html, /data-approve-command|data-run-command/, 'examples never trigger execution');
+});
+
+test('AI page renders a real status strip and accessible tabs', async () => {
+  const { ui, nodes } = dashboard();
+  ui.S.user = { id: 1, role: 'admin' };
+  ui.S.token = 'token';
+  ui.S.view = 'ai';
+  ui.S.aiTab = 'providers';
+  ui.setApi(async (route) => {
+    if (route === '/api/ai/providers') return { items: [{ id: 1, name: 'Ollama local', type: 'ollama', baseUrl: 'http://127.0.0.1:11434', model: 'qwen2.5:1.5b', enabled: true, priority: 1 }] };
+    if (route === '/api/ai/prompts') return { active: 1, versions: [{ version: 1, content: 'تعليمات', updatedAt: '2026-01-01T00:00:00Z' }] };
+    if (route === '/api/ai/persona') return { dialect: 'fusha', tone: 'professional', verbosity: 'concise', customerRules: '' };
+    if (route === '/api/ai/prompts/active') return { active: 1, content: 'تعليمات' };
+    if (route === '/api/ai/status') return { providers: [], ollama: { model: 'qwen2.5:1.5b', ok: false, hasModel: false, error: 'Ollama غير متاح' } };
+    if (route === '/api/ai/tests') return { items: [{ at: '2026-01-01T00:00:00Z', provider: 'Ollama local', ok: false, latencyMs: 42, error: 'Ollama غير متاح', steps: [] }], providerStatus: {} };
+    if (route === '/api/ai/settings') return { settings: { enabled: false, provider: 'auto' }, limits: {} };
+    return { items: [] };
+  });
+  await ui.renderAI();
+  const html = nodes.get('content').innerHTML;
+  assert.equal((html.match(/class="ai-tile /g) || []).length, 4, 'four real status tiles');
+  assert.match(html, /class="ai-tile warn"><span class="ai-tile-label">المزود الأساسي<\/span><span class="ai-tile-value" >تلقائي حسب الأولوية/);
+  assert.match(html, /role="tab"[^>]*aria-selected="true"/);
+  assert.match(html, /aria-controls="ai-tab-panel"/);
+  assert.match(html, /id="ai-tab-panel"/);
+  assert.match(html, /تحليل الذكاء معطّل/, 'disabled AI shows an explicit banner');
+  assert.match(html, /42ms/, 'last test latency is shown when recorded');
 });
