@@ -51,7 +51,9 @@ function getAgent(urlObj, address, family) {
   const key = agentKey(urlObj, address, family);
   if (agents.has(key)) return agents.get(key);
   const isHttps = urlObj.protocol === 'https:';
-  const options = { keepAlive: true, maxSockets: 4, maxFreeSockets: 2, timeout: 30000 };
+  // Bridge calls are intermittent. A pooled socket kept across network changes
+  // can look connected but never answer, producing a total request timeout.
+  const options = { keepAlive: false, maxSockets: 4, timeout: 30000 };
   if (!isHttps) options.family = family;
   const agent = isHttps ? new https.Agent(options) : new http.Agent(options);
   agents.set(key, agent);
@@ -193,8 +195,8 @@ async function postJson({ url, body, headers, timeoutMs = 20000, connectTimeoutM
       // A reset may occur after submission; FCM must not try another address.
       if (noRetries) break;
       // A refused/unreachable address is worth trying the next one (IPv6 -> IPv4 or vice versa).
-      // A TLS failure or timeout will repeat identically, so stop early.
-      if (!['tcp', 'dns'].includes(error.stage)) break;
+      // A timeout can be specific to one address family; a TLS failure will repeat identically.
+      if (!['tcp', 'dns', 'timeout'].includes(error.stage)) break;
     }
   }
   const primary = failures[0] || { stage: 'network', code: 'NETWORK_ERROR', hint: HINTS.NETWORK_ERROR };
