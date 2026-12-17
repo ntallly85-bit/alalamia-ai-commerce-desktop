@@ -63,7 +63,8 @@ async function fixture(t) {
     }),
     lowStock: async () => ({ products: [store.product], total: 1, source: 'fixture:Laravel inventory' }),
     listOffers: async () => ({ offers: [], source: 'fixture:Laravel offers' }),
-    customerNotificationTargets: async () => ({ targets: [], source: 'fixture:FCM' })
+    customerNotificationTargets: async () => ({ targets: [{ customer_id: 7, eligible: true, opt_out: false }], source: 'fixture:FCM' }),
+    sendFcmCampaign: async () => { throw new Error('live FCM is disabled in this fixture'); }
   };
   const fcmSender = { liveEnabled: false, mode: 'mock' };
   let commandSeq = 0;
@@ -140,6 +141,52 @@ test('phase 2: opt-out is excluded and never eligible', async (t) => {
   assert.equal(created.plan.audience.excluded.opted_out, 1);
   assert.deepEqual(created.plan.audience.eligible.map((item) => item.customerKey), ['user:7']);
   assert.ok(!created.plan.audience.eligible.some((item) => item.customerKey === 'user:8'));
+});
+
+test('phase 2/3: WhatsApp marketing requires an approved template and executes through the campaign system', async (t) => {
+  const f = await fixture(t);
+  f.channels.createChannel({ name: 'WhatsApp Business', type: 'whatsapp_cloud', status: 'active', config: { phoneNumberId: 'pn-1', accessToken: 'test-token', allowFreeText: false } });
+  const template = f.templates.save({ templateKey: 'promo_ar', name: 'عرض واتساب', channel: 'whatsapp', body: 'مرحبًا {{name}}، لدينا عرض مؤكد من العالمية.' }, f.employeeId);
+  const created = await f.engine.createPlan({
+    text: 'جهز حملة تسويق واتساب للعملاء المسجلين لزيادة المبيعات على منتج عطر',
+    sessionId: 'wa1', employeeId: f.employeeId,
+    overrides: { channel: 'whatsapp', templateId: template.id, mode: 'dry_run' }
+  });
+  assert.equal(created.plan.channel.code, 'whatsapp');
+  assert.equal(created.plan.state, 'ready_for_review');
+  assert.equal(created.plan.audience.eligibleCount, 1);
+  assert.equal(created.plan.content.template.id, template.id);
+  assert.equal(created.plan.content.content.templateName, 'promo_ar');
+
+  const withoutTemplate = await f.engine.createPlan({
+    text: 'جهز حملة تسويق واتساب للعملاء المسجلين لزيادة المبيعات على منتج عطر',
+    sessionId: 'wa2', employeeId: f.employeeId,
+    overrides: { channel: 'whatsapp', mode: 'dry_run' }
+  });
+  assert.equal(withoutTemplate.plan.state, 'needs_clarification');
+  assert.ok(withoutTemplate.plan.missing.includes('preflight:whatsapp_template_required'));
+
+  f.engine.submit(created.plan.id, f.employeeId);
+  f.engine.approvePlan(created.plan.id, f.employeeId);
+  f.engine.approveContent(created.plan.id, f.employeeId);
+  const executed = await f.engine.execute(created.plan.id, f.employeeId);
+  assert.equal(executed.result.mode, 'dry_run');
+  assert.equal(executed.result.sendAttempted, false);
+  assert.equal(executed.task.channel, 'whatsapp');
+});
+
+test('phase 2/3: Firebase dry-run uses title and body without sending', async (t) => {
+  const f = await fixture(t);
+  const created = await f.engine.createPlan({
+    text: 'جهز حملة تسويق FCM للعملاء المسجلين لزيادة المبيعات على منتج عطر',
+    sessionId: 'fb1', employeeId: f.employeeId,
+    overrides: { channel: 'firebase', mode: 'dry_run' }
+  });
+  assert.equal(created.plan.channel.code, 'firebase');
+  assert.equal(created.plan.state, 'ready_for_review');
+  assert.ok(created.plan.content.content.title);
+  assert.ok(created.plan.content.content.body);
+  assert.equal(created.plan.content.sendAttempted, false);
 });
 
 test('phase 2/3: content uses only real product price and stock; fake numbers are rejected', async (t) => {
