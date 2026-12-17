@@ -60,7 +60,7 @@ function dashboard() {
     FormData: class { constructor(form) { this.data = form.formData || {}; } entries() { return Object.entries(this.data); } },
     confirm: () => true, console
   });
-  vm.runInContext(`${source}\nglobalThis.ui = { S, fcmPlanHtml, fcmPlansHtml, fcmPlanRequest, confirmFcmLive, scheduleFcmPlan, renderCommandCenter, setApi(fn) { api = fn; } };`, context);
+  vm.runInContext(`${source}\nglobalThis.ui = { S, fcmPlanHtml, fcmPlansHtml, fcmPlanRequest, confirmFcmLive, scheduleFcmPlan, renderCommandCenter, renderCampaigns, setApi(fn) { api = fn; } };`, context);
   const ui = context.ui;
   ui.S.user = { id: 1, role: 'admin' }; ui.S.token = 'fixture-token'; ui.S.view = 'command-center';
   const plan = { id: 5, title: 'عرض <خاص>', body: 'خصم & تفاصيل', customerCount: 2, tokenCount: 3, audience: { segment: 'custom', customerIds: [7, 9] }, status: 'approved', approvalStatus: 'approved', approvedBy: 1, approvedAt: '2026-12-16T12:00:00Z', providerMode: 'mock' };
@@ -244,6 +244,31 @@ test('approval and queue-simulation buttons each perform only their own action',
   await fixture.all.find((node) => node.dataset.fcmSimulate === '5').onclick();
   assert.equal(posts(fixture).length, 2);
   assert.equal(posts(fixture)[1].route, '/api/notifications/fcm/plans/5/queue-simulation');
+  assert.doesNotMatch(posts(fixture).map((call) => call.route).join(' '), /confirm-live|\/send|schedule/);
+});
+
+test('campaigns view previews the real store audience and creates a plan without sending', async () => {
+  const fixture = dashboard();
+  fixture.ui.S.view = 'campaigns';
+  fixture.setApi((route) => {
+    if (route === '/api/notifications/fcm/plans') return [];
+    if (route === '/api/notifications/fcm/preview') return { audience: { customerCount: 12, eligibleCustomerCount: 10, tokenCount: 14, tokenStatus: 'active', source: 'store orders' } };
+    if (route === '/api/notifications/fcm/plan') return { id: 8 };
+    return fixture.response(route);
+  });
+  await fixture.ui.renderCampaigns();
+  assert.ok(fixture.nodes.has('campaign-title'));
+  assert.ok(fixture.nodes.has('campaign-preview'));
+  fixture.nodes.get('campaign-title').value = 'عرض';
+  fixture.nodes.get('campaign-body').value = 'نص';
+  await fixture.nodes.get('campaign-preview').onclick();
+  const previewHtml = fixture.nodes.get('campaign-preview-result').innerHTML;
+  assert.match(previewHtml, /12/);
+  assert.match(previewHtml, /14/);
+  await fixture.nodes.get('campaign-plan').onclick();
+  const created = posts(fixture).find((call) => call.route === '/api/notifications/fcm/plan');
+  assert.ok(created);
+  assert.equal(created.body.preview.audience.customerCount, 12);
   assert.doesNotMatch(posts(fixture).map((call) => call.route).join(' '), /confirm-live|\/send|schedule/);
 });
 
