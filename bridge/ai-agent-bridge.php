@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Alalamia AI Commerce System - Laravel Bridge
- * Version: 1.0.3  |  API: v1
+ * Version: 1.0.4  |  API: v1
  *
  * Standalone single-file bridge. It bootstraps the existing Laravel application
  * read-only and reuses the store's real services. It does not modify Laravel
@@ -21,7 +21,7 @@ declare(strict_types=1);
  *   ALAMIA_BRIDGE_ALLOW_HTTP   "1" only for local testing over plain HTTP
  */
 
-const ALAMIA_BRIDGE_VERSION = '1.0.3';
+const ALAMIA_BRIDGE_VERSION = '1.0.4';
 const ALAMIA_API_VERSION = 'v1';
 const ALAMIA_MAX_BODY = 1048576;
 const ALAMIA_CLOCK_SKEW = 300;
@@ -352,22 +352,67 @@ alamia_json(200, $response);
 /* Audience rule compatibility                                               */
 /* ------------------------------------------------------------------------- */
 
-function alamia_audience_query(array $payload): array
+function alamia_audience_normalize(array $data, array $payload): array
 {
-    $filters = is_array($payload['filters'] ?? null) ? $payload['filters'] : [];
-    $rules = $filters['rules'] ?? null;
-    if ($rules === null) {
-        return app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
+    $recipients = is_array($data['recipients'] ?? null) ? array_values(array_filter($data['recipients'], 'is_array')) : [];
+    $summary = is_array($data['summary'] ?? null) ? $data['summary'] : [];
+    $pagination = is_array($data['pagination'] ?? null) ? $data['pagination'] : [];
+    $limit = min(5000, max(1, (int) ($payload['limit'] ?? 1000)));
+    $page = max(1, (int) ($payload['page'] ?? $pagination['page'] ?? 1));
+    $pageSize = min(5000, max(1, (int) ($payload['page_size'] ?? $pagination['pageSize'] ?? $limit)));
+    $hasPagination = isset($pagination['total']) && is_numeric($pagination['total']);
+    $existingTotalMatching = isset($summary['total_matching']) && is_numeric($summary['total_matching'])
+        ? max(0, (int) $summary['total_matching'])
+        : null;
+    $total = $hasPagination
+        ? max(0, (int) $pagination['total'])
+        : ($existingTotalMatching ?? count($recipients));
+    if (! $hasPagination) {
+        $recipients = array_slice($recipients, ($page - 1) * $pageSize, $pageSize);
     }
+
+    $generatedAt = is_string($data['generated_at'] ?? null) && $data['generated_at'] !== '' ? $data['generated_at'] : gmdate('c');
+    $statuses = [];
+    foreach ($recipients as &$recipient) {
+        $provenance = is_array($recipient['provenance'] ?? null) ? $recipient['provenance'] : [];
+        if (! isset($provenance['source_system'])) $provenance['source_system'] = 'Laravel';
+        if (! isset($provenance['source_record_id'])) $provenance['source_record_id'] = (string) ($recipient['customer_key'] ?? '');
+        if (! isset($provenance['source_reference'])) {
+            $provenance['source_reference'] = ($recipient['is_guest'] ?? true) === true
+                ? 'orders.guest_shipping_address'
+                : 'users/' . (string) ($recipient['customer_id'] ?? '');
+        }
+        if (! isset($provenance['fetched_at'])) $provenance['fetched_at'] = $generatedAt;
+        if (! isset($provenance['verified_at'])) $provenance['verified_at'] = $generatedAt;
+        if (! isset($provenance['data_status'])) $provenance['data_status'] = 'verified';
+        $recipient['provenance'] = $provenance;
+        $status = (string) $provenance['data_status'];
+        $statuses[$status] = ($statuses[$status] ?? 0) + 1;
+    }
+    unset($recipient);
+
+    $summary['total_matching'] = $existingTotalMatching ?? ($hasPagination ? $total : max($total, count($recipients) + (($page - 1) * $pageSize)));
+    $summary['dataStatus'] = $statuses;
+    $data['recipients'] = $recipients;
+    $data['summary'] = $summary;
+    $data['pagination'] = [
+        'page' => $page,
+        'pageSize' => $pageSize,
+        'total' => $hasPagination ? $total : $summary['total_matching'],
+        'pages' => ($hasPagination ? $total : $summary['total_matching']) === 0 ? 0 : (int) ceil(($hasPagination ? $total : $summary['total_matching']) / $pageSize),
+    ];
+    if (! isset($data['source']) || ! is_string($data['source']) || $data['source'] === '') {
+        $data['source'] = 'Laravel users/orders/order_details/products/carts/ncp_contacts';
+    }
+    $data['generated_at'] = $generatedAt;
+    return $data;
+}
+
+function alamia_audience_normalize_rules(mixed $rules): array
+{
     if (!is_array($rules) || (isset($rules['conditions']) && !is_array($rules['conditions']))) {
         throw new InvalidArgumentException('قواعد الجمهور غير صالحة');
     }
-
-    $conditions = $rules['conditions'] ?? [];
-    if ($conditions === []) {
-        return app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
-    }
-
     $allowedFields = [
         'orders_count', 'orders', 'total_spent', 'spent', 'avg_order_value',
         'last_order_at', 'first_order_at', 'last_activity_at', 'last_cart_at',
@@ -381,7 +426,7 @@ function alamia_audience_query(array $payload): array
         'is_true', 'is_false',
     ];
     $normalized = [];
-    foreach ($conditions as $condition) {
+    foreach ($rules['conditions'] ?? [] as $condition) {
         if (!is_array($condition)) {
             throw new InvalidArgumentException('شرط جمهور غير صالح');
         }
@@ -393,19 +438,17 @@ function alamia_audience_query(array $payload): array
         if (!in_array($operator, $allowedOperators, true)) {
             throw new InvalidArgumentException('عملية شرط الجمهور غير مدعومة');
         }
-        $normalized[] = [
-            'field' => $field,
-            'operator' => $operator,
-            'value' => $condition['value'] ?? null,
-        ];
+        $normalized[] = ['field' => $field, 'operator' => $operator, 'value' => $condition['value'] ?? null];
     }
+    return [$normalized, strtoupper(trim((string) ($rules['operator'] ?? 'AND'))) === 'OR' ? 'OR' : 'AND'];
+}
 
-    $join = strtoupper(trim((string) ($rules['operator'] ?? 'AND'))) === 'OR' ? 'OR' : 'AND';
-    $data = app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
+function alamia_audience_apply_rules(array $data, array $conditions, string $join): array
+{
     $recipients = is_array($data['recipients'] ?? null) ? $data['recipients'] : [];
     $filtered = [];
     foreach ($recipients as $recipient) {
-        if (is_array($recipient) && alamia_audience_rules_match($recipient, $normalized, $join)) {
+        if (is_array($recipient) && alamia_audience_rules_match($recipient, $conditions, $join)) {
             $filtered[] = $recipient;
         }
     }
@@ -441,9 +484,23 @@ function alamia_audience_query(array $payload): array
     $summary['rule_candidate_count'] = count($recipients);
     $summary['rules_applied_server_side'] = true;
     $data['summary'] = $summary;
-    $data['filters'] = $filters;
     $data['recipients'] = $filtered;
     return $data;
+}
+
+function alamia_audience_query(array $payload): array
+{
+    $filters = is_array($payload['filters'] ?? null) ? $payload['filters'] : [];
+    $rules = $filters['rules'] ?? null;
+    $data = app(\Modules\NotificationCenter\app\Services\StoreAudienceQueryService::class)->query($payload);
+    if ($rules !== null) {
+        [$conditions, $join] = alamia_audience_normalize_rules($rules);
+        if ($conditions !== []) {
+            $data = alamia_audience_apply_rules($data, $conditions, $join);
+        }
+        $data['filters'] = $filters;
+    }
+    return alamia_audience_normalize($data, $payload);
 }
 
 function alamia_audience_rules_match(array $row, array $conditions, string $join): bool
@@ -563,7 +620,18 @@ function alamia_dispatch(string $action, array $payload): array
     global $alamia_test_mode;
 
     if ($alamia_test_mode) {
-        return alamia_test_action($action, $payload);
+        $data = alamia_test_action($action, $payload);
+        if ($action !== 'crm.audience.query') {
+            return $data;
+        }
+        $rules = $payload['filters']['rules'] ?? null;
+        if ($rules !== null) {
+            [$conditions, $join] = alamia_audience_normalize_rules($rules);
+            if ($conditions !== []) {
+                $data = alamia_audience_apply_rules($data, $conditions, $join);
+            }
+        }
+        return alamia_audience_normalize($data, $payload);
     }
 
     switch ($action) {

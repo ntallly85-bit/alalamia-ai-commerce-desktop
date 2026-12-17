@@ -95,6 +95,29 @@ test('PHP bridge enforces HMAC, replay protection and idempotency', { skip: !php
   assert.equal(audience.json.data.recipients.length, 2);
   assert.equal(audience.json.data.summary.guests, 1);
   assert.equal(audience.json.data.recipients[0].channels.whatsapp, true);
+  assert.equal(audience.json.data.pagination.total, 2);
+  assert.equal(audience.json.data.pagination.page, 1);
+  assert.equal(audience.json.data.recipients[0].provenance.data_status, 'verified');
+  assert.equal(audience.json.data.recipients[0].provenance.source_reference, 'users/1');
+  assert.equal(audience.json.data.recipients[1].provenance.source_reference, 'orders.guest_shipping_address');
+  assert.deepEqual(audience.json.data.summary.dataStatus, { verified: 2 });
+
+  const audiencePage = await request(port, 'crm.audience.query', { mode: 'all', page: 2, page_size: 1 });
+  assert.equal(audiencePage.status, 200);
+  assert.equal(audiencePage.json.data.recipients.length, 1);
+  assert.equal(audiencePage.json.data.recipients[0].customer_key, 'guest:+967777000111');
+  assert.equal(audiencePage.json.data.pagination.total, 2);
+  assert.equal(audiencePage.json.data.pagination.pages, 2);
+
+  const audienceRules = await request(port, 'crm.audience.query', {
+    mode: 'all',
+    filters: { rules: { operator: 'AND', conditions: [{ field: 'total_spent', operator: 'gte', value: 100 }] } }
+  });
+  assert.equal(audienceRules.status, 200);
+  assert.equal(audienceRules.json.data.recipients.length, 1);
+  assert.equal(audienceRules.json.data.recipients[0].customer_key, 'user:1');
+  assert.equal(audienceRules.json.data.summary.total_matching, 1);
+  assert.equal(audienceRules.json.data.recipients[0].provenance.data_status, 'verified');
 
   const orderStatus = await request(port, 'orders.status', { order_id: 10, phone: '0501234567' });
   assert.equal(orderStatus.status, 200);
