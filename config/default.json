@@ -32,7 +32,8 @@
       "registrationsPerHourPerIp": 20,
       "accessTokenMinutes": 60,
       "refreshTokenDays": 90,
-      "challengeSeconds": 60
+      "challengeSeconds": 60,
+      "keyRotationGraceMinutes": 10
     }
   },
   "store": {
