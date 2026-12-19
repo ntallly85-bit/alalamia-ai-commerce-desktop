@@ -14,7 +14,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const stamp = () => new Date().toISOString();
 const digits = (text) => normalizeDigits(String(text || ''));
 
-function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks } = {}) {
+function createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks, mcp, mcpSelector } = {}) {
   if (!commandCenter || !capabilities) throw new Error('Admin dialogue requires commandCenter and capabilities');
   const contexts = dialogueStore || createDialogueStore({ db });
   const chatTools = createAdminChatTools({ admin, scheduler, aiSettings });
@@ -99,6 +99,182 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
   function action(capability, params, text, more = {}) {
     return { capability, params, text, ...more };
   }
+
+  function mcpReady() {
+    return Boolean(mcp) && mcp.unavailable !== true && typeof mcp.callTool === 'function' && mcp.isClosed?.() !== true;
+  }
+  function parseToolBody(raw) {
+    try {
+      const text = raw?.content?.find?.((item) => item.type === 'text')?.text;
+      return text ? JSON.parse(text) : null;
+    } catch { return null; }
+  }
+  function formatMcpResult(data) {
+    if (!data || typeof data !== 'object') return 'تم التنفيذ دون بيانات إضافية.';
+    if (Array.isArray(data.products)) {
+      const sample = data.products.slice(0, 5).map((item) => {
+        const stock = item.stock ?? item.current_stock;
+        return `#${item.id ?? '—'} ${item.name ?? 'منتج'}${item.price !== undefined ? ` — ${item.price}` : ''}${stock !== undefined ? ` — مخزون ${stock}` : ''}`;
+      }).join('، ');
+      return `وجدت ${data.total ?? data.products.length} منتجًا${sample ? `: ${sample}` : ''}.${data.source ? ` المصدر: ${data.source}.` : ''}`;
+    }
+    if (Array.isArray(data.orders)) {
+      const sample = data.orders.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.status ?? ''}`.trim()).join('، ');
+      return `وجدت ${data.total ?? data.orders.length} طلبًا${data.days ? ` خلال ${data.days} يوم` : ''}${sample ? `: ${sample}` : ''}.${data.source ? ` المصدر: ${data.source}.` : ''}`;
+    }
+    if (Array.isArray(data.daily)) {
+      const totals = data.totals || {};
+      return `ملخص ${data.days ?? ''} يوم: ${totals.orders ?? '—'} طلبًا، الإيراد ${totals.revenue ?? '—'} ${data.currency || ''}.${data.source ? ` المصدر: ${data.source}.` : ''}`.replace(/\s+/g, ' ');
+    }
+    if (Array.isArray(data.devices)) {
+      const sample = data.devices.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.name ?? 'جهاز'} — ${item.connected ? 'متصل' : 'غير متصل'} (${item.presence ?? 'unknown'})`).join('، ');
+      return `الأجهزة: ${data.total ?? data.devices.length}${sample ? ` — ${sample}` : ' — لا توجد أجهزة مسجلة'}.`;
+    }
+    if (Array.isArray(data.candidates)) {
+      return `المرشحون: ${data.candidates.length}${data.source ? ` — المصدر: ${data.source}` : ''}. لم يُرسل شيء.`;
+    }
+    if (data.task) {
+      const task = data.task;
+      const label = task.name || task.title || task.serviceType || '';
+      return `المهمة #${task.id ?? '—'} ${label} — الحالة: ${task.status ?? '—'}${task.lastError ? ` — آخر خطأ: ${task.lastError}` : ''}${Array.isArray(data.runs) ? ` — سجل التشغيل: ${data.runs.length}` : ''}.`;
+    }
+    if (Array.isArray(data.sample) && Number.isInteger(data.total)) {
+      return `الجمهور: ${data.total} مطابقًا (مسجلون ${data.registered ?? '—'}، ضيوف ${data.guests ?? '—'}، مستبعدون ${data.excluded ?? '—'}). لم يُرسل شيء.`;
+    }
+    if (data.customer) {
+      return `العميل #${data.customer.id ?? '—'} ${data.customer.name ?? ''}${data.customer.phone ? ` — ${data.customer.phone}` : ''}.`;
+    }
+    if (data.order) {
+      return `الطلب #${data.order.id ?? '—'} — الحالة: ${data.order.status ?? '—'}.`;
+    }
+    if (data.product) {
+      const product = data.product;
+      return `المنتج #${product.id ?? '—'} ${product.name ?? ''}${product.price !== undefined ? ` — ${product.price}` : ''}${product.stock !== undefined ? ` — مخزون ${product.stock}` : ''}.`;
+    }
+    if (typeof data.report === 'string') return data.report;
+    if (Number.isInteger(data.count) && !Array.isArray(data.items)) {
+      return `تم تحديث ${data.count} سجلًا من مؤشرات العملاء.${data.source ? ` المصدر: ${data.source}.` : ''}`;
+    }
+    if (Array.isArray(data.items) && data.source === 'خدمة الجدولة') {
+      const sample = data.items.slice(0, 5).map((task) => `#${task.id ?? '—'} ${task.name ?? ''} (${task.status ?? '—'})`).join('، ');
+      return `المهام: ${data.total ?? data.items.length}${sample ? ` — ${sample}` : ' — لا توجد مهام'}.`;
+    }
+    if (Array.isArray(data.items) && data.source === 'مهام التسويق') {
+      const sample = data.items.slice(0, 5).map((task) => `#${task.id ?? '—'} ${task.serviceType ?? 'حملة'} (${task.status ?? '—'})`).join('، ');
+      return `الحملات: ${data.total ?? data.items.length}${sample ? ` — ${sample}` : ' — لا توجد حملات'}.`;
+    }
+    if (Array.isArray(data.items) && data.source === 'قوالب الرسائل') {
+      const sample = data.items.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.name ?? item.templateKey ?? 'قالب'} (${item.channel ?? '—'})`).join('، ');
+      return `القوالب: ${data.total ?? data.items.length}${sample ? ` — ${sample}` : ' — لا توجد قوالب'}.`;
+    }
+    if (Array.isArray(data.items) && (data.source === 'شرائح الجمهور' || data.source === 'مجموعات الجمهور')) {
+      const sample = data.items.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.name ?? '—'}`).join('، ');
+      return `${data.source}: ${data.total ?? data.items.length}${sample ? ` — ${sample}` : ''}.`;
+    }
+    if (Array.isArray(data.items)) {
+      const sample = data.items.slice(0, 5).map((item) => `#${item.id ?? '—'} ${item.name ?? item.phone ?? 'عميل'}`).join('، ');
+      return `وجدت ${data.total ?? data.items.length} نتيجة${sample ? `: ${sample}` : ''}.${data.source ? ` المصدر: ${data.source}.` : ''}`;
+    }
+    return data.summary || data.message || 'تم التنفيذ والتحقق من النتيجة.';
+  }
+  async function executeMcp(state, tool, args) {
+    const definition = mcp?.tools?.find?.((item) => item.name === tool) || null;
+    const title = definition?.title || tool;
+    const fingerprint = JSON.stringify([tool, args]);
+    if (state.lastMcp?.fingerprint === fingerprint && state.lastMcp.commandId && commandCenter?.get) {
+      const existing = commandCenter.get(state.lastMcp.commandId);
+      if (existing && !['cancelled', 'rejected'].includes(existing.status)) {
+        const detail = formatMcpResult(existing.result?.data);
+        const reply = `${state.lastMcp.prefix}\n${detail === 'تم التنفيذ دون بيانات إضافية.' ? replyFor(existing) : detail}`;
+        return { ...existing, reply, mcp: { tool, deduped: true } };
+      }
+    }
+    const prefix = `فهمت أنك تريد ${title}.\nاستخدمت أداة MCP ${tool} (قراءة فقط).`;
+    let raw;
+    try {
+      raw = await mcp.callTool(tool, args, { employeeId: Number(state.owner) });
+    } catch (error) {
+      logs?.warn?.('mcp', 'تعذر استدعاء أداة MCP من المحادثة', { tool, error: error.message });
+      return answer(state, `${prefix}\nتعذر الوصول إلى MCP: ${String(error.message || error).slice(0, 300)}. لم أنفذ أي إجراء.`, 'failed');
+    }
+    const body = parseToolBody(raw);
+    if (!body) return answer(state, `${prefix}\nتعذر قراءة نتيجة الأداة. لم أعتمد أي نتيجة.`, 'failed');
+    if (raw.isError || body.ok === false) {
+      const message = body.message || body.error || 'فشل تنفيذ الأداة';
+      const status = body.code === 'APPROVAL_REQUIRED' ? 'awaiting_approval' : 'failed';
+      return answer(state, `${prefix}\nتعذر التنفيذ: ${String(message).slice(0, 400)}.`, status, {
+        mcp: { tool, code: body.code || null, commandId: body.commandId || null }
+      });
+    }
+    state.pending = null;
+    state.slots = { ...state.slots, ...args };
+    if (body.commandId && commandCenter?.get) {
+      const command = commandCenter.get(body.commandId);
+      if (command) {
+        state.lastMcp = { fingerprint, commandId: command.id, prefix, tool };
+        const detail = formatMcpResult(command.result?.data);
+        const reply = `${prefix}\n${detail === 'تم التنفيذ دون بيانات إضافية.' ? replyFor(command) : detail}`;
+        return { ...command, reply, mcp: { tool, capability: body.capability, commandId: command.id } };
+      }
+    }
+    state.lastMcp = { fingerprint, commandId: null, prefix, tool };
+    const reply = `${prefix}\n${formatMcpResult(body.result)}`;
+    return answer(state, reply, 'completed_verified', {
+      state: 'completed_verified',
+      result: { message: reply, data: body.result ?? null, tool },
+      mcp: { tool, capability: body.capability || null }
+    });
+  }
+  async function continueMcp(state, text) {
+    const pending = state.pending;
+    const field = pending.missing?.[0];
+    const args = { ...pending.arguments };
+    if (field) {
+      const numeric = normalizeDigits(String(text || '')).match(/-?\d+(?:\.\d+)?/);
+      const definition = mcp?.tools?.find?.((item) => item.name === pending.tool);
+      const rule = definition?.inputSchema?.properties?.[field];
+      if (rule && (rule.type === 'integer' || rule.type === 'number') && numeric) args[field] = Number(numeric[0]);
+      else args[field] = String(text).trim();
+    }
+    const validated = mcpSelector.validate(pending.tool, args);
+    if (validated.status === 'unknown_tool') {
+      state.pending = null;
+      return answer(state, 'الأداة المطلوبة لم تعد مسجلة. لم أنفذ أي إجراء. أعد صياغة الطلب.');
+    }
+    if (validated.status !== 'ready') {
+      state.pending = { kind: 'mcp_action', tool: pending.tool, arguments: validated.arguments || args, missing: validated.missing || [field] };
+      return answer(state, validated.question || 'ما القيمة المطلوبة؟');
+    }
+    state.pending = null;
+    return executeMcp(state, validated.tool, validated.arguments);
+  }
+  function looksLikeToolRequest(text) {
+    const n = normalizeText(digits(text));
+    if (/(?:منتج|طلب|مبيعات|ايراد|ارباح|دخل|عميل|مخزون|سعر|كتالوج|احصائ|تقرير|ملخص|اداء|حمل|جمهور|جماه|قوالب|مناسب|تذكير|مهم|مهام|جهاز|اجهز|تسويق)/.test(n)) return true;
+    return /(?:ابحث|بحث|اعرض|عرض|كم|عدد|من هو|ما هو|اي|بعنا|بعت|حققنا)/.test(n)
+      && /(?:متجر|المنصه|اليوم|الاسبوع|الشهر)/.test(n);
+  }
+  async function tryMcp(state, text) {
+    if (!mcpSelector || !mcpReady() || !looksLikeToolRequest(text)) return null;
+    let selection;
+    try {
+      selection = await mcpSelector.select(text);
+    } catch (error) {
+      logs?.warn?.('mcp', 'فشل محدد أدوات MCP', { error: error.message });
+      return null;
+    }
+    if (selection.status === 'ready') return executeMcp(state, selection.tool, selection.arguments);
+    if (selection.status === 'needs_clarification') {
+      state.pending = { kind: 'mcp_action', tool: selection.tool, arguments: selection.arguments, missing: selection.missing };
+      return answer(state, selection.question);
+    }
+    if (selection.status === 'unknown_tool') {
+      logs?.warn?.('mcp', 'رفض أداة غير مسجلة من المحادثة', { tool: selection.tool });
+      state.pending = null;
+      return answer(state, 'اقترح النموذج أداة غير مسجلة، فرفضتها ولم أنفذ أي إجراء. أعد صياغة الطلب أو حدد ما تريد مراجعته.');
+    }
+    return null;
+  }
   function phone(text) { return digits(text).match(/\+?\d{6,15}(?!\d)/)?.[0] || null; }
   function body(text) {
     const quoted = String(text).match(/["“”']([^"“”']+)["“”']/);
@@ -169,7 +345,7 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
     return ['uptime', 'df -h', 'free -m', 'uname -a', 'whoami'].find((cmd) => raw.toLowerCase().includes(cmd)) || null;
   }
 
-  async function interpret(text) {
+  async function interpret(text, { model = true } = {}) {
     const raw = digits(text).trim();
     const n = normalizeText(raw);
     const period = extractPeriod(raw);
@@ -321,9 +497,9 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
       return action('store.sales.summary', period ? { days: period.days } : {}, raw, { requiresPeriod: true });
     }
     let understood = commandCenter.classify(raw);
-    if (['unsupported', 'needs_clarification'].includes(understood.type) && commandCenter.understand) {
-      const model = await commandCenter.understand(raw);
-      if (model.intent && !['unsupported', 'needs_clarification'].includes(model.intent)) understood = { ...understood, ...model, type: model.intent };
+    if (model && ['unsupported', 'needs_clarification'].includes(understood.type) && commandCenter.understand) {
+      const understoodByModel = await commandCenter.understand(raw);
+      if (understoodByModel.intent && !['unsupported', 'needs_clarification'].includes(understoodByModel.intent)) understood = { ...understood, ...understoodByModel, type: understoodByModel.intent };
     }
     if (COMMAND_ACTIONS.has(understood.type)) return action(`command:${understood.type}`, {}, raw, { title: understood.label });
     return { question: 'ما الذي تريد مراجعته تحديدًا: المبيعات أم المخزون أم خدمة العملاء؟' };
@@ -718,6 +894,8 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
             response = missing(validated) ? ask(state, validated) : await runAction(state, validated, execute, false);
           } catch (error) { response = answer(state, `${error.message}. لم يتم الإرسال.`); }
         }
+      } else if (state.pending?.kind === 'mcp_action') {
+        response = await continueMcp(state, text);
       } else if (state.pending?.kind === 'action') {
         let a;
         // A complete new action changes direction; a slot-only reply continues the pending action.
@@ -785,12 +963,15 @@ function createAdminDialogue({ db, commandCenter, capabilities, admin, store, me
         const clauses = splitRequests(text);
         if (clauses.length > 1) { state.goal = String(text); response = await draft(state, clauses); }
         else {
-          let a = await interpret(text);
+          let a = await interpret(text, { model: !mcpSelector });
           if (a.messageRequest) {
             state.pending = { kind: 'message_request', channel: messageChannel(text), conversationId: messageConversation(text), recipient: phone(text), text: body(text), original: a.text };
             response = answer(state, 'ما القناة المطلوبة، ومن المستلم تحديدًا، وما نص الرسالة؟ لن أرسل شيئًا قبل اكتمال البيانات والموافقة.');
-          } else if (!a.capability) response = a.unavailable || state.expired ? answer(state, `${state.expired ? 'انتهى السياق السابق. ' : ''}${a.question}`) : await chatTools.converse(state, a.question);
-          else {
+          } else if (!a.capability) {
+            const viaMcp = await tryMcp(state, text);
+            if (viaMcp) response = viaMcp;
+            else response = a.unavailable || state.expired ? answer(state, `${state.expired ? 'انتهى السياق السابق. ' : ''}${a.question}`) : await chatTools.converse(state, a.question);
+          } else {
             try {
               a = validate(state, await resolveProduct(state, a));
               state.goal = a.text;

@@ -2520,11 +2520,18 @@ function environmentBarHtml(environments, selected, dialogue, options = {}) {
       <span class="dot ${environmentDot(environment)}"></span><strong>${esc(environment.name)}</strong><span class="small">${esc(environmentSummaryLine(environment))}</span>
     </button>`;
   }).join('');
+  const blocked = list.filter((environment) => !environment.available);
   const head = options.head !== false;
   return `<section class="env-bar" aria-label="بيئة التنفيذ">
     ${head ? `<div class="toolbar"><div><h3>بيئة التنفيذ</h3><div class="small muted">«تلقائي» يحدد البيئة من نص الطلب. البيئات غير المتاحة لا تُرسل أوامر وهمية.</div></div>
       <div class="actions"><button type="button" class="btn sm" id="open-ssh-manager">إدارة SSH</button><button type="button" class="btn sm" id="resolve-environment">تحليل الطلب</button></div></div>`
-      : '<div class="toolbar"><div class="small muted">«تلقائي» يحدد البيئة من نص الطلب. البيئات غير المتاحة لا تُرسل أوامر وهمية.</div><div class="actions"><button type="button" class="btn sm" id="open-ssh-manager">إدارة SSH</button></div></div>'}
+      : `<div class="toolbar"><div class="small muted">«تلقائي» يحدد البيئة من نص الطلب. البيئات غير المتاحة لا تُرسل أوامر وهمية.</div>
+      <div class="actions">
+        <button type="button" class="btn sm" id="open-ssh-manager">إدارة SSH</button>
+        <button type="button" class="btn sm" data-open-view="android-devices">أجهزة Android</button>
+        <button type="button" class="btn sm" data-open-view="ai">إعدادات الذكاء</button>
+        <button type="button" class="btn sm" data-open-view="connection">الاتصال والجسر</button>
+      </div></div>`}
     <div class="env-chips">
       <button type="button" class="env-chip ${autoActive ? 'active' : ''}" data-env="auto" aria-pressed="${autoActive}"><span class="dot ok"></span><strong>تلقائي</strong><span class="small">حسب الطلب</span></button>
       ${chips}
@@ -2534,6 +2541,7 @@ function environmentBarHtml(environments, selected, dialogue, options = {}) {
       <span><i class="dot warn"></i>مسجل · غير متصل</span>
       <span><i class="dot off"></i>غير متاح</span>
     </div>
+    ${blocked.length ? `<ul class="ac-env-missing small muted" aria-label="بيئات غير متاحة وأسبابها">${blocked.map((environment) => `<li><strong>${esc(environment.name)}</strong>: ${esc(environment.reason || 'غير متاح')}</li>`).join('')}</ul>` : ''}
     <div id="environment-result" class="small muted" style="margin-top:6px"></div>
     ${autoActive && dialogue?.environmentReason ? `<div class="note" style="margin-top:8px">${esc(dialogue.environmentReason)}</div>` : ''}
     ${autoActive && dialogue?.autoEnvironment ? `<div class="small muted" style="margin-top:6px">البيئة المقترحة للطلب الأخير: ${esc(ENV_LABELS[dialogue.autoEnvironment] || dialogue.autoEnvironment)}</div>` : ''}
@@ -2737,7 +2745,7 @@ async function renderCommandCenter() {
       </div>
     </div>
     <div class="ac-head-actions">
-      <span class="status-pill ${primaryProvider ? 'warn' : 'off'}" title="المزود المهيأ للتحليل؛ تحقق من اتصاله من إعدادات الذكاء الاصطناعي">${primaryProvider ? `AI: ${esc(primaryProvider.name)} (مهيّأ)` : 'AI: محلل محلي'}</span>
+      <button type="button" class="status-pill ${primaryProvider ? 'warn' : 'off'}" data-open-view="ai" title="المزود المهيأ للتحليل؛ افتح إعدادات الذكاء الاصطناعي لاختبار اتصاله وتبديل النموذج">${primaryProvider ? `AI: ${esc(primaryProvider.name)} (مهيّأ)` : 'AI: محلل محلي'} ‹</button>
       <button type="button" class="btn sm" id="ac-drawer-toggle" aria-expanded="${drawerOpen}" aria-controls="ac-drawer">المحادثات</button>
       <button type="button" class="btn sm primary" id="reset-admin-chat">محادثة جديدة</button>
       <button type="button" class="btn sm" id="ac-clear-chat">مسح الدردشة</button>
@@ -2750,7 +2758,7 @@ async function renderCommandCenter() {
       <span class="ac-env-current"><span class="dot ${chosenEnv ? environmentDot(chosenEnv) : 'warn'}"></span>${esc(ENV_LABELS[selectedEnvironment] || selectedEnvironment)}</span>
       <span class="small muted">${connectedEnvs}/${environments.length} متصلة</span>
     </summary>
-    ${environmentBarHtml(environments, selectedEnvironment, chat.dialogue, { head: false })}
+    <div class="ac-env-body">${environmentBarHtml(environments, selectedEnvironment, chat.dialogue, { head: false })}</div>
   </details>`;
   const thread = `<div class="ac-scroll" id="admin-chat-body" role="log" aria-label="سجل الحوار الإداري" aria-live="polite">
     <div class="ac-thread">
@@ -2823,10 +2831,15 @@ async function renderCommandCenter() {
   $('#undo-chat-change').onclick = () => adminChatRequest('/api/ai/chat', { method: 'POST', body: { text: 'تراجع', execute: true } });
   $$('[data-approve-prompt]').forEach((button) => { button.onclick = () => adminChatRequest('/api/ai/chat/prompts/review', { method: 'POST', body: { reviewId: button.dataset.approvePrompt, approve: true } }); });
   $$('[data-reject-prompt]').forEach((button) => { button.onclick = () => adminChatRequest('/api/ai/chat/prompts/review', { method: 'POST', body: { reviewId: button.dataset.rejectPrompt, approve: false } }); });
+  const envPanel = $('#ac-env');
+  if (envPanel && envPanel.addEventListener) {
+    envPanel.addEventListener('toggle', () => { S.chatEnvOpen = envPanel.open; });
+  }
   $$('[data-env]').forEach((button) => {
     button.onclick = () => {
       if (S.adminBusy || button.disabled) return;
       S.commandEnv = button.dataset.env || 'auto';
+      S.chatEnvOpen = false;
       renderCommandCenter().catch((error) => toast(error.message, 'error'));
     };
   });
@@ -2835,7 +2848,14 @@ async function renderCommandCenter() {
   $$('[data-suggestion]').forEach((button) => {
     button.onclick = () => { const input = $('#command-text'); if (!input) return; input.value = button.dataset.suggestion; input.focus(); };
   });
-  $('#open-ssh-manager')?.addEventListener('click', () => { S.commandEnv = 'ssh'; renderCommandCenter().catch((error) => toast(error.message, 'error')); });
+  $('#open-ssh-manager')?.addEventListener('click', () => {
+    S.commandEnv = 'ssh';
+    S.chatEnvOpen = true;
+    renderCommandCenter().catch((error) => toast(error.message, 'error'));
+  });
+  $$('[data-open-view]').forEach((button) => {
+    button.addEventListener('click', () => { navigate(button.dataset.openView).catch((error) => toast(error.message, 'error')); });
+  });
   $('#ssh-new')?.addEventListener('click', () => { S.sshForm = { authType: 'key', port: 22, enabled: true }; renderCommandCenter().catch((error) => toast(error.message, 'error')); });
   $('#ssh-cancel')?.addEventListener('click', () => { S.sshForm = null; renderCommandCenter().catch((error) => toast(error.message, 'error')); });
   $('#ssh-auth')?.addEventListener('change', () => {

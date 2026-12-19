@@ -440,6 +440,94 @@ const CAPABILITIES = [
   },
 
   {
+    id: 'marketing.campaigns.list',
+    scope: 'desktop',
+    name: 'قائمة الحملات التسويقية',
+    description: 'قراءة مهام الحملات التسويقية وحالاتها دون تعديل أو إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: { limit: { type: 'integer', min: 1, max: 200, default: 50 } },
+    plan: ['قراءة مهام التسويق', 'عرض الحالة والقناة', 'عدم الإرسال'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      if (!services.marketingTasks) throw badRequest('خدمة مهام التسويق غير متاحة');
+      const items = services.marketingTasks.list(params.limit);
+      return { total: items.length, items, source: 'مهام التسويق' };
+    }
+  },
+  {
+    id: 'marketing.campaigns.get',
+    scope: 'desktop',
+    name: 'تفاصيل حملة تسويقية',
+    description: 'قراءة حملة واحدة وحالة مستلميها مع تمويه أرقام الهواتف، دون إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: { id: { type: 'integer', required: true, min: 1 } },
+    plan: ['قراءة الحملة', 'تمويه بيانات المستلمين', 'عرض الحالة دون إرسال'],
+    verify: (result) => Boolean(result && result.task),
+    async execute({ params, services }) {
+      if (!services.marketingTasks) throw badRequest('خدمة مهام التسويق غير متاحة');
+      const task = services.marketingTasks.get(params.id);
+      const recipients = (task.recipients || []).map((recipient) => ({
+        ...recipient,
+        phone: recipient.phone ? String(recipient.phone).replace(/.(?=.{4})/g, '•') : null
+      }));
+      return { task: { ...task, recipients }, source: 'مهام التسويق' };
+    }
+  },
+  {
+    id: 'marketing.templates.list',
+    scope: 'desktop',
+    name: 'قوالب الرسائل',
+    description: 'قراءة قوالب الرسائل المعتمدة وحالاتها دون إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      channel: { type: 'enum', values: ['sms', 'whatsapp', 'firebase'] },
+      status: { type: 'enum', values: ['active', 'archived', 'draft'] }
+    },
+    plan: ['قراءة القوالب', 'تصفية القناة والحالة', 'عرض المحتوى دون إرسال'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      if (!services.templates) throw badRequest('خدمة القوالب غير متاحة');
+      const items = services.templates.list({ channel: params.channel || null, status: params.status || 'active' });
+      return { total: items.length, items, source: 'قوالب الرسائل' };
+    }
+  },
+  {
+    id: 'marketing.segments.list',
+    scope: 'desktop',
+    name: 'شرائح الجمهور',
+    description: 'قراءة تعريفات شرائح الجمهور المتاحة دون بناء جمهور أو إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: {},
+    plan: ['قراءة تعريفات الشرائح', 'عرض الأسماء', 'عدم الإرسال'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      if (!services.audience) throw badRequest('خدمة الجمهور غير متاحة');
+      const items = services.audience.listSegments();
+      return { total: items.length, items, source: 'شرائح الجمهور' };
+    }
+  },
+  {
+    id: 'marketing.groups.list',
+    scope: 'desktop',
+    name: 'مجموعات الجمهور المحفوظة',
+    description: 'قراءة مجموعات الجمهور المحفوظة دون تعديل أو إرسال.',
+    risk: 'low',
+    approval: false,
+    inputs: {},
+    plan: ['قراءة المجموعات المحفوظة', 'عرض النوع والحجم', 'عدم الإرسال'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      if (!services.audience) throw badRequest('خدمة الجمهور غير متاحة');
+      const items = services.audience.listGroups();
+      return { total: items.length, items, source: 'مجموعات الجمهور' };
+    }
+  },
+
+  {
     id: 'marketing.campaign.prepare',
     scope: 'desktop',
     name: 'تجهيز حملة تسويقية للمراجعة',
@@ -647,12 +735,71 @@ const CAPABILITIES = [
         coverage: low.coverage
       };
     }
+  },
+  {
+    id: 'tasks.list',
+    scope: 'desktop',
+    name: 'المهام المجدولة',
+    description: 'قراءة المهام المجدولة وحالاتها من خدمة الجدولة الفعلية دون تعديل.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      limit: { type: 'integer', min: 1, max: 100, default: 20 },
+      status: { type: 'enum', values: ['active', 'paused', 'awaiting_approval', 'cancelled', 'failed'] }
+    },
+    plan: ['قراءة المهام من خدمة الجدولة', 'تصفية الحالة إن طُلبت', 'عرض الحالات والمواعيد'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      if (!services.scheduler) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'خدمة الجدولة غير مهيأة في هذا التشغيل', 503);
+      const items = services.scheduler.list(params.limit);
+      const filtered = params.status ? items.filter((item) => item.status === params.status) : items;
+      return { total: filtered.length, items: filtered, source: 'خدمة الجدولة' };
+    }
+  },
+  {
+    id: 'tasks.get',
+    scope: 'desktop',
+    name: 'تفاصيل مهمة مجدولة',
+    description: 'قراءة مهمة مجدولة واحدة وسجل تشغيلها دون تعديل.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      id: { type: 'integer', required: true, min: 1 },
+      historyLimit: { type: 'integer', min: 1, max: 100, default: 20 }
+    },
+    plan: ['قراءة المهمة', 'قراءة سجل التشغيل', 'عرض الحالة والأخطاء'],
+    verify: (result) => Boolean(result && result.task && Array.isArray(result.runs)),
+    async execute({ params, services }) {
+      if (!services.scheduler) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'خدمة الجدولة غير مهيأة في هذا التشغيل', 503);
+      const task = services.scheduler.get(params.id);
+      const history = services.scheduler.history(params.id, params.historyLimit);
+      return { task, runs: history.items || [], source: 'خدمة الجدولة' };
+    }
+  },
+  {
+    id: 'tasks.failed',
+    scope: 'desktop',
+    name: 'المهام الفاشلة والمتأخرة',
+    description: 'قراءة المهام المجدولة الفاشلة أو المتأخرة أو المنتظرة للموافقة دون تعديل.',
+    risk: 'low',
+    approval: false,
+    inputs: { limit: { type: 'integer', min: 1, max: 100, default: 20 } },
+    plan: ['قراءة المهام', 'تصفية الفاشلة والمتأخرة والمنتظرة', 'عرض الأسباب'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      if (!services.scheduler) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'خدمة الجدولة غير مهيأة في هذا التشغيل', 503);
+      const now = Date.now();
+      const items = services.scheduler.list(200).filter((task) => task.status === 'failed'
+        || task.status === 'awaiting_approval'
+        || (task.status === 'active' && task.nextRunAt && Date.parse(task.nextRunAt) < now)).slice(0, params.limit);
+      return { total: items.length, items, source: 'خدمة الجدولة' };
+    }
   }
 ];
 
-function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh }) {
+function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh, scheduler }) {
   const byId = new Map(CAPABILITIES.map((item) => [item.id, item]));
-  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh };
+  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh, scheduler };
 
   function list() {
     return CAPABILITIES.map((item) => ({

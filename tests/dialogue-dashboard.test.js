@@ -442,6 +442,10 @@ test('command center renders the environment bar, execution monitor, task filter
   assert.match(html, /id="admin-terminal-output"/);
   assert.match(html, /فحص مشروع/);
   assert.match(html, /AI: Ollama/);
+  assert.match(html, /data-open-view="ai"[^>]*title="المزود/, 'the provider pill opens AI settings');
+  assert.match(html, /data-open-view="android-devices"/, 'Android devices stay reachable from the environment panel');
+  assert.match(html, /data-open-view="connection"/, 'the bridge page stays reachable from the environment panel');
+  assert.match(html, /class="ac-env-missing[^"]*"/, 'blocked environments list their reason instead of hiding it in a tooltip');
 });
 
 test('AI settings page renders real provider state, tabs and never a fake connected badge', async () => {
