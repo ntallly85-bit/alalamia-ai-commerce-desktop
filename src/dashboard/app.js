@@ -144,6 +144,7 @@ const TITLES = {
   conversations: ['محادثة العميل وصندوق الموظف', 'محاكي محادثة طبيعية مع مساعد المتجر، وصندوق المحادثات الفعلية'],
   customers: ['العملاء', 'بيانات العملاء القادمة من القنوات'],
   orders: ['طلبات المتجر', 'طلبات المتجر المحفوظة محليًا مع تنبيه للطلبات الجديدة'],
+  catalog: ['بيانات المتجر', 'المنتجات والتصنيفات والعلامات والبائعون والعروض من متجر Laravel'],
   employees: ['الموظفون', 'الحسابات والصلاحيات'],
   roles: ['الأدوار والصلاحيات', 'مصفوفة الصلاحيات لكل دور'],
   'android-devices': ['أجهزة Android', 'تسجيل الأجهزة واعتمادها ومتابعة حالتها'],
@@ -511,6 +512,77 @@ async function renderStoreOrders({ sync = true } = {}) {
   S.ordersPollTimer = setInterval(() => {
     if (S.view === 'orders' && !document.hidden) syncStoreOrders({ notify: true, paint: false, preservePagination: true }).catch((error) => toast(`فشلت مزامنة الطلبات: ${error.message}`, 'error'));
   }, 60000);
+}
+
+/* ----------------------------- store catalog ----------------------------- */
+
+async function renderStoreCatalog() {
+  const tabs = [
+    ['products', 'المنتجات'], ['categories', 'التصنيفات'], ['brands', 'العلامات التجارية'],
+    ['vendors', 'البائعون'], ['offers', 'العروض']
+  ];
+  let active = 'categories';
+  let query = '';
+  const results = {};
+  const tabButtons = () => tabs.map(([key, label]) => `<button class="btn sm ${key === active ? 'primary' : ''}" data-catalog-tab="${key}">${label}</button>`).join('');
+  $('#content').innerHTML = `<div class="grid cards" id="catalog-stats"><div class="card stat"><div><div class="num">—</div><div class="lbl">التصنيفات</div></div></div><div class="card stat"><div><div class="num">—</div><div class="lbl">العلامات التجارية</div></div></div><div class="card stat"><div><div class="num">—</div><div class="lbl">البائعون</div></div></div><div class="card stat"><div><div class="num">—</div><div class="lbl">العروض</div></div></div></div>
+    <div class="card" style="margin-top:16px"><div class="toolbar"><div class="actions" id="catalog-tabs">${tabButtons()}</div><button class="btn" id="catalog-refresh">تحديث البيانات</button></div>
+    <form id="catalog-search" class="actions" style="margin:12px 0"><input id="catalog-query" aria-label="بحث في بيانات المتجر" placeholder="ابحث في القسم الحالي…" style="max-width:360px"><button class="btn primary" type="submit">بحث</button><span class="small muted">البيانات تُقرأ مباشرة من جسر المتجر، ولا تُعدّل المنتجات أو الأسعار.</span></form>
+    <div id="catalog-results" class="table-wrap"><div class="empty">جارٍ تحميل البيانات…</div></div></div>`;
+
+  const rowsFor = (type, data) => {
+    const candidates = type === 'products' ? ['products', 'items'] : type === 'categories' ? ['categories', 'items'] : type === 'brands' ? ['brands', 'items'] : type === 'vendors' ? ['vendors', 'items'] : ['offers', 'items'];
+    for (const key of candidates) if (Array.isArray(data?.[key])) return data[key];
+    return Array.isArray(data) ? data : [];
+  };
+  const titleOf = (item) => item.name || item.name_ar || item.title || item.label || item.product_name || `#${item.id ?? '—'}`;
+  const detailOf = (item, type) => {
+    if (type === 'products') return [item.unit_price_formatted || item.discounted_price_formatted || (item.unit_price != null ? `${money(item.unit_price)} ${item.currency || ''}` : ''), item.current_stock != null || item.stock != null ? `المخزون: ${item.current_stock ?? item.stock}` : '', item.category_name || ''].filter(Boolean).join(' · ');
+    if (type === 'offers') return [item.discount || item.discount_percentage ? `خصم ${item.discount ?? item.discount_percentage}%` : '', item.price != null ? money(item.price) : '', item.starts_at || item.ends_at || ''].filter(Boolean).join(' · ');
+    return [item.slug || '', item.products_count != null ? `المنتجات: ${item.products_count}` : '', item.description || ''].filter(Boolean).join(' · ');
+  };
+  const paintStats = () => {
+    const definitions = [['categories', 'التصنيفات'], ['brands', 'العلامات التجارية'], ['vendors', 'البائعون'], ['offers', 'العروض']];
+    $('#catalog-stats').innerHTML = definitions.map(([key, label]) => `<div class="card stat"><div><div class="num">${results[key] ? rowsFor(key, results[key]).length : '—'}</div><div class="lbl">${label}</div></div></div>`).join('');
+  };
+  const load = async (force = false) => {
+    const target = $('#catalog-results');
+    target.innerHTML = '<div class="empty">جارٍ جلب بيانات المتجر…</div>';
+    const params = `?q=${encodeURIComponent(query)}&limit=100`;
+    try {
+      if (active === 'products') {
+        if (!query.trim()) { target.innerHTML = '<div class="empty">اكتب اسم المنتج أو جزءًا منه ثم اضغط بحث.</div>'; return; }
+        results.products = await api(`/api/store/products/search${params}`);
+      } else if (force || !results[active]) {
+        const endpoint = { categories: '/api/store/categories', brands: `/api/store/brands${params}`, vendors: `/api/store/vendors${params}`, offers: `/api/store/offers${params}` }[active];
+        results[active] = await api(endpoint);
+      }
+      const rows = rowsFor(active, results[active]);
+      target.innerHTML = rows.length ? `<table><thead><tr><th>${active === 'products' ? 'المنتج' : 'الاسم'}</th><th>المعرف</th><th>تفاصيل</th></tr></thead><tbody>${rows.map((item) => `<tr><td><strong>${esc(titleOf(item))}</strong></td><td>${esc(item.id ?? item.product_id ?? '—')}</td><td>${esc(detailOf(item, active) || '—')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد نتائج في هذا القسم.</div>';
+      paintStats();
+    } catch (error) {
+      target.innerHTML = `<div class="note danger">تعذر جلب بيانات هذا القسم: ${esc(error.message)}</div>`;
+    }
+  };
+  $('#catalog-tabs').onclick = (event) => {
+    const button = event.target.closest('[data-catalog-tab]');
+    if (!button) return;
+    active = button.dataset.catalogTab;
+    $('#catalog-tabs').innerHTML = tabButtons();
+    $('#catalog-query').value = '';
+    query = '';
+    load();
+  };
+  $('#catalog-search').onsubmit = (event) => { event.preventDefault(); query = $('#catalog-query').value.trim(); load(true); };
+  $('#catalog-refresh').onclick = () => { delete results[active]; load(true); };
+  await Promise.all(['categories', 'brands', 'vendors', 'offers'].map(async (key) => {
+    try {
+      const endpoint = { categories: '/api/store/categories', brands: '/api/store/brands?limit=100', vendors: '/api/store/vendors?limit=100', offers: '/api/store/offers?limit=100' }[key];
+      results[key] = await api(endpoint);
+    } catch { /* A section can still be used independently if another is unavailable. */ }
+  }));
+  paintStats();
+  await load();
 }
 
 /* ----------------------------- dashboard ----------------------------- */
@@ -4206,6 +4278,7 @@ const RENDERERS = {
   conversations: renderConversations,
   customers: renderCustomers,
   orders: renderStoreOrders,
+  catalog: renderStoreCatalog,
   employees: renderEmployees,
   roles: renderRoles,
   'android-devices': renderAndroidDevices,
