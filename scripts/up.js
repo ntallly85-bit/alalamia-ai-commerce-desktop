@@ -188,10 +188,14 @@ function render(options, checks) {
 }
 
 function readyMessage(service, address, dataDir) {
+  const lanUrls = Object.values(os.networkInterfaces()).flat()
+    .filter((item) => item && item.family === 'IPv4' && !item.internal)
+    .map((item) => `http://${item.address}:${address.port}`);
   const lines = [
     '',
     `${SERVICES[service].label} يعمل الآن.`,
     `  الواجهة: http://127.0.0.1:${address.port}/`,
+    ...(lanUrls.length ? [`  عناوين LAN: ${lanUrls.join(', ')}`] : ['  عناوين LAN: لم يُعثر على بطاقة شبكة خارجية']),
     `  الفحص:   http://127.0.0.1:${address.port}/health`,
     `  البيانات: ${dataDir}`
   ];
