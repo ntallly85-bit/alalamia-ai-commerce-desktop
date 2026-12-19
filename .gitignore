@@ -20,3 +20,7 @@ coverage/
 *.log
 npm-debug.log*
 .backups/
+*.bak-*
+*.before-*
+*.local-*
+server.log

@@ -169,7 +169,8 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     mcp = { unavailable: true, error: error.message, toolNames: [], tools: [], listTools: unavailable, callTool: unavailable, async close() {}, isClosed: () => true };
   }
   const mcpSelector = createMcpSelector({ mcp, admin, aiSettings, logs });
-  const environments = createEnvironmentsService({ db, admin, aiSettings, ssh: sshConnections, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list() });
+  const aiStatusShim = { __cachedStatus: null, status: () => aiStatusShim.__cachedStatus };
+  const environments = createEnvironmentsService({ db, admin, aiSettings, ssh: sshConnections, bridgeStatus: () => services.bridgeStatus(), listCapabilities: () => capabilities.list(), agent: aiStatusShim });
   const executionRouter = createExecutionRouter({ capabilities, commandCenter, logs });
   execution.register('admin.command', async (payload, job) => logs.withContext({ employeeId: payload.employeeId, sessionId: payload.sessionId || 'default', jobId: job.id }, async () => {
     const result = await commandCenter.submit({ text: payload.text, employeeId: Number(payload.employeeId) || null, execute: true, freshRead: true });
@@ -180,6 +181,19 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const dialogueStore = createDialogueStore({ db });
   const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks, mcp, mcpSelector });
   const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
+  let aiStatusRefreshTimer = null;
+  aiStatusShim.__refresh = () => {
+    try {
+      Promise.resolve(agent.status()).then((status) => {
+        aiStatusShim.__cachedStatus = status;
+      }).catch(() => {});
+    } catch {
+      // A provider status failure must not affect server startup or shutdown.
+    }
+  };
+  aiStatusShim.__refresh();
+  aiStatusRefreshTimer = setInterval(() => aiStatusShim.__refresh?.(), 60000);
+  aiStatusRefreshTimer.unref?.();
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
@@ -286,6 +300,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     stopped = true;
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
+    if (aiStatusRefreshTimer) clearInterval(aiStatusRefreshTimer);
     try {
       const closing = services.mcp?.close?.();
       if (closing && typeof closing.catch === 'function') closing.catch(() => {});
