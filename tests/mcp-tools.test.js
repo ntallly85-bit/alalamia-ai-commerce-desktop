@@ -38,7 +38,8 @@ async function setup(t) {
   };
   const scheduler = {
     list: () => [
-      { id: 3, name: 'تقرير يومي', status: 'active', nextRunAt: '2026-12-18T09:00:00.000Z' },
+      // Keep the active task out of the overdue branch regardless of the runner's current date.
+      { id: 3, name: 'تقرير يومي', status: 'active', nextRunAt: '2099-12-18T09:00:00.000Z' },
       { id: 4, name: 'تذكير السلات', status: 'failed', lastError: 'bridge timeout' }
     ],
     get: (id) => ({ id, name: 'تقرير يومي', status: 'failed', lastError: 'bridge timeout' }),
