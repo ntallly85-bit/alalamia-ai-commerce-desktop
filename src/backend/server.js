@@ -481,10 +481,11 @@ function createApiServer({ config, db, services, logs, events }) {
 
   route('GET', /^\/api\/store\/health$/, PERMISSIONS.STORE_VIEW, () => services.store.health());
   route('GET', /^\/api\/store\/capabilities$/, PERMISSIONS.STORE_VIEW, () => services.bridge.capabilities());
-  route('GET', /^\/api\/store\/orders$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.storeOrders.list({ days: Number(query.days) || 30, limit: Number(query.limit) || 50, unreadOnly: query.unreadOnly === 'true' }));
-  route('POST', /^\/api\/store\/orders\/sync$/, PERMISSIONS.STORE_VIEW, ({ body }) => services.storeOrders.sync({ days: Number(body?.days) || 7, limit: Number(body?.limit) || 50 }));
+  route('GET', /^\/api\/store\/orders$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.storeOrders.list({ days: Number(query.days) || 30, limit: Number(query.limit) || 50, offset: Number(query.offset) || 0, unreadOnly: query.unreadOnly === 'true' }));
+  route('POST', /^\/api\/store\/orders\/sync$/, PERMISSIONS.STORE_VIEW, ({ body }) => services.storeOrders.sync({ days: Number(body?.days) || 7, limit: Number(body?.limit) || 50, offset: Number(body?.offset) || 0 }));
   route('GET', /^\/api\/store\/orders\/sync-status$/, PERMISSIONS.STORE_VIEW, () => services.storeOrders.status());
-  route('GET', /^\/api\/store\/orders\/(\d+)$/, PERMISSIONS.STORE_VIEW, ({ params }) => services.storeOrders.get(Number(params[0])));
+  route('GET', /^\/api\/store\/orders\/(\d+)$/, PERMISSIONS.STORE_VIEW, ({ params }) => services.storeOrders.getDetails(Number(params[0])));
+  route('PUT', /^\/api\/store\/orders\/(\d+)\/status$/, PERMISSIONS.STORE_MANAGE, ({ params, body, employee }) => services.storeOrders.updateStatus(Number(params[0]), body?.status, employee?.id));
   route('POST', /^\/api\/store\/orders\/(\d+)\/read$/, PERMISSIONS.STORE_VIEW, ({ params }) => services.storeOrders.markRead(Number(params[0])));
   route('GET', /^\/api\/store\/products\/search$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.store.searchProducts({
     query: query.q || query.query || '', category: query.category, brand: query.brand, store: query.store,

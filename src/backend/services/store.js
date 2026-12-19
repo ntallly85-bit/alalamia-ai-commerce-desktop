@@ -159,10 +159,15 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     };
   }
 
-  async function listOrders({ days = 1, limit = 20 } = {}) {
-    const result = await bridge.listOrders({ days, limit });
+  async function listOrders({ days = 1, limit = 20, offset = 0 } = {}) {
+    const result = await bridge.listOrders({ days, limit, offset });
     const orders = result.data?.orders || [];
-    return { orders, total: result.data?.total ?? orders.length, days, source: 'جسر المتجر' };
+    return { orders, total: result.data?.total ?? orders.length, days, offset, nextOffset: result.data?.next_offset ?? offset + orders.length, hasMore: result.data?.has_more ?? (offset + orders.length < (result.data?.total ?? orders.length)), source: 'جسر المتجر' };
+  }
+
+  async function getOrderDetails({ orderId } = {}) {
+    const result = await bridge.request('orders.get', { order_id: Number(orderId) });
+    return { ...(result.data?.order || result.data || {}), source: 'جسر المتجر' };
   }
 
   async function getOrderStatus({ orderId, phone, email = null } = {}) {
@@ -458,7 +463,7 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, lowStock, listOrders, salesSummary, productsSales, customerInsights, customerNotificationTargets, audienceQuery, reminderCandidates, sendFcmCampaign, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, getOrderDetails, salesSummary, productsSales, customerInsights, customerNotificationTargets, audienceQuery, reminderCandidates, sendFcmCampaign, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }

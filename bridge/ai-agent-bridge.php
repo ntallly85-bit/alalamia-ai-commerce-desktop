@@ -703,8 +703,10 @@ function alamia_dispatch(string $action, array $payload): array
             return alamia_checkout_link($payload);
 
         case 'orders.status':
-        case 'orders.get':
             return alamia_order_status($payload);
+
+        case 'orders.get':
+            return alamia_order_get($payload);
 
         case 'orders.list':
             return alamia_orders_list($payload);
@@ -1325,12 +1327,98 @@ function alamia_order_status(array $payload): array
     ];
 }
 
+function alamia_order_customer_data($order, array $orderColumns): array
+{
+    $customer = ['id' => $order->customer_id ?? null, 'name' => null, 'phone' => null, 'email' => null];
+    if (!empty($order->customer_id) && \Illuminate\Support\Facades\Schema::hasTable('users')) {
+        $userColumns = alamia_columns('users');
+        $user = \Illuminate\Support\Facades\DB::table('users')->where('id', (int) $order->customer_id)->first();
+        if ($user) {
+            $first = $user->f_name ?? $user->first_name ?? null;
+            $last = $user->l_name ?? $user->last_name ?? null;
+            $customer['name'] = $user->name ?? (trim((string) $first . ' ' . (string) $last) ?: null);
+            $customer['phone'] = in_array('phone', $userColumns, true) ? ($user->phone ?? null) : null;
+            $customer['email'] = in_array('email', $userColumns, true) ? ($user->email ?? null) : null;
+        }
+    }
+    $shipping = null;
+    if (in_array('shipping_address', $orderColumns, true)) {
+        $raw = $order->shipping_address ?? null;
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        $shipping = is_array($decoded) ? $decoded : $raw;
+        if (is_array($shipping)) {
+            $customer['name'] = $customer['name'] ?: ($shipping['contact_person_name'] ?? $shipping['name'] ?? null);
+            $customer['phone'] = $customer['phone'] ?: ($shipping['phone'] ?? null);
+        }
+    }
+    return ['customer' => $customer, 'shipping_address' => $shipping];
+}
+
+function alamia_order_items(int $orderId): array
+{
+    foreach (['order_details', 'order_items', 'order_products'] as $table) {
+        if (!\Illuminate\Support\Facades\Schema::hasTable($table)) continue;
+        $columns = alamia_columns($table);
+        if (!in_array('order_id', $columns, true)) continue;
+        $rows = \Illuminate\Support\Facades\DB::table($table)->where('order_id', $orderId)->limit(100)->get();
+        $items = [];
+        foreach ($rows as $row) {
+            $productDetails = is_string($row->product_details ?? null) ? json_decode((string) $row->product_details, true) : null;
+            if (!is_array($productDetails)) $productDetails = [];
+            $item = [
+                'product_id' => $row->product_id ?? null,
+                'name' => $row->product_name ?? $row->name ?? $productDetails['name'] ?? $productDetails['name_ar'] ?? null,
+                'quantity' => $row->quantity ?? $row->qty ?? 1,
+                'price' => isset($row->price) ? (float) $row->price : (isset($row->unit_price) ? (float) $row->unit_price : null),
+                'total' => isset($row->total) ? (float) $row->total : null,
+            ];
+            if ($item['total'] === null && $item['price'] !== null) $item['total'] = $item['price'] * (float) $item['quantity'];
+            if (!$item['name'] && !empty($item['product_id']) && \Illuminate\Support\Facades\Schema::hasTable('products')) {
+                $productColumns = alamia_columns('products');
+                if (in_array('id', $productColumns, true)) {
+                    $product = \Illuminate\Support\Facades\DB::table('products')->where('id', (int) $item['product_id'])->first();
+                    if ($product) $item['name'] = $product->name ?? $product->name_ar ?? $product->title ?? null;
+                }
+            }
+            $items[] = $item;
+        }
+        return $items;
+    }
+    return [];
+}
+
+function alamia_order_get(array $payload): array
+{
+    $orderId = (int) ($payload['order_id'] ?? $payload['orderId'] ?? 0);
+    if ($orderId <= 0) throw new InvalidArgumentException('order_id مطلوب');
+    alamia_require_table('orders');
+    $columns = alamia_columns('orders');
+    $order = \Illuminate\Support\Facades\DB::table('orders')->where('id', $orderId)->first();
+    if (!$order) alamia_error(404, 'NOT_FOUND', 'الطلب غير موجود');
+    $contact = alamia_order_customer_data($order, $columns);
+    $status = $order->order_status ?? $order->status ?? null;
+    return ['order' => [
+        'id' => (int) $order->id,
+        'customer_id' => $order->customer_id ?? null,
+        'customer' => $contact['customer'],
+        'shipping_address' => $contact['shipping_address'],
+        'status' => $status,
+        'payment_status' => $order->payment_status ?? null,
+        'amount' => isset($order->order_amount) ? (float) $order->order_amount : (isset($order->amount) ? (float) $order->amount : null),
+        'payment_method' => $order->payment_method ?? null,
+        'created_at' => $order->created_at ?? null,
+        'updated_at' => $order->updated_at ?? null,
+        'items' => alamia_order_items($orderId),
+    ]];
+}
+
 function alamia_orders_list(array $payload): array
 {
     alamia_require_table('orders');
     $columns = alamia_columns('orders');
     $days = max(1, min(90, (int) ($payload['days'] ?? 1)));
     $limit = alamia_limit($payload, 20, 50);
+    $offset = max(0, min(1000000, (int) ($payload['offset'] ?? 0)));
     $query = \Illuminate\Support\Facades\DB::table('orders');
     if (in_array('created_at', $columns, true)) {
         $query->where('created_at', '>=', now()->subDays($days));
@@ -1340,19 +1428,22 @@ function alamia_orders_list(array $payload): array
     }
     $total = (clone $query)->count();
     $orderBy = in_array('id', $columns, true) ? 'id' : ($columns[0] ?? 'id');
-    $rows = $query->orderByDesc($orderBy)->limit($limit)->get();
+    $rows = $query->orderByDesc($orderBy)->offset($offset)->limit($limit)->get();
     $orders = [];
     foreach ($rows as $row) {
+        $contact = alamia_order_customer_data($row, $columns);
         $orders[] = [
             'id' => (int) ($row->id ?? 0),
             'customer_id' => $row->customer_id ?? null,
+            'customer' => $contact['customer'],
             'status' => $row->order_status ?? $row->status ?? null,
             'payment_status' => $row->payment_status ?? null,
             'amount' => isset($row->order_amount) ? (float) $row->order_amount : null,
             'created_at' => $row->created_at ?? null,
         ];
     }
-    return ['orders' => $orders, 'total' => $total, 'days' => $days];
+    $nextOffset = $offset + count($orders);
+    return ['orders' => $orders, 'total' => $total, 'days' => $days, 'offset' => $offset, 'next_offset' => $nextOffset, 'has_more' => $nextOffset < $total];
 }
 
 function alamia_sales_summary(array $payload): array
@@ -1830,7 +1921,7 @@ function alamia_test_action(string $action, array $payload): array
         'capabilities' => ['services' => [], 'actions' => ['health', 'capabilities', 'products.search', 'cart.create']],
         'products.search' => ['total' => 1, 'products' => [['id' => 1, 'name' => 'منتج اختبار', 'unit_price' => 10]]],
         'products.low_stock' => ['items' => [['id' => 1, 'name' => 'منتج اختبار', 'stock' => 2]], 'total' => 1, 'threshold' => 5],
-        'orders.list' => ['orders' => [['id' => 10, 'status' => 'processing', 'amount' => 100, 'created_at' => gmdate('c')]], 'total' => 1, 'days' => 1],
+        'orders.list' => ['orders' => [['id' => 10, 'status' => 'processing', 'amount' => 100, 'customer' => ['name' => 'عميل اختبار', 'phone' => '0501234567'], 'created_at' => gmdate('c')]], 'total' => 1, 'days' => 1],
         'sales.summary' => ['days' => 7, 'daily' => [['day' => gmdate('Y-m-d'), 'orders' => 1, 'revenue' => 100]], 'totals' => ['orders' => 1, 'revenue' => 100], 'currency' => 'USD'],
         'crm.customers.insights' => ['customers' => [
             ['customer_id' => 1, 'name' => 'عميل VIP تجريبي', 'phone' => '0501234567', 'orders_count' => 3, 'total_spent' => 350, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 116.67, 'product_ids' => [101, 102], 'product_names' => ['منتج اختبار'], 'abandoned_cart_count' => 0, 'last_cart_at' => null],
@@ -1846,7 +1937,7 @@ function alamia_test_action(string $action, array $payload): array
         ], 'summary' => ['total' => 2, 'registered' => 1, 'guests' => 1, 'duplicates' => 0, 'invalid_phones' => 0, 'per_channel' => ['firebase' => 1, 'whatsapp' => 2, 'sms' => 2], 'excluded' => ['guest_not_fcm' => 1]], 'source' => 'fixture:test-mode', 'generated_at' => gmdate('c')],
         'crm.reminders.query' => ['items' => [], 'total' => 0, 'source' => 'fixture:test-mode'],
         'orders.status' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
-        'orders.get' => ['order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'identity_verified' => true, 'order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing']],
+        'orders.get' => ['order' => ['id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'amount' => 100, 'customer' => ['name' => 'عميل اختبار', 'phone' => '0501234567'], 'shipping_address' => ['city' => 'صنعاء'], 'items' => [['product_id' => 1, 'name' => 'منتج اختبار', 'quantity' => 2, 'price' => 50, 'total' => 100]]]],
         'products.update' => ['updated' => true, 'product' => ['id' => (int) ($payload['id'] ?? 1), 'name' => 'منتج محدث'], 'changed' => array_keys(is_array($payload['fields'] ?? null) ? $payload['fields'] : [])],
         'products.archive' => ['archived' => true, 'id' => (int) ($payload['id'] ?? 1)],
         'orders.update_status' => ['updated' => true, 'order_id' => (int) ($payload['order_id'] ?? 10), 'status' => (string) ($payload['status'] ?? 'processing')],

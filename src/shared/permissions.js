@@ -23,6 +23,7 @@ const PERMISSIONS = Object.freeze({
   KNOWLEDGE_SYNC: 'knowledge.sync',
   KNOWLEDGE_MANAGE: 'knowledge.manage',
   STORE_VIEW: 'store.view',
+  STORE_MANAGE: 'store.manage',
   STORE_CART: 'store.cart',
   SETTINGS_VIEW: 'settings.view',
   SETTINGS_MANAGE: 'settings.manage',

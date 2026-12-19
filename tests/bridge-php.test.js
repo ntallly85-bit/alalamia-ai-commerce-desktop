@@ -72,6 +72,13 @@ test('PHP bridge enforces HMAC, replay protection and idempotency', { skip: !php
   const orders = await request(port, 'orders.list', { days: 1 });
   assert.equal(orders.status, 200);
   assert.equal(orders.json.data.orders[0].id, 10);
+  assert.equal(orders.json.data.orders[0].customer.name, 'عميل اختبار');
+  assert.equal(orders.json.data.orders[0].customer.phone, '0501234567');
+  const orderDetails = await request(port, 'orders.get', { order_id: 10 });
+  assert.equal(orderDetails.status, 200);
+  assert.equal(orderDetails.json.data.order.customer.name, 'عميل اختبار');
+  assert.equal(orderDetails.json.data.order.customer.phone, '0501234567');
+  assert.equal(orderDetails.json.data.order.items[0].name, 'منتج اختبار');
 
   const sales = await request(port, 'sales.summary', { days: 7 });
   assert.equal(sales.status, 200);
