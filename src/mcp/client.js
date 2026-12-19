@@ -37,6 +37,13 @@ async function createInMemoryMcpClient({ capabilities, logs, config, timeoutMs, 
     server: bundle.server,
     tools: bundle.definitions,
     toolNames: bundle.toolNames,
+    toolMetadata: [...bundle.registry.values()].map((entry) => ({
+      name: entry.definition.name,
+      capability: entry.capability.id,
+      scope: entry.capability.scope,
+      risk: entry.capability.risk,
+      approval: entry.capability.approval === true
+    })),
     async listTools() { return client.listTools(); },
     async callTool(name, args, meta) { return client.callTool({ name, arguments: args ?? {}, ...(meta ? { _meta: meta } : {}) }); },
     close,

@@ -107,12 +107,44 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/v1\/android\/commands\/([A-Za-z0-9-]+)\/ack$/, null, ({ params, deviceSession }) => services.capabilities.acknowledge(deviceSession.deviceId, params[0]));
   route('POST', /^\/api\/v1\/android\/commands\/([A-Za-z0-9-]+)\/result$/, null, ({ params, body, deviceSession }) => services.capabilities.reportResult(deviceSession.deviceId, params[0], body));
   route('GET', /^\/api\/capabilities$/, PERMISSIONS.AI_VIEW, () => ({ items: services.capabilities.list() }));
-  route('GET', /^\/api\/mcp\/status$/, PERMISSIONS.AI_VIEW, async () => {
+  route('GET', /^\/api\/mcp\/status$/, PERMISSIONS.AI_VIEW, async ({ query }) => {
     const mcp = services.mcp;
     const available = Boolean(mcp) && mcp.unavailable !== true && mcp.isClosed?.() !== true;
     if (!available) return { available: false, toolCount: 0, tools: [], error: mcp?.error || 'خدمة MCP غير متاحة حاليًا' };
+    const startedAt = Date.now();
     const result = await mcp.listTools();
     const tools = Array.isArray(result?.tools) ? result.tools : [];
+    const metadata = Array.isArray(mcp.toolMetadata) ? mcp.toolMetadata : [];
+    const metadataByName = new Map(metadata.map((item) => [item.name, item]));
+    const byCapability = new Map(metadata.map((item) => [item.capability, item]));
+    const since = new Date(Date.now() - 7 * 86400000).toISOString();
+    const rows = db.all(`SELECT c.id, c.intent, c.status, c.plan, c.result, c.employee_id, c.created_at, c.updated_at,
+      e.name AS employee_name FROM ai_commands c LEFT JOIN employees e ON e.id = c.employee_id
+      WHERE c.created_at >= ? ORDER BY c.id DESC LIMIT 250`, [since]);
+    const calls = rows.map((row) => {
+      let plan = null;
+      let resultData = null;
+      try { plan = row.plan ? JSON.parse(row.plan) : null; } catch { plan = null; }
+      try { resultData = row.result ? JSON.parse(row.result) : null; } catch { resultData = null; }
+      const tool = byCapability.get(plan?.capability);
+      if (!tool) return null;
+      return {
+        commandId: row.id,
+        tool: tool.name,
+        capability: tool.capability,
+        status: row.status,
+        state: row.status === 'completed' ? 'completed_verified' : row.status,
+        employeeName: row.employee_name || 'النظام/غير معروف',
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        resultSummary: resultData?.summary || resultData?.message || resultData?.error || null
+      };
+    }).filter(Boolean);
+    const statusFilter = String(query.get('status') || '').trim();
+    const filteredCalls = statusFilter ? calls.filter((item) => item.status === statusFilter) : calls;
+    const counts = calls.reduce((acc, item) => { acc.total += 1; acc[item.status] = (acc[item.status] || 0) + 1; return acc; }, { total: 0 });
+    const successful = counts.completed || 0;
+    const failed = (counts.failed || 0) + (counts.rejected || 0);
     return {
       available: true,
       toolCount: tools.length,
@@ -120,8 +152,12 @@ function createApiServer({ config, db, services, logs, events }) {
         name: tool.name,
         title: tool.title || tool.name,
         description: tool.description || '',
-        inputSchema: tool.inputSchema || { type: 'object', properties: {} }
-      }))
+        inputSchema: tool.inputSchema || { type: 'object', properties: {} },
+        ...(metadataByName.get(tool.name) || {})
+      })),
+      diagnostics: { client: 'in-process', server: 'connected', listToolsMs: Date.now() - startedAt, checkedAt: new Date().toISOString() },
+      stats: { windowDays: 7, total: counts.total, successful, failed, pending: (counts.awaiting_approval || 0) + (counts.planned || 0), byStatus: counts },
+      calls: filteredCalls.slice(0, Math.min(100, Math.max(1, Number(query.get('limit')) || 50)))
     };
   });
   route('POST', /^\/api\/android\/devices\/(\d+)\/commands$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, body, employee }) => services.commandCenter.submitCapability({ capability: body.capability, params: body.params, deviceId: Number(params[0]), employeeId: employee.id, throwOnError: true }));

@@ -3699,19 +3699,37 @@ function mcpSchemaFields(schema) {
 async function renderMcp() {
   const data = await api('/api/mcp/status');
   const tools = Array.isArray(data.tools) ? data.tools : [];
+  const calls = Array.isArray(data.calls) ? data.calls : [];
+  const stats = data.stats || { total: 0, successful: 0, failed: 0, pending: 0, byStatus: {} };
   const statusClass = data.available ? 'ok' : 'off';
   const statusText = data.available ? 'MCP يعمل داخل الخادم' : 'MCP غير متاح';
+  const statusLabel = { completed: 'ناجح', failed: 'فاشل', rejected: 'مرفوض', awaiting_approval: 'بانتظار الموافقة', planned: 'مخطط', approved: 'معتمد', cancelled: 'ملغى' };
+  const callRows = (items) => items.map((item) => `<tr data-mcp-call-row="${esc(`${item.tool} ${item.capability} ${item.employeeName}`.toLowerCase())}"><td>#${esc(item.commandId)}</td><td><strong dir="ltr">${esc(item.tool)}</strong><div class="small muted" dir="ltr">${esc(item.capability)}</div></td><td>${esc(item.employeeName)}</td><td><span class="badge ${item.status === 'completed' ? 'active' : item.status === 'failed' || item.status === 'rejected' ? 'inactive' : 'pending'}">${esc(statusLabel[item.status] || item.status)}</span></td><td>${fmt(item.createdAt)}</td><td class="small">${esc(item.resultSummary || '—')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">لا توجد استدعاءات MCP مسجلة خلال آخر 7 أيام</td></tr>';
   $('#content').innerHTML = `<div class="grid cards">
     <div class="card stat"><div><div class="num">${esc(data.toolCount || 0)}</div><div class="lbl">أداة مسجلة</div></div><div class="ico">🔧</div></div>
+    <div class="card stat"><div><div class="num">${esc(stats.total || 0)}</div><div class="lbl">استدعاء خلال 7 أيام</div></div><div class="ico">📈</div></div>
+    <div class="card stat"><div><div class="num">${esc(stats.successful || 0)}</div><div class="lbl">استدعاء ناجح</div></div><div class="ico">✓</div></div>
+    <div class="card stat"><div><div class="num">${esc(stats.failed || 0)}</div><div class="lbl">فشل أو رفض</div></div><div class="ico">!</div></div>
     <div class="card stat"><div><div class="num"><span class="status-pill ${statusClass}">${statusText}</span></div><div class="lbl">حالة طبقة MCP</div></div><div class="ico">🔗</div></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>أدوات MCP القراءة فقط</h3><p class="muted small">هذه الأدوات تُستخدم تلقائيًا من المساعد الإداري، ولا تنفذ الصفحة أي أداة مباشرة.</p></div><button class="btn sm" id="refresh-mcp">تحديث</button></div>
-    ${data.error ? `<div class="note danger">${esc(data.error)}</div>` : ''}
-    <div class="table-wrap"><table><thead><tr><th>الأداة</th><th>الوصف</th><th>المدخلات</th></tr></thead><tbody>
-      ${tools.map((tool) => `<tr><td><strong dir="ltr">${esc(tool.name)}</strong><div class="small muted">${esc(tool.title)}</div></td><td class="small">${esc(tool.description || '—')}</td><td>${mcpSchemaFields(tool.inputSchema)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا توجد أدوات مسجلة حاليًا</td></tr>'}
-    </tbody></table></div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>التشخيص</h3><p class="muted small">اتصال داخلي داخل نفس Backend، دون منفذ MCP إضافي.</p></div><button class="btn sm" id="refresh-mcp">تحديث الكل</button></div>
+    ${data.error ? `<div class="note danger">${esc(data.error)}</div>` : `<div class="grid"><div class="note">العميل: ${esc(data.diagnostics?.client || '—')} · الخادم: ${esc(data.diagnostics?.server || '—')} · tools/list: ${esc(data.diagnostics?.listToolsMs ?? '—')} ms</div><div class="small muted">آخر فحص: ${fmt(data.diagnostics?.checkedAt)}</div></div>`}
   </div>
-  <div class="two-col" style="margin-top:16px"><div class="card"><h3>طريقة الاستخدام</h3><p class="muted">افتح مركز الأوامر واكتب طلبًا طبيعيًا مثل:</p><ul class="small"><li>اعرض المنتجات الأكثر مبيعًا هذا الأسبوع</li><li>اعرض مبيعات المتجر اليوم</li><li>ابحث عن العملاء ذوي الطلبات الحديثة</li></ul></div><div class="card"><h3>حدود الأمان</h3><p class="muted">MCP هنا للقراءة فقط. العمليات الحساسة لا تظهر ضمن الأدوات، وتبقى عبر مركز الأوامر ومسار الموافقات.</p></div></div>`;
+  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>سجل استدعاءات MCP</h3><p class="muted small">مصدره الرسمي ai_commands، ويعرض الأوامر المطابقة لقدرات MCP فقط.</p></div><div class="actions"><select id="mcp-status-filter"><option value="">كل الحالات</option>${Object.entries(statusLabel).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select><input id="mcp-call-filter" placeholder="بحث بالأداة أو الموظف" style="max-width:220px"></div></div>
+    <div class="table-wrap"><table><thead><tr><th>الأمر</th><th>الأداة</th><th>المستخدم</th><th>الحالة</th><th>الوقت</th><th>النتيجة المختصرة</th></tr></thead><tbody id="mcp-calls-body">${callRows(calls)}</tbody></table></div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>كتالوج الأدوات والسياسات</h3><p class="muted small">الأدوات المعروضة قراءة فقط، ولا يمكن تشغيلها من هذه الصفحة.</p></div><span class="muted small">${esc(tools.length)} أداة</span></div>
+    <div class="table-wrap"><table><thead><tr><th>الأداة</th><th>القدرة</th><th>النطاق</th><th>المخاطر</th><th>المدخلات</th></tr></thead><tbody>${tools.map((tool) => `<tr><td><strong dir="ltr">${esc(tool.name)}</strong><div class="small muted">${esc(tool.title)}</div></td><td dir="ltr" class="small">${esc(tool.capability || '—')}</td><td>${esc(tool.scope || 'desktop')}</td><td><span class="badge ${tool.risk === 'low' ? 'active' : 'inactive'}">${esc(tool.risk || 'غير محدد')}</span></td><td>${mcpSchemaFields(tool.inputSchema)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا توجد أدوات مسجلة حاليًا</td></tr>'}</tbody></table></div>
+  </div>
+  <div class="two-col" style="margin-top:16px"><div class="card"><h3>طريقة الاستخدام</h3><p class="muted">التنفيذ يتم من مركز الأوامر، ويظل خاضعًا للتدقيق والموافقات.</p></div><div class="card"><h3>حدود الأمان</h3><p class="muted">لا تعرض الصفحة محتوى الطلب الكامل أو بيانات النتائج الحساسة، ولا تتجاوز أي موافقة إدارية.</p></div></div>`;
+  const filterCalls = () => {
+    const status = $('#mcp-status-filter').value;
+    const text = $('#mcp-call-filter').value.trim().toLowerCase();
+    const filtered = calls.filter((item) => (!status || item.status === status) && (!text || `${item.tool} ${item.capability} ${item.employeeName}`.toLowerCase().includes(text)));
+    $('#mcp-calls-body').innerHTML = callRows(filtered);
+  };
+  $('#mcp-status-filter').onchange = filterCalls;
+  $('#mcp-call-filter').oninput = filterCalls;
   $('#refresh-mcp').onclick = () => renderMcp().catch((error) => toast(error.message, 'error'));
 }
 

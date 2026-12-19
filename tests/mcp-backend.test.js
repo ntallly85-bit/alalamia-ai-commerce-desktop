@@ -23,6 +23,7 @@ test('MCP is wired in-process on the existing backend without a second listener'
   const { tools } = await app.services.mcp.listTools();
   assert.equal(tools.length, 24);
   assert.equal(tools[0].name, 'store_products_search');
+  assert.equal(app.services.mcp.toolMetadata[0].capability, 'store.products.search');
 
   // The MCP tool must call the same store service instance the backend exposes.
   const product = { id: 21, name: 'عسل جبلي', price: 150, stock: 5 };
@@ -62,6 +63,9 @@ test('MCP is wired in-process on the existing backend without a second listener'
   assert.equal(mcpPayload.toolCount, 24);
   assert.equal(mcpPayload.tools[0].name, 'store_products_search');
   assert.ok(mcpPayload.tools[0].inputSchema);
+  assert.equal(mcpPayload.diagnostics.server, 'connected');
+  assert.equal(mcpPayload.stats.total, 1);
+  assert.equal(mcpPayload.calls[0].tool, 'store_products_search');
 
   app.stop();
   assert.equal(app.services.mcp.isClosed(), true);
