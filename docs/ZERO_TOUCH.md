@@ -72,18 +72,22 @@
 ### خارج المنزل
 
 - لا تفتح 4711/4712 على الإنترنت.
-- استخدم VPN (WireGuard/Tailscale) أو بوابة HTTPS تمرر فقط `/api/v1/android/*` و`/health`.
-- اضبط `androidConnection.externalBaseUrl` أو `ALALAMIA_ANDROID_EXTERNAL_URL`، وفعّل `trustProxy` مع عنوان البوابة.
+- الموصى به: ثبّت Tailscale على Windows والهاتف، ضمّهما إلى tailnet نفسه، واسمح للهاتف بالوصول إلى الكمبيوتر وفق سياسة tailnet. فعّل HTTPS certificates في Tailscale ثم على Windows شغّل `tailscale serve --bg 4711`. هذا يمرر HTTPS داخل tailnet فقط إلى Backend المحلي، ولا تستخدم Funnel.
+- خذ عنوان `https://<اسم-كمبيوتر-windows>.<tailnet>.ts.net` من `tailscale serve status`، ثم عيّنه في Android build كـ`backend_external_url` (HTTPS إلزامي) وفي Desktop كـ`ALALAMIA_ANDROID_EXTERNAL_URL`، وبعدها أعد تشغيل Desktop ليعلن العنوان على LAN.
+- على Windows يمكن حفظ متغير Desktop عبر `setx ALALAMIA_ANDROID_EXTERNAL_URL "https://<اسم-كمبيوتر-windows>.<tailnet>.ts.net"` ثم إغلاق Desktop وفتحه من جديد. لا تشارك عنوان الخدمة مع أجهزة خارج tailnet.
+- الإعداد الافتراضي لا يثق بترويسة وكيل عكسي. مع Tailscale Serve قد يرى Backend المصدر على أنه loopback؛ لذلك يظل التسجيل البعيد بانتظار اعتماد المدير، بينما تسجيل LAN المباشر يبقى تلقائيًا. لا تفعّل `trustProxy` إلا إذا تحققت أن الوكيل محدد وموثوق ومحصور بسياسة وصول مناسبة.
+- لا تفتح 4711/4712 على الإنترنت. للاتصال المحلي اسمح بهما على ملف جدار الحماية الخاص فقط؛ منفذ 4712 مطلوب للاكتشاف داخل الشبكة.
 
 ## 5. إعداد Android
 
 بناء APK عبر GitHub Actions:
 
 - `backend_base_url` = عنوان Windows المحلي (`http://192.168.1.x:4711`).
-- `backend_external_url` = بوابة HTTPS (اختياري).
+- `backend_external_url` = عنوان Tailscale Serve أو بوابة HTTPS موثوقة (اختياري؛ مطلوب إذا كان الهاتف سيبدأ الاتصال وهو خارج LAN).
 
-التطبيق يجرّب بالترتيب: آخر عنوان ناجح ← الاكتشاف ← البوابة ← العنوان المدمج.
-الاكتشاف يعني أن تغيّر IP الكمبيوتر لا يتطلب إعادة بناء، ما دام الهاتف على نفس الشبكة.
+التطبيق يجرّب بالترتيب: العنوان اليدوي المحفوظ (إن وُجد) ← آخر عنوان ناجح ← عناوين LAN المكتشفة ← بوابة HTTPS ← العنوان المضمّن في البناء. لا يُحفظ «آخر عنوان ناجح» إلا بعد نجاح التسجيل أو الاقتران.
+الاكتشاف يعني أن تغيّر IP الكمبيوتر لا يتطلب إعادة بناء، ما دام الهاتف على نفس الشبكة. للبدء من خارج LAN، يجب تضمين `backend_external_url` في APK؛ تغيير إعداد Desktop وحده لا يغيّر APK مثبتًا مسبقًا.
+إذا كان APK الحالي لا يحتوي عنوانًا خارجيًا، فإعداد Desktop وحده لا يكفي لأول اتصال من خارج LAN؛ أعد بناء APK بعنوان `backend_external_url` أو استخدم إصدارًا محدثًا مهيأ له.
 
 ## 6. نموذج الأمان
 

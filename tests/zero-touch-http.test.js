@@ -14,6 +14,9 @@ let base;
 test.before(async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-zt-http-'));
   process.env.ALALAMIA_ADMIN_PASSWORD = 'ZeroTouchPass1!';
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
+    androidConnection: { zeroTouch: { mode: 'auto-any' } }
+  }));
   app = await start({ dataDir, port: 0 });
   base = `http://127.0.0.1:${app.address.port}`;
 });

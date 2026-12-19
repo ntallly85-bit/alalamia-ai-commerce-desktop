@@ -248,13 +248,22 @@ test('zero-touch: heartbeat updates last seen for provisioned devices', async ()
   db.close();
 });
 
-test('zero-touch: private address detection covers LAN ranges only', () => {
-  for (const ip of ['127.0.0.1', '192.168.1.5', '10.1.2.3', '172.16.0.9', '169.254.1.1', '::1', 'fd00::1', 'fe80::1', '::ffff:192.168.0.7']) {
+test('zero-touch: private address detection covers LAN ranges but not loopback', () => {
+  for (const ip of ['192.168.1.5', '10.1.2.3', '172.16.0.9', '169.254.1.1', 'fd00::1', 'fe80::1', '::ffff:192.168.0.7']) {
     assert.equal(isPrivateIp(ip), true, `${ip} should be private`);
   }
-  for (const ip of ['8.8.8.8', '203.0.113.9', '172.32.0.1', '2001:db8::1']) {
+  for (const ip of ['127.0.0.1', '::1', 'localhost', '8.8.8.8', '203.0.113.9', '172.32.0.1', '2001:db8::1']) {
     assert.equal(isPrivateIp(ip), false, `${ip} should be public`);
   }
+});
+
+test('zero-touch: loopback reverse-proxy traffic stays pending without an explicitly trusted proxy', async () => {
+  const { db, provisioning } = await setup({ trustProxy: false });
+  const result = provision(provisioning, newKey(), 'android-proxy0001', '127.0.0.1');
+  assert.equal(result.requiresApproval, true);
+  assert.equal(result.reason, 'untrusted-network');
+  assert.equal(result.device.approvalStatus, 'pending');
+  db.close();
 });
 
 test('zero-touch: forwarded headers are ignored unless the proxy is trusted', async () => {

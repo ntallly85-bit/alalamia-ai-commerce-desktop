@@ -31,11 +31,13 @@ function isStableAndroidDeviceId(value) {
 function isPrivateIp(value) {
   const ip = normalizeIp(value);
   if (!ip) return false;
-  if (ip === '::1' || ip === 'localhost') return true;
+  // Loopback can be the apparent source of an HTTPS reverse proxy (for example,
+  // Tailscale Serve). It is not proof that the original Android client is on LAN.
+  if (ip === '::1' || ip === 'localhost' || ip === '127.0.0.1') return false;
   const v4 = ip.split('.');
   if (v4.length === 4 && v4.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) {
     const [a, b] = v4.map(Number);
-    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
+    return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
   }
   if (ip.includes(':')) {
     // IPv6 unique-local (fc00::/7) and link-local (fe80::/10)
