@@ -324,6 +324,10 @@ if ($rawBody !== '') {
 
 try {
     $data = alamia_dispatch($action, $payload);
+} catch (\Illuminate\Validation\ValidationException $e) {
+    alamia_error(422, 'VALIDATION_ERROR', 'Invalid integration request.');
+} catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+    alamia_error($e->getStatusCode(), 'INTEGRATION_REQUEST_REJECTED', $e->getMessage());
 } catch (InvalidArgumentException $e) {
     alamia_error(422, 'VALIDATION_ERROR', $e->getMessage());
 } catch (RuntimeException $e) {
@@ -635,6 +639,23 @@ function alamia_dispatch(string $action, array $payload): array
     }
 
     switch ($action) {
+        case 'integration.orders.list':
+        case 'integration.orders.get':
+        case 'integration.store.list':
+        case 'integration.firebase.status':
+        case 'integration.firebase.validate':
+            if (!class_exists(\App\Services\DesktopStoreIntegration::class)) {
+                require_once base_path('app/Services/DesktopStoreIntegration.php');
+            }
+            $integration = app(\App\Services\DesktopStoreIntegration::class);
+            return match ($action) {
+                'integration.orders.list' => $integration->listOrders($payload),
+                'integration.orders.get' => $integration->getOrder($payload),
+                'integration.store.list' => $integration->listData($payload),
+                'integration.firebase.status' => $integration->firebaseStatus(),
+                'integration.firebase.validate' => $integration->validateFirebase($payload),
+            };
+
         case 'health':
             return [
                 'status' => 'ok',
@@ -770,6 +791,7 @@ function alamia_capabilities(): array
             'catalog.categories', 'catalog.vendors', 'catalog.brands', 'catalog.offers',
             'cart.create', 'cart.get', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link',
             'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'products.sales', 'products.low_stock', 'crm.customers.insights', 'crm.customers.notification_targets', 'crm.audience.query', 'crm.reminders.query', 'notifications.fcm.send',
+            'integration.orders.list', 'integration.orders.get', 'integration.store.list', 'integration.firebase.status', 'integration.firebase.validate',
             'products.update', 'products.archive', 'orders.update_status',
         ],
         'local_shopping_engine_used' => false,
