@@ -59,7 +59,7 @@ test('MCP STDIO: a spawned server discovers and executes store_products_search',
   await client.connect(transport);
 
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((tool) => tool.name), ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report']);
+  assert.deepEqual(tools.map((tool) => tool.name), ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_products_sales', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report']);
 
   const result = await client.callTool({ name: 'store_products_search', arguments: { query: 'عسل', limit: 5 } });
   assert.notEqual(result.isError, true);

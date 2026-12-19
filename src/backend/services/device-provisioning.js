@@ -9,6 +9,10 @@ const INSTALL_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 const REFRESH_PREFIX = 'ALALAMIA-REFRESH-V1';
 const MAX_PUBLIC_KEY_BYTES = 4096;
 const DEVICE_SCOPES = ['device.data.write', 'device.sync.read', 'device.commands.read'];
+// Two physical phones sharing one install id (cloned firmware/ROM images with a duplicated
+// ANDROID_ID, a copied app backup, or an app cloner) would otherwise silently overwrite each
+// other's refresh token and sessions, so only one of them could stay connected at a time.
+const DEVICE_ID_CONFLICT = 'DEVICE_ID_CONFLICT';
 
 /** Strips IPv4-mapped prefixes, brackets and zone ids so addresses compare reliably. */
 function normalizeIp(value) {
@@ -204,6 +208,17 @@ function createDeviceProvisioningService({ db, config, logs, events }) {
         throw conflict('معرّف التثبيت مسجل بمفتاح جهاز آخر');
       }
       if (keyChanged) {
+        // A different key for a device that was active moments ago from another address is not
+        // a reinstall; it is a second phone presenting the same install id.
+        const graceMs = Math.max(0, Number(settings().keyRotationGraceMinutes ?? 10)) * 60 * 1000;
+        const lastSeenMs = row.last_seen_at ? new Date(row.last_seen_at).getTime() : 0;
+        const lastIp = normalizeIp(row.last_ip);
+        const activeElsewhere = isStableAndroidDeviceId(input.installId)
+          && Boolean(lastIp) && Boolean(ip) && lastIp !== ip && Date.now() - lastSeenMs < graceMs;
+        if (activeElsewhere) {
+          logs?.warn('android_provisioning', 'معرّف الجهاز مستخدم من هاتف آخر نشط مؤخرًا', { id: row.id, lastIp, ip });
+          throw new AppError(DEVICE_ID_CONFLICT, 'معرّف الجهاز مستخدم حاليًا من هاتف آخر. سيعيد التطبيق إنشاء هوية جديدة لهذا الهاتف.', 409);
+        }
         // Reinstalling the same signed Android app creates a new Keystore key. Keep the
         // device row and its approval/sync scope, but invalidate credentials from the old install.
         db.run('DELETE FROM android_device_sessions WHERE device_id = ?', [row.id]);
@@ -327,4 +342,4 @@ function createDeviceProvisioningService({ db, config, logs, events }) {
   return { provision, challenge, refresh, revokeFor, cleanup, resolveClient, publicDevice };
 }
 
-module.exports = { createDeviceProvisioningService, isPrivateIp, normalizeIp };
+module.exports = { createDeviceProvisioningService, isPrivateIp, normalizeIp, DEVICE_ID_CONFLICT };

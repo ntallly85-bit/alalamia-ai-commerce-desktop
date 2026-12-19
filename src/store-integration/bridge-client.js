@@ -322,6 +322,7 @@ class BridgeClient {
   lowStock(params = {}) { return this.request('products.low_stock', params); }
   listOrders(params = {}) { return this.request('orders.list', params); }
   salesSummary(params = {}) { return this.request('sales.summary', params); }
+  productsSales(params = {}) { return this.request('products.sales', params); }
   getOrderStatus(params) { return this.request('orders.status', params); }
   updateProduct(params) { return this.request('products.update', params); }
   archiveProduct(params) { return this.request('products.archive', params); }

@@ -269,3 +269,29 @@ test('zero-touch: forwarded headers are ignored unless the proxy is trusted', as
   assert.equal(trusted.viaTrustedProxy, true);
   db.close();
 });
+
+test('zero-touch: two phones sharing one install id do not kick each other off', async () => {
+  const { db, provisioning, deviceAuth } = await setup();
+  const phoneOne = newKey();
+  const first = provision(provisioning, phoneOne, 'android-shared0001', '192.168.1.20');
+  assert.ok(deviceAuth.authenticateSession(first.accessToken));
+
+  // A second physical phone with the same ANDROID_ID registers from another address seconds later.
+  const phoneTwo = newKey();
+  assert.throws(() => provision(provisioning, phoneTwo, 'android-shared0001', '192.168.1.77'),
+    (error) => error.code === 'DEVICE_ID_CONFLICT' && error.status === 409);
+  // The first phone keeps its session and refresh token.
+  assert.ok(deviceAuth.authenticateSession(first.accessToken));
+  const challenge = provisioning.challenge({ deviceUuid: 'android-shared0001' });
+  const refreshed = provisioning.refresh({ deviceUuid: 'android-shared0001', refreshToken: first.refreshToken, nonce: challenge.nonce, signature: phoneOne.sign(`ALALAMIA-REFRESH-V1|android-shared0001|${challenge.nonce}`) });
+  assert.ok(refreshed.accessToken);
+  db.close();
+});
+
+test('zero-touch: a reinstall from the same address still rotates the key in place', async () => {
+  const { db, provisioning } = await setup();
+  const first = provision(provisioning, newKey(), 'android-reinstall01', '192.168.1.20');
+  const second = provision(provisioning, newKey(), 'android-reinstall01', '192.168.1.20');
+  assert.equal(second.device.id, first.device.id);
+  db.close();
+});

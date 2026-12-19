@@ -18,10 +18,10 @@ test('MCP is wired in-process on the existing backend without a second listener'
   });
 
   assert.equal(app.services.mcp.unavailable, undefined, app.services.mcp.error || '');
-  assert.deepEqual(app.services.mcp.toolNames, ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']);
+  assert.deepEqual(app.services.mcp.toolNames, ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_products_sales', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']);
 
   const { tools } = await app.services.mcp.listTools();
-  assert.equal(tools.length, 23);
+  assert.equal(tools.length, 24);
   assert.equal(tools[0].name, 'store_products_search');
 
   // The MCP tool must call the same store service instance the backend exposes.

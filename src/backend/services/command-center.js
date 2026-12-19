@@ -259,6 +259,29 @@ function createCommandCenter({ db, logs, admin, messaging, store, capabilities, 
 
   async function topProductsResult(requestedLimit) {
     const max = Math.min(20, Math.max(1, Number(requestedLimit) || 10));
+    if (typeof store.productsSales === 'function') {
+      try {
+        const sales = await store.productsSales({ days: 30, limit: max });
+        const products = (sales?.products || []).map((item) => ({
+          id: item.product_id ?? item.id,
+          name: item.name,
+          quantity_sold: item.quantity_sold,
+          sales_total: item.sales_total,
+          currency: item.currency || sales.currency || null
+        })).filter((item) => item.id);
+        if (products.length) {
+          const days = sales.period?.days || sales.days || 30;
+          const currency = sales.currency || products[0]?.currency || '';
+          return {
+            summary: `أفضل المنتجات مبيعًا خلال ${days} يومًا:\n${products.map((product, index) => `${index + 1}. ${product.name || `#${product.id}`} — الكمية: ${product.quantity_sold ?? '—'} — المبيعات: ${product.sales_total ?? '—'} ${product.currency || currency}`).join('\n')}`,
+            data: { products, items: products, total: products.length, period: sales.period || { days }, currency, source: sales.source || 'جسر المتجر' },
+            source: sales.source || 'جسر المتجر'
+          };
+        }
+      } catch (error) {
+        logs.warn('ai_command', 'تعذر جلب مبيعات المنتجات من المتجر', { error: error.message });
+      }
+    }
     const collected = [];
     for (const type of ['featured', 'flash', 'offers']) {
       try {

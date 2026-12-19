@@ -29,7 +29,8 @@ async function setup(t) {
     lowStock: async () => ({ items: [{ id: 12, name: 'عسل سدر', stock: 2 }], source: 'bridge', coverage: 'all' }),
     listOrders: async ({ days }) => ({ total: 1, orders: [{ id: 7, status: 'processing' }], days, source: 'bridge' }),
     getOrderStatus: async ({ orderId }) => ({ order: { id: orderId, status: 'completed' } }),
-    salesSummary: async ({ days }) => ({ daily: [], totals: { orders: 1, revenue: 60 }, days, currency: 'SAR', source: 'bridge' })
+    salesSummary: async ({ days }) => ({ daily: [], totals: { orders: 1, revenue: 60 }, days, currency: 'SAR', source: 'bridge' }),
+    productsSales: async ({ days, limit }) => ({ period: { days }, currency: 'YER', products: [{ product_id: 12, name: 'عسل سدر', quantity_sold: 9, sales_total: 540, currency: 'YER' }], total: 1, days, limit, source: 'bridge' })
   };
   const messaging = {
     listCustomers: ({ q }) => ({ total: 1, items: [{ id: 5, name: 'أحمد', phone: '0500000000' }], q, source: 'db' }),
@@ -37,7 +38,8 @@ async function setup(t) {
   };
   const scheduler = {
     list: () => [
-      { id: 3, name: 'تقرير يومي', status: 'active', nextRunAt: '2026-12-18T09:00:00.000Z' },
+      // Keep the active task out of the overdue branch regardless of the runner's current date.
+      { id: 3, name: 'تقرير يومي', status: 'active', nextRunAt: '2099-12-18T09:00:00.000Z' },
       { id: 4, name: 'تذكير السلات', status: 'failed', lastError: 'bridge timeout' }
     ],
     get: (id) => ({ id, name: 'تقرير يومي', status: 'failed', lastError: 'bridge timeout' }),
@@ -102,6 +104,13 @@ test('MCP store tools return real store results', async (t) => {
   const lowStock = await call('store_products_low_stock', { threshold: 5 });
   assert.equal(lowStock.body.ok, true);
   assert.equal(lowStock.body.result.items[0].stock, 2);
+
+  const bestSelling = await call('store_products_sales', { days: 7, limit: 5 });
+  assert.equal(bestSelling.body.ok, true);
+  assert.equal(bestSelling.body.result.total, 1);
+  assert.equal(bestSelling.body.result.products[0].name, 'عسل سدر');
+  assert.equal(bestSelling.body.result.products[0].quantity_sold, 9);
+  assert.equal(bestSelling.body.result.currency, 'YER');
 
   const order = await call('store_orders_get', { orderId: 7, phone: '0500000000' });
   assert.equal(order.body.ok, true);

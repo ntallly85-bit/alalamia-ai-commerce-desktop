@@ -12,7 +12,7 @@
         ├── MCP Selector  ──►  MCP Client (InMemoryTransport)
         │                              │
         │                              ▼
-        │                       MCP Server (23 أداة قراءة)
+        │                       MCP Server (24 أداة قراءة)
         │                              │
         │                              ▼
         │                       Capability Registry
@@ -32,13 +32,14 @@
 - الأدوات الحساسة (`approval=true`) مرفوضة في `assertExposable` ولا تظهر في `tools/list`.
 - منفّذ Android يظل منفّذًا للأوامر المدعومة، وليس جهة اعتماد.
 
-## كتالوج الأدوات (23 أداة)
+## كتالوج الأدوات (24 أداة)
 
 | المجال | الأداة | القدرة |
 |---|---|---|
 | المتجر | `store_products_search` | `store.products.search` |
 | المتجر | `store_products_get` | `store.products.get` |
 | المتجر | `store_products_low_stock` | `store.products.low_stock` |
+| المتجر | `store_products_sales` | `store.products.sales` |
 | المتجر | `store_orders_today` | `store.orders.today` |
 | المتجر | `store_orders_get` | `store.orders.get` |
 | المتجر | `store_sales_summary` | `store.sales.summary` |
@@ -74,6 +75,28 @@
 - `ssh.exec`
 
 `ssh.diagnose` و`worker.termux.*` و`device.status` قدرات Android/SSH لا تُعرض عبر MCP في هذه المرحلة؛ تبقى عبر مسار الأجهزة الحالي.
+
+## التذكيرات الحقيقية
+
+`marketing_reminders_candidates` يقرأ من `crm.reminders.query` في جسر Laravel. الخدمة المنفذة على الخادم:
+
+`Modules/NotificationCenter/app/Services/StoreReminderQueryService.php`
+
+الأنواع المدعومة من بيانات المتجر الفعلية:
+
+- `product_repurchase`: عملاء اشتروا منتجًا ومرت مدة إعادة الشراء.
+- `abandoned_cart`: سلات لم تُتبع بطلب بعد المدة المحددة.
+- `back_in_stock`: مشترو منتج عاد إلى المخزون.
+- `new_product` و`related_product`: عملاء من تصنيف المنتج لم يشتروا المنتج نفسه.
+- `low_stock_alert` و`out_of_stock_alert`: تنبيهات مخزون للمسؤول.
+- `late_order` و`order_followup`: تنبيهات طلبات للمسؤول.
+
+الأنواع غير المتاحة تُعيد `data_status=unavailable` مع سبب واضح:
+
+- `offer_expiry`: لا يوجد حقل تاريخ انتهاء عرض في جدول المنتجات.
+- `sync_failure`: لا يوجد مصدر مزامنة مسجل على الخادم.
+
+كل نتيجة تحتوي `candidates` و`summary` و`data_status` و`reason` و`generated_at`. الهواتف تُقنَّع في معاينة Desktop، ولا يُرسل شيء (`sendAttempted: false`). عندما تكون حالة الموافقة/الانقطاع غير معروفة تُعيد الخدمة `data_status=unverified` بدل ادعاء التحقق.
 
 ## كيف يتصل الوكيل
 
@@ -119,7 +142,7 @@ ALALAMIA_BRIDGE_SECRET="..." \
 npm run mcp:server
 ```
 
-خادم STDIO المستقل يعرض أدوات المتجر السبعة فقط لأنها الوحيدة التي تملك مسار تنفيذ كاملًا في تلك العملية. الخادم داخل التطبيق يعرض الأدوات الـ23.
+خادم STDIO المستقل يعرض أدوات المتجر الثمانية فقط لأنها الوحيدة التي تملك مسار تنفيذ كاملًا في تلك العملية. الخادم داخل التطبيق يعرض الأدوات الـ24.
 
 ## الاختبارات
 
