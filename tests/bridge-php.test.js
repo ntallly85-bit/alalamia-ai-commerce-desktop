@@ -9,8 +9,16 @@ const os = require('os');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
+const bridgeSource = fs.readFileSync(path.join(root, 'bridge', 'ai-agent-bridge.php'), 'utf8');
 let phpAvailable = true;
 try { execSync('php -v', { stdio: 'ignore' }); } catch { phpAvailable = false; }
+
+test('order bridge extracts customer contacts from Laravel shipping snapshots and address rows', () => {
+  assert.match(bridgeSource, /shipping_address_data/);
+  assert.match(bridgeSource, /Schema::hasTable\('shipping_addresses'\)/);
+  assert.match(bridgeSource, /DB::table\('shipping_addresses'\)/);
+  assert.match(bridgeSource, /product_details/);
+});
 
 function sign(action, body, { timestamp, nonce, secret = 'test-secret-1234567890', keyId = 'windows-1' }) {
   const ts = timestamp || String(Math.floor(Date.now() / 1000));

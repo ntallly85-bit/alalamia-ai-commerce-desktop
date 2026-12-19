@@ -1358,20 +1358,38 @@ function alamia_order_customer_data($order, array $orderColumns): array
         if ($user) {
             $first = $user->f_name ?? $user->first_name ?? null;
             $last = $user->l_name ?? $user->last_name ?? null;
-            $customer['name'] = $user->name ?? (trim((string) $first . ' ' . (string) $last) ?: null);
+            $userName = trim((string) ($user->name ?? ''));
+            $customer['name'] = $userName !== '' ? $userName : (trim((string) $first . ' ' . (string) $last) ?: null);
             $customer['phone'] = in_array('phone', $userColumns, true) ? ($user->phone ?? null) : null;
             $customer['email'] = in_array('email', $userColumns, true) ? ($user->email ?? null) : null;
         }
     }
     $shipping = null;
-    if (in_array('shipping_address', $orderColumns, true)) {
-        $raw = $order->shipping_address ?? null;
-        $decoded = is_string($raw) ? json_decode($raw, true) : null;
-        $shipping = is_array($decoded) ? $decoded : $raw;
-        if (is_array($shipping)) {
-            $customer['name'] = $customer['name'] ?: ($shipping['contact_person_name'] ?? $shipping['name'] ?? null);
-            $customer['phone'] = $customer['phone'] ?: ($shipping['phone'] ?? null);
+    foreach (['shipping_address_data', 'billing_address_data'] as $dataColumn) {
+        if (!in_array($dataColumn, $orderColumns, true) || empty($order->{$dataColumn})) continue;
+        $decoded = is_string($order->{$dataColumn}) ? json_decode($order->{$dataColumn}, true) : null;
+        if (is_array($decoded)) { $shipping = $decoded; break; }
+    }
+    if (!$shipping && in_array('shipping_address', $orderColumns, true)) {
+        $addressId = $order->shipping_address ?? null;
+        if (is_numeric($addressId) && \Illuminate\Support\Facades\Schema::hasTable('shipping_addresses')) {
+            $addressColumns = alamia_columns('shipping_addresses');
+            if (in_array('id', $addressColumns, true)) {
+                $selected = array_values(array_intersect(['id', 'customer_id', 'is_guest', 'contact_person_name', 'email', 'address_type', 'address', 'city', 'zip', 'phone', 'state', 'country', 'latitude', 'longitude'], $addressColumns));
+                if ($selected) {
+                    $addressRow = \Illuminate\Support\Facades\DB::table('shipping_addresses')->where('id', (int) $addressId)->first($selected);
+                    if ($addressRow) $shipping = (array) $addressRow;
+                }
+            }
+        } elseif (is_string($addressId)) {
+            $decoded = json_decode($addressId, true);
+            if (is_array($decoded)) $shipping = $decoded;
         }
+    }
+    if (is_array($shipping)) {
+        $customer['name'] = $customer['name'] ?: ($shipping['contact_person_name'] ?? $shipping['name'] ?? null);
+        $customer['phone'] = $customer['phone'] ?: ($shipping['phone'] ?? null);
+        $customer['email'] = $customer['email'] ?: ($shipping['email'] ?? null);
     }
     return ['customer' => $customer, 'shipping_address' => $shipping];
 }

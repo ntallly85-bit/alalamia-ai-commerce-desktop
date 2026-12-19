@@ -383,7 +383,13 @@ function orderAmount(value) { return value == null ? '—' : money(value); }
 function orderCustomer(order) { return order.source?.customer || order.source || {}; }
 function orderCustomerName(order) { const c = orderCustomer(order); return c.name || c.full_name || [c.first_name, c.last_name].filter(Boolean).join(' ') || 'غير متوفر'; }
 function orderCustomerPhone(order) { const c = orderCustomer(order); return c.phone || c.mobile || 'غير متوفر'; }
-function orderAddress(order) { const address = order.source?.shipping_address || order.source?.shipping || order.source?.customer?.address; return typeof address === 'string' ? address : (address ? Object.values(address).filter(Boolean).join('، ') : 'غير متوفر'); }
+function orderAddress(order) {
+  const address = order.source?.shipping_address || order.source?.shipping || order.source?.customer?.address;
+  if (typeof address === 'string') return address;
+  if (!address || typeof address !== 'object') return 'غير متوفر';
+  const parts = ['address', 'city', 'state', 'country', 'zip'].map((key) => address[key]).filter(Boolean);
+  return parts.join('، ') || 'غير متوفر';
+}
 
 function playNewOrderSound() {
   try {
