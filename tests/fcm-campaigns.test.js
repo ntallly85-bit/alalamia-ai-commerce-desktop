@@ -248,7 +248,8 @@ test('migration from schema 21 preserves legacy plan/task states and does not au
   const before = f.db.get('SELECT status,next_run_at,run_count FROM scheduler_tasks WHERE id=?', [task.id]);
   f.db.close();
   await f.db.init();
-  assert.equal(f.db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 29);
+  assert.equal(f.db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 30);
+  assert.ok(f.db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='store_orders'"));
   assert.deepEqual(f.db.get('SELECT status,next_run_at,run_count FROM scheduler_tasks WHERE id=?', [task.id]), before);
   assert.equal(f.service.get(p.id).status, 'sent');
   assert.equal(f.service.get(p.id).liveConfirmedAt, null);

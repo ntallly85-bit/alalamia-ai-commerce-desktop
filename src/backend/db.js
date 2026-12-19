@@ -1023,6 +1023,27 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_ssh_runs_connection ON ssh_runs(connection_id, id);
   ` }
+  ,{ version: 30, name: 'local-store-orders-inbox', sql: `
+    CREATE TABLE IF NOT EXISTS store_orders (
+      id INTEGER PRIMARY KEY,
+      status TEXT,
+      payment_status TEXT,
+      amount REAL,
+      created_at TEXT,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      first_seen_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_store_orders_created ON store_orders(created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_store_orders_unread ON store_orders(is_read, created_at DESC);
+    CREATE TABLE IF NOT EXISTS store_order_sync_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      last_success_at TEXT,
+      last_error TEXT,
+      updated_at TEXT
+    );
+  ` }
 ];
 
 class Database {

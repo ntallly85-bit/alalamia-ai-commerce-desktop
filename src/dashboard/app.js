@@ -36,6 +36,8 @@ const S = {
   wsState: { label: 'غير متصل', state: 'off' },
   employees: [],
   statusTimer: null,
+  ordersPollTimer: null,
+  orderAudioContext: null,
   pillTimer: null,
   chatSession: 'default',
   chatSessions: [],
@@ -139,6 +141,7 @@ const TITLES = {
   dashboard: ['لوحة الإحصائيات', 'نظرة سريعة على المحادثات والاتصال'],
   conversations: ['محادثة العميل وصندوق الموظف', 'محاكي محادثة طبيعية مع مساعد المتجر، وصندوق المحادثات الفعلية'],
   customers: ['العملاء', 'بيانات العملاء القادمة من القنوات'],
+  orders: ['طلبات المتجر', 'طلبات المتجر المحفوظة محليًا مع تنبيه للطلبات الجديدة'],
   employees: ['الموظفون', 'الحسابات والصلاحيات'],
   roles: ['الأدوار والصلاحيات', 'مصفوفة الصلاحيات لكل دور'],
   'android-devices': ['أجهزة Android', 'تسجيل الأجهزة واعتمادها ومتابعة حالتها'],
@@ -356,6 +359,7 @@ async function navigate(view) {
   if (view === 'command-center' && !isAdmin()) return toast('المحادثة الإدارية مخصصة للمدير فقط', 'error');
   S.view = view;
   if (S.statusTimer) { clearInterval(S.statusTimer); S.statusTimer = null; }
+  if (S.ordersPollTimer) { clearInterval(S.ordersPollTimer); S.ordersPollTimer = null; }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   const [title, subtitle] = TITLES[view] || ['', ''];
   $('#view-title').textContent = title;
@@ -364,6 +368,114 @@ async function navigate(view) {
   const render = RENDERERS[view];
   if (!render) return;
   try { await render(); } catch (error) { $('#content').innerHTML = `<div class="note danger">${esc(error.message)}</div>`; }
+}
+
+/* ----------------------------- store orders inbox ----------------------------- */
+
+function orderStatusLabel(value) {
+  const labels = { pending: 'معلق', processing: 'قيد المعالجة', completed: 'مكتمل', delivered: 'تم التسليم', canceled: 'ملغي', cancelled: 'ملغي', failed: 'فشل' };
+  return labels[String(value || '').toLowerCase()] || value || 'غير محدد';
+}
+
+function orderAmount(value) { return value == null ? '—' : money(value); }
+
+function playNewOrderSound() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    S.orderAudioContext ||= new Ctx();
+    if (S.orderAudioContext.state === 'suspended') S.orderAudioContext.resume().catch(() => {});
+    const ctx = S.orderAudioContext;
+    [880, 1174].forEach((frequency, index) => {
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = ctx.currentTime + index * 0.16;
+      oscillator.type = 'sine'; oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+      oscillator.connect(gain); gain.connect(ctx.destination);
+      oscillator.start(start); oscillator.stop(start + 0.24);
+    });
+  } catch { /* صوت التنبيه تحسين اختياري ولا يعطل استقبال الطلب */ }
+}
+
+function showNewOrderModal(order, count = 1) {
+  const source = order.source || {};
+  const details = [
+    ['رقم الطلب', `#${order.id}`], ['الحالة', orderStatusLabel(order.status)],
+    ['حالة الدفع', orderStatusLabel(order.payment_status)], ['الإجمالي', orderAmount(order.amount)],
+    ['تاريخ الإنشاء', fmt(order.created_at)], ['معرّف العميل', source.customer_id || 'غير وارد من الجسر']
+  ];
+  $('#modal-root').innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="order-alert-title">
+    <h3 id="order-alert-title">طلب متجر جديد${count > 1 ? ` — ${count} طلبات` : ''}</h3>
+    <p class="small muted">تم حفظ الطلب محليًا. التفاصيل المعروضة هي الحقول التي يوفرها جسر المتجر الحالي.</p>
+    <dl class="kv">${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+    <div class="modal-actions"><button type="button" class="btn" id="order-alert-close">إغلاق</button><button type="button" class="btn primary" id="order-alert-open">عرض صندوق الطلبات</button></div>
+  </section></div>`;
+  $('#order-alert-close').onclick = () => closeModal();
+  $('#order-alert-open').onclick = async () => { closeModal(); await navigate('orders'); };
+}
+
+function orderRows(items) {
+  return items.map((order) => `<tr><td><button class="btn sm" data-open-order="${esc(order.id)}">#${esc(order.id)}</button>${order.is_read ? '' : ' <span class="badge pending">جديد</span>'}</td><td>${esc(orderStatusLabel(order.status))}</td><td>${esc(orderStatusLabel(order.payment_status))}</td><td>${esc(orderAmount(order.amount))}</td><td>${esc(fmt(order.created_at))}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا توجد طلبات محفوظة في الفترة المحددة</td></tr>';
+}
+
+function bindOrderRows() {
+  $$('[data-open-order]').forEach((button) => { button.onclick = guard(async () => {
+    const order = await api(`/api/store/orders/${encodeURIComponent(button.dataset.openOrder)}`);
+    const details = [['رقم الطلب', `#${order.id}`], ['الحالة', orderStatusLabel(order.status)], ['الدفع', orderStatusLabel(order.payment_status)], ['الإجمالي', orderAmount(order.amount)], ['التاريخ', fmt(order.created_at)], ['معرّف العميل', order.source?.customer_id || '—']];
+    modal(`تفاصيل الطلب #${order.id}`, `<dl class="kv">${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl><p class="small muted">المتاح في الاستجابة الحالية لا يتضمن عناصر المنتجات أو عنوان الشحن.</p>`, async () => {
+      await api(`/api/store/orders/${order.id}/read`, { method: 'POST' });
+      toast('تم وضع علامة مقروء على الطلب', 'ok');
+      await renderStoreOrders({ sync: false });
+    });
+  }); });
+}
+
+async function syncStoreOrders({ notify = true, paint = true } = {}) {
+  const result = await api('/api/store/orders/sync', { method: 'POST', body: { days: 30, limit: 50 } });
+  if (notify && result.newOrders?.length) {
+    playNewOrderSound();
+    showNewOrderModal(result.newOrders[0], result.newOrders.length);
+  }
+  if (paint && S.view === 'orders') {
+    const data = await api('/api/store/orders?days=30&limit=100');
+    const body = $('#store-orders-body');
+    if (body) body.innerHTML = orderRows(data.items || []);
+    bindOrderRows();
+    const state = $('#store-orders-updated');
+    if (state) state.textContent = `آخر مزامنة ناجحة: ${fmt(result.syncedAt)} — المصدر: ${result.source || 'جسر المتجر'}`;
+  }
+  return result;
+}
+
+async function renderStoreOrders({ sync = true } = {}) {
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><div><h3>صندوق طلبات المتجر</h3><p class="small muted" id="store-orders-updated">جارٍ قراءة حالة المزامنة…</p></div><div class="actions"><select id="store-orders-days" aria-label="الفترة"><option value="1">آخر يوم</option><option value="7">آخر 7 أيام</option><option value="30" selected>آخر 30 يومًا</option></select><button class="btn primary" id="store-orders-sync">مزامنة الآن</button></div></div>
+    <div class="table-wrap"><table><thead><tr><th>الطلب</th><th>الحالة</th><th>الدفع</th><th>الإجمالي</th><th>تاريخ الإنشاء</th></tr></thead><tbody id="store-orders-body"><tr><td colspan="5" class="empty">جارٍ التحميل…</td></tr></tbody></table></div>
+    <p class="small muted">تُحفظ نسخة مختصرة من الطلبات في قاعدة Desktop المحلية. التحديث التلقائي كل دقيقة أثناء فتح هذه الصفحة. تنبيه Firebase الحالي يخص إشعارات العملاء؛ لا يُستخدم هنا بدل مزامنة الطلبات.</p></div>`;
+  const loadRows = async () => {
+    const days = Number($('#store-orders-days')?.value) || 30;
+    const data = await api(`/api/store/orders?days=${days}&limit=100`);
+    $('#store-orders-body').innerHTML = orderRows(data.items || []);
+    bindOrderRows();
+    const syncState = await api('/api/store/orders/sync-status');
+    $('#store-orders-updated').textContent = syncState.last_success_at ? `آخر مزامنة ناجحة: ${fmt(syncState.last_success_at)}${syncState.last_error ? ` — خطأ حديث: ${syncState.last_error}` : ''}` : 'لم تتم المزامنة بعد';
+  };
+  try {
+    if (sync) await syncStoreOrders({ notify: true, paint: false });
+    await loadRows();
+  } catch (error) {
+    $('#store-orders-updated').textContent = `تعذرت المزامنة: ${error.message}`;
+    const cached = await api('/api/store/orders?days=30&limit=100').catch(() => ({ items: [] }));
+    $('#store-orders-body').innerHTML = orderRows(cached.items || []); bindOrderRows();
+  }
+  $('#store-orders-days').onchange = loadRows;
+  $('#store-orders-sync').onclick = guard(async () => { const result = await syncStoreOrders({ notify: true, paint: false }); await loadRows(); if (!result.newOrders?.length) toast('تم تحديث قائمة الطلبات', 'ok'); });
+  if (S.ordersPollTimer) clearInterval(S.ordersPollTimer);
+  S.ordersPollTimer = setInterval(() => {
+    if (S.view === 'orders' && !document.hidden) syncStoreOrders({ notify: true }).catch((error) => toast(`فشلت مزامنة الطلبات: ${error.message}`, 'error'));
+  }, 60000);
 }
 
 /* ----------------------------- dashboard ----------------------------- */
@@ -4058,6 +4170,7 @@ const RENDERERS = {
   dashboard: renderDashboard,
   conversations: renderConversations,
   customers: renderCustomers,
+  orders: renderStoreOrders,
   employees: renderEmployees,
   roles: renderRoles,
   'android-devices': renderAndroidDevices,
