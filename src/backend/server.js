@@ -107,6 +107,23 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/v1\/android\/commands\/([A-Za-z0-9-]+)\/ack$/, null, ({ params, deviceSession }) => services.capabilities.acknowledge(deviceSession.deviceId, params[0]));
   route('POST', /^\/api\/v1\/android\/commands\/([A-Za-z0-9-]+)\/result$/, null, ({ params, body, deviceSession }) => services.capabilities.reportResult(deviceSession.deviceId, params[0], body));
   route('GET', /^\/api\/capabilities$/, PERMISSIONS.AI_VIEW, () => ({ items: services.capabilities.list() }));
+  route('GET', /^\/api\/mcp\/status$/, PERMISSIONS.AI_VIEW, async () => {
+    const mcp = services.mcp;
+    const available = Boolean(mcp) && mcp.unavailable !== true && mcp.isClosed?.() !== true;
+    if (!available) return { available: false, toolCount: 0, tools: [], error: mcp?.error || 'خدمة MCP غير متاحة حاليًا' };
+    const result = await mcp.listTools();
+    const tools = Array.isArray(result?.tools) ? result.tools : [];
+    return {
+      available: true,
+      toolCount: tools.length,
+      tools: tools.map((tool) => ({
+        name: tool.name,
+        title: tool.title || tool.name,
+        description: tool.description || '',
+        inputSchema: tool.inputSchema || { type: 'object', properties: {} }
+      }))
+    };
+  });
   route('POST', /^\/api\/android\/devices\/(\d+)\/commands$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, body, employee }) => services.commandCenter.submitCapability({ capability: body.capability, params: body.params, deviceId: Number(params[0]), employeeId: employee.id, throwOnError: true }));
   route('GET', /^\/api\/android\/commands$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ query }) => services.capabilities.listCommands({ deviceId: query.get('deviceId'), status: query.get('status'), limit: query.get('limit') }));
   route('GET', /^\/api\/android\/commands\/([A-Za-z0-9-]+)$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ params }) => services.capabilities.getCommand(params[0]));

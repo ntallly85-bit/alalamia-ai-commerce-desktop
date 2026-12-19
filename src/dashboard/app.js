@@ -149,6 +149,7 @@ const TITLES = {
   marketing: ['التسويق الموحد', 'جمهور واحد، رسائل، قنوات، مهام وموافقات من محرك التنفيذ المركزي'],
   'command-center': ['مركز قيادة الذكاء الاصطناعي', 'أرسل أوامر عربية، راجع الخطة، ووافق على العمليات الحساسة'],
   ai: ['إعدادات الذكاء الاصطناعي', 'مزودات النماذج المحلية والتحقق منها'],
+  mcp: ['MCP والأدوات', 'حالة طبقة MCP والأدوات القراءة فقط المسجلة في النظام'],
   knowledge: ['معرفة المتجر', 'التصنيفات والعلامات والبائعون'],
   connection: ['الاتصال والجسر', 'عنوان جسر Laravel ومفتاح الأمان'],
   logs: ['سجل الأخطاء', 'أحداث النظام والأخطاء'],
@@ -3683,6 +3684,37 @@ function providerModal(provider) {
 
 /* ----------------------------- knowledge ----------------------------- */
 
+function mcpSchemaFields(schema) {
+  const properties = schema?.properties || {};
+  const required = new Set(Array.isArray(schema?.required) ? schema.required : []);
+  const names = Object.keys(properties);
+  if (!names.length) return '<span class="small muted">لا توجد مدخلات مطلوبة</span>';
+  return names.map((name) => {
+    const rule = properties[name] || {};
+    const type = rule.type || 'any';
+    return `<span class="badge inactive" dir="ltr">${esc(name)}: ${esc(type)}${required.has(name) ? ' *' : ''}</span>`;
+  }).join(' ');
+}
+
+async function renderMcp() {
+  const data = await api('/api/mcp/status');
+  const tools = Array.isArray(data.tools) ? data.tools : [];
+  const statusClass = data.available ? 'ok' : 'off';
+  const statusText = data.available ? 'MCP يعمل داخل الخادم' : 'MCP غير متاح';
+  $('#content').innerHTML = `<div class="grid cards">
+    <div class="card stat"><div><div class="num">${esc(data.toolCount || 0)}</div><div class="lbl">أداة مسجلة</div></div><div class="ico">🔧</div></div>
+    <div class="card stat"><div><div class="num"><span class="status-pill ${statusClass}">${statusText}</span></div><div class="lbl">حالة طبقة MCP</div></div><div class="ico">🔗</div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>أدوات MCP القراءة فقط</h3><p class="muted small">هذه الأدوات تُستخدم تلقائيًا من المساعد الإداري، ولا تنفذ الصفحة أي أداة مباشرة.</p></div><button class="btn sm" id="refresh-mcp">تحديث</button></div>
+    ${data.error ? `<div class="note danger">${esc(data.error)}</div>` : ''}
+    <div class="table-wrap"><table><thead><tr><th>الأداة</th><th>الوصف</th><th>المدخلات</th></tr></thead><tbody>
+      ${tools.map((tool) => `<tr><td><strong dir="ltr">${esc(tool.name)}</strong><div class="small muted">${esc(tool.title)}</div></td><td class="small">${esc(tool.description || '—')}</td><td>${mcpSchemaFields(tool.inputSchema)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا توجد أدوات مسجلة حاليًا</td></tr>'}
+    </tbody></table></div>
+  </div>
+  <div class="two-col" style="margin-top:16px"><div class="card"><h3>طريقة الاستخدام</h3><p class="muted">افتح مركز الأوامر واكتب طلبًا طبيعيًا مثل:</p><ul class="small"><li>اعرض المنتجات الأكثر مبيعًا هذا الأسبوع</li><li>اعرض مبيعات المتجر اليوم</li><li>ابحث عن العملاء ذوي الطلبات الحديثة</li></ul></div><div class="card"><h3>حدود الأمان</h3><p class="muted">MCP هنا للقراءة فقط. العمليات الحساسة لا تظهر ضمن الأدوات، وتبقى عبر مركز الأوامر ومسار الموافقات.</p></div></div>`;
+  $('#refresh-mcp').onclick = () => renderMcp().catch((error) => toast(error.message, 'error'));
+}
+
 async function renderKnowledge() {
   const [status, documents] = await Promise.all([api('/api/knowledge/status'), api('/api/knowledge/documents')]);
   $('#content').innerHTML = `<div class="grid cards">
@@ -4018,6 +4050,7 @@ const RENDERERS = {
   marketing: renderMarketing,
   'command-center': renderCommandCenter,
   ai: renderAI,
+  mcp: renderMcp,
   knowledge: renderKnowledge,
   connection: renderConnection,
   logs: renderLogs,

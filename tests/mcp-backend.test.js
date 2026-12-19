@@ -45,6 +45,24 @@ test('MCP is wired in-process on the existing backend without a second listener'
   const capabilities = await fetch(`http://127.0.0.1:${app.address.port}/api/capabilities`);
   assert.equal(capabilities.status, 401);
 
+  const login = await fetch(`http://127.0.0.1:${app.address.port}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: process.env.ALALAMIA_ADMIN_PASSWORD })
+  });
+  assert.equal(login.status, 200);
+  const session = await login.json();
+  const mcpStatus = await fetch(`http://127.0.0.1:${app.address.port}/api/mcp/status`, {
+    headers: { authorization: `Bearer ${session.data.token}` }
+  });
+  assert.equal(mcpStatus.status, 200);
+  const mcpResponse = await mcpStatus.json();
+  const mcpPayload = mcpResponse.data;
+  assert.equal(mcpPayload.available, true);
+  assert.equal(mcpPayload.toolCount, 24);
+  assert.equal(mcpPayload.tools[0].name, 'store_products_search');
+  assert.ok(mcpPayload.tools[0].inputSchema);
+
   app.stop();
   assert.equal(app.services.mcp.isClosed(), true);
 });
