@@ -27,7 +27,12 @@ const EXPOSED_CAPABILITIES = Object.freeze([
   'device.status.all',
   'tasks.list',
   'tasks.get',
-  'tasks.failed'
+  'tasks.failed',
+  'system.health',
+  'android.devices.health',
+  'command.audit.search',
+  'mcp.usage.analytics',
+  'operations.daily_report'
 ]);
 
 // The STDIO inspection process only wires the store bridge, so it advertises the

@@ -18,10 +18,10 @@ test('MCP is wired in-process on the existing backend without a second listener'
   });
 
   assert.equal(app.services.mcp.unavailable, undefined, app.services.mcp.error || '');
-  assert.deepEqual(app.services.mcp.toolNames, ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_products_sales', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed']);
+  assert.deepEqual(app.services.mcp.toolNames, ['store_products_search', 'store_products_get', 'store_products_low_stock', 'store_products_sales', 'store_orders_today', 'store_orders_get', 'store_sales_summary', 'composite_low_stock_report', 'crm_customers_search', 'crm_customers_get', 'crm_customers_segment_preview', 'crm_customers_insights', 'marketing_audience_preview', 'marketing_reminders_candidates', 'marketing_events_upcoming', 'marketing_campaigns_list', 'marketing_campaigns_get', 'marketing_templates_list', 'marketing_segments_list', 'marketing_groups_list', 'device_status_all', 'tasks_list', 'tasks_get', 'tasks_failed', 'system_health', 'android_devices_health', 'command_audit_search', 'mcp_usage_analytics', 'operations_daily_report']);
 
   const { tools } = await app.services.mcp.listTools();
-  assert.equal(tools.length, 24);
+  assert.equal(tools.length, 29);
   assert.equal(tools[0].name, 'store_products_search');
   assert.equal(app.services.mcp.toolMetadata[0].capability, 'store.products.search');
 
@@ -60,12 +60,28 @@ test('MCP is wired in-process on the existing backend without a second listener'
   const mcpResponse = await mcpStatus.json();
   const mcpPayload = mcpResponse.data;
   assert.equal(mcpPayload.available, true);
-  assert.equal(mcpPayload.toolCount, 24);
+  assert.equal(mcpPayload.toolCount, 29);
   assert.equal(mcpPayload.tools[0].name, 'store_products_search');
   assert.ok(mcpPayload.tools[0].inputSchema);
   assert.equal(mcpPayload.diagnostics.server, 'connected');
   assert.equal(mcpPayload.stats.total, 1);
   assert.equal(mcpPayload.calls[0].tool, 'store_products_search');
+
+  const healthResult = await app.services.mcp.callTool('system_health', {});
+  const healthBody = JSON.parse(healthResult.content[0].text);
+  assert.equal(healthBody.ok, true);
+  assert.equal(healthBody.result.ok, false);
+  assert.equal(healthBody.result.checks.database.ok, true);
+
+  const analyticsResult = await app.services.mcp.callTool('mcp_usage_analytics', { days: 7 });
+  const analyticsBody = JSON.parse(analyticsResult.content[0].text);
+  assert.equal(analyticsBody.ok, true);
+  assert.ok(analyticsBody.result.totals);
+
+  // Sensitive capabilities remain unavailable through MCP and keep the approval path.
+  const sensitiveResult = await app.services.mcp.callTool('store_products_update', { id: 1, unitPrice: 10 });
+  const sensitiveBody = JSON.parse(sensitiveResult.content[0].text);
+  assert.equal(sensitiveBody.ok, false);
 
   app.stop();
   assert.equal(app.services.mcp.isClosed(), true);

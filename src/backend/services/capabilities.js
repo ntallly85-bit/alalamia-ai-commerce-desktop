@@ -811,6 +811,108 @@ const CAPABILITIES = [
         || (task.status === 'active' && task.nextRunAt && Date.parse(task.nextRunAt) < now)).slice(0, params.limit);
       return { total: items.length, items, source: 'خدمة الجدولة' };
     }
+  },
+  {
+    id: 'system.health',
+    scope: 'desktop',
+    name: 'الصحة العامة للنظام',
+    description: 'ملخص آمن لصحة قاعدة البيانات وجسر المتجر والأجهزة والمجدول دون أسرار أو محتوى أوامر.',
+    risk: 'low',
+    approval: false,
+    inputs: {},
+    plan: ['فحص قاعدة البيانات والخدمات المحلية', 'قراءة حالة جسر المتجر والمجدول', 'إرجاع مؤشرات تشغيل مختصرة'],
+    verify: (result) => Boolean(result && result.checks && result.checks.database),
+    async execute({ services }) {
+      const checks = { database: { ok: true }, store: null, scheduler: null, devices: null };
+      try { services.db.get('SELECT 1 AS ok'); } catch (error) { checks.database = { ok: false, error: error.message }; }
+      if (services.store?.health) {
+        try { checks.store = await services.store.health(); } catch (error) { checks.store = { ok: false, error: error.message }; }
+      }
+      if (services.scheduler?.status) checks.scheduler = services.scheduler.status();
+      const devices = services.db.all('SELECT status, approval_status, last_seen_at FROM android_devices');
+      checks.devices = { total: devices.length, active: devices.filter((d) => d.status === 'active').length, approved: devices.filter((d) => d.approval_status === 'approved').length };
+      return { ok: Object.values(checks).every((value) => !value || value.ok !== false), checkedAt: new Date().toISOString(), uptimeSeconds: Math.floor(process.uptime()), checks };
+    }
+  },
+  {
+    id: 'android.devices.health',
+    scope: 'desktop',
+    name: 'صحة أجهزة Android',
+    description: 'قراءة حالة الأجهزة المسجلة واعتمادها وحداثة آخر اتصال مع إخفاء بيانات الاتصال الحساسة.',
+    risk: 'low',
+    approval: false,
+    inputs: { limit: { type: 'integer', min: 1, max: 100, default: 50 } },
+    plan: ['قراءة الأجهزة المسجلة', 'تصنيف الاعتماد والاتصال', 'إخفاء الأسرار وإرجاع المؤشرات'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      const nowMs = Date.now();
+      const items = services.db.all('SELECT id, device_name, app_version, status, approval_status, last_seen_at, created_at, updated_at FROM android_devices ORDER BY id DESC LIMIT ?', [params.limit]).map((row) => ({
+        id: row.id, name: row.device_name, appVersion: row.app_version, status: row.status, approvalStatus: row.approval_status,
+        lastSeenAt: row.last_seen_at, connectedRecently: row.last_seen_at ? nowMs - Date.parse(row.last_seen_at) < 120000 : false,
+        createdAt: row.created_at, updatedAt: row.updated_at
+      }));
+      return { total: items.length, items, source: 'قاعدة الأجهزة المحلية', checkedAt: new Date().toISOString() };
+    }
+  },
+  {
+    id: 'command.audit.search',
+    scope: 'desktop',
+    name: 'بحث سجل الأوامر الآمن',
+    description: 'بحث محدود في سجل الأوامر مع إرجاع المعرّف والحالة والقدرة فقط، دون نصوص الطلبات أو النتائج الكاملة.',
+    risk: 'low',
+    approval: false,
+    inputs: { query: { type: 'string', max: 120 }, status: { type: 'string', max: 40 }, limit: { type: 'integer', min: 1, max: 100, default: 25 } },
+    plan: ['قراءة آخر سجلات الأوامر', 'تطبيق المرشحات محليًا', 'إرجاع حقول تدقيق غير حساسة'],
+    verify: (result) => Boolean(result && Array.isArray(result.items)),
+    async execute({ params, services }) {
+      const rows = services.db.all('SELECT id, intent, status, plan, employee_id, created_at, updated_at FROM ai_commands ORDER BY id DESC LIMIT 500');
+      const query = String(params.query || '').toLowerCase();
+      const items = rows.filter((row) => {
+        let plan = {}; try { plan = JSON.parse(row.plan || '{}'); } catch { /* malformed legacy row */ }
+        return (!params.status || row.status === params.status) && (!query || `${row.intent} ${plan.capability || ''} ${row.status}`.toLowerCase().includes(query));
+      }).slice(0, params.limit).map((row) => {
+        let plan = {}; try { plan = JSON.parse(row.plan || '{}'); } catch { /* ignore */ }
+        return { id: row.id, capability: plan.capability || null, status: row.status, employeeId: row.employee_id, createdAt: row.created_at, updatedAt: row.updated_at };
+      });
+      return { total: items.length, items, source: 'ai_commands', redacted: true };
+    }
+  },
+  {
+    id: 'mcp.usage.analytics',
+    scope: 'desktop',
+    name: 'تحليلات استخدام MCP',
+    description: 'إحصائيات استخدام أدوات MCP حسب القدرة والحالة خلال فترة محددة، دون كشف بيانات الطلبات أو النتائج.',
+    risk: 'low',
+    approval: false,
+    inputs: { days: { type: 'integer', min: 1, max: 90, default: 7 } },
+    plan: ['قراءة سجل ai_commands ضمن الفترة', 'تجميع القدرات والحالات', 'إرجاع إحصائيات مجهّلة'],
+    verify: (result) => Boolean(result && result.totals),
+    async execute({ params, services }) {
+      const since = new Date(Date.now() - params.days * 86400000).toISOString();
+      const rows = services.db.all('SELECT status, plan FROM ai_commands WHERE created_at >= ? ORDER BY id DESC', [since]);
+      const byCapability = {}; const byStatus = {};
+      for (const row of rows) { let plan = {}; try { plan = JSON.parse(row.plan || '{}'); } catch { /* ignore */ } const capability = plan.capability || 'unknown'; byCapability[capability] = (byCapability[capability] || 0) + 1; byStatus[row.status] = (byStatus[row.status] || 0) + 1; }
+      return { periodDays: params.days, since, totals: { calls: rows.length, capabilities: Object.keys(byCapability).length }, byCapability, byStatus, source: 'ai_commands', redacted: true };
+    }
+  },
+  {
+    id: 'operations.daily_report',
+    scope: 'desktop',
+    name: 'تقرير العمليات اليومي',
+    description: 'تقرير قراءة فقط يجمع المبيعات والطلبات والمخزون المنخفض من جسر المتجر.',
+    risk: 'low',
+    approval: false,
+    inputs: { days: { type: 'integer', min: 1, max: 30, default: 1 }, threshold: { type: 'integer', min: 0, max: 1000, default: 5 } },
+    plan: ['قراءة ملخص المبيعات', 'قراءة الطلبات', 'قراءة المخزون المنخفض', 'تجميع التقرير دون تعديل'],
+    verify: (result) => Boolean(result && result.sales && result.orders && result.lowStock),
+    async execute({ params, services }) {
+      const [sales, orders, lowStock] = await Promise.all([
+        services.store.salesSummary({ days: params.days }),
+        services.store.listOrders({ days: params.days, limit: 100 }),
+        services.store.lowStock({ threshold: params.threshold, limit: 100 })
+      ]);
+      return { generatedAt: new Date().toISOString(), periodDays: params.days, sales, orders: { total: orders.total, items: orders.orders }, lowStock: { total: lowStock.total, items: lowStock.items, threshold: lowStock.threshold }, readOnly: true };
+    }
   }
 ];
 

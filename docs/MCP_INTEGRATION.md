@@ -12,7 +12,7 @@
         ├── MCP Selector  ──►  MCP Client (InMemoryTransport)
         │                              │
         │                              ▼
-        │                       MCP Server (24 أداة قراءة)
+│                       MCP Server (29 أداة قراءة)
         │                              │
         │                              ▼
         │                       Capability Registry
@@ -35,7 +35,7 @@
 - الأدوات الحساسة (`approval=true`) مرفوضة في `assertExposable` ولا تظهر في `tools/list`.
 - منفّذ Android يظل منفّذًا للأوامر المدعومة، وليس جهة اعتماد.
 
-## كتالوج الأدوات (24 أداة)
+## كتالوج الأدوات (29 أداة)
 
 | المجال | الأداة | القدرة |
 |---|---|---|
@@ -63,6 +63,11 @@
 | المهام | `tasks_list` | `tasks.list` |
 | المهام | `tasks_get` | `tasks.get` |
 | المهام | `tasks_failed` | `tasks.failed` |
+| المراقبة | `system_health` | `system.health` |
+| الأجهزة | `android_devices_health` | `android.devices.health` |
+| التدقيق | `command_audit_search` | `command.audit.search` |
+| MCP | `mcp_usage_analytics` | `mcp.usage.analytics` |
+| العمليات | `operations_daily_report` | `operations.daily_report` |
 
 ### أدوات لا تُعرض عبر MCP
 
@@ -77,7 +82,17 @@
 - `marketing.reminder.create`
 - `ssh.exec`
 
-`ssh.diagnose` و`worker.termux.*` و`device.status` قدرات Android/SSH لا تُعرض عبر MCP في هذه المرحلة؛ تبقى عبر مسار الأجهزة الحالي.
+`ssh.diagnose` و`worker.termux.*` و`device.status` قدرات Android/SSH لا تُعرض عبر MCP في هذه المرحلة؛ تبقى عبر مسار الأجهزة الحالي. أداة `android_devices_health` للقراءة المحلية من سجل الأجهزة فقط، ولا تنفذ أوامر على الهاتف.
+
+### أدوات المراقبة والتقارير الجديدة
+
+- `system_health`: فحص قاعدة البيانات وجسر المتجر والمجدول وعدد الأجهزة، مع عدم إرجاع الأسرار.
+- `android_devices_health`: حالة التسجيل والاعتماد وحداثة الاتصال دون العناوين أو مفاتيح الأوامر.
+- `command_audit_search`: بحث في `ai_commands` يعيد المعرّف والقدرة والحالة والتوقيت فقط؛ يتم حجب نص الطلب والنتيجة.
+- `mcp_usage_analytics`: تجميع عدد الاستدعاءات حسب القدرة والحالة خلال 1–90 يومًا.
+- `operations_daily_report`: يجمع المبيعات والطلبات والمخزون المنخفض من خدمات المتجر للقراءة فقط.
+
+هذه الأدوات لا تمنح صلاحيات جديدة؛ كل استدعاء يمر عبر `submitCapability` ويسجل في `ai_commands`.
 
 ## التذكيرات الحقيقية
 
@@ -145,7 +160,7 @@ ALALAMIA_BRIDGE_SECRET="..." \
 npm run mcp:server
 ```
 
-خادم STDIO المستقل يعرض أدوات المتجر الثمانية فقط لأنها الوحيدة التي تملك مسار تنفيذ كاملًا في تلك العملية. الخادم داخل التطبيق يعرض الأدوات الـ24.
+خادم STDIO المستقل يعرض أدوات المتجر الثمانية فقط لأنها الوحيدة التي تملك مسار تنفيذ كاملًا في تلك العملية. الخادم داخل التطبيق يعرض الأدوات الـ29.
 
 ## الاختبارات
 
