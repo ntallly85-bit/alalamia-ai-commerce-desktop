@@ -52,6 +52,12 @@
     "healthIntervalSec": 120,
     "healthMaxBackoffSec": 600
   },
+  "whatsappRelay": {
+    "enabled": false,
+    "baseUrl": "https://alalamia.shop/whatsapp-webhook-relay.php",
+    "keyId": "relay-1",
+    "secret": ""
+  },
   "notifications": {
     "fcm": {
       "mode": "mock",

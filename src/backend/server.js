@@ -386,6 +386,26 @@ function createApiServer({ config, db, services, logs, events }) {
   route('PATCH', /^\/api\/channels\/accounts\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.updateAccount(Number(params[0]), body));
   route('DELETE', /^\/api\/channels\/accounts\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteAccount(Number(params[0])); return { ok: true }; });
   route('PATCH', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.updateChannel(Number(params[0]), body));
+
+  // جسر واتساب (relay): Meta يرسل للسيرفر، والديسكتوب يسحب الحدث ويعالجه ثم يؤكده.
+  route('GET', /^\/api\/whatsapp\/relay\/status$/, PERMISSIONS.CHANNELS_VIEW, () => services.whatsappRelay.status());
+  route('POST', /^\/api\/whatsapp\/relay\/poll$/, PERMISSIONS.CHANNELS_MANAGE, () => services.whatsappRelay.pollOnce({
+    onEvent: async (event) => {
+      const payload = JSON.parse(event.body || '{}');
+      const phoneNumberId = payload?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
+      const channel = services.channels.listChannels({ includeSecrets: true })
+        .find((item) => item.type === 'whatsapp_cloud' && item.config?.phoneNumberId === String(phoneNumberId));
+      if (!channel) throw notFound('القناة غير معروفة');
+      const messages = services.channels.parseWhatsAppWebhook(payload);
+      for (const message of messages) {
+        await services.channelManager.handleInbound({
+          channelId: channel.id, phone: message.from, name: message.name, text: message.text,
+          meta: { providerMessageId: message.providerMessageId, source: 'whatsapp_relay' }
+        });
+      }
+      return { messages: messages.length };
+    }
+  }));
   route('DELETE', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteChannel(Number(params[0])); return { ok: true }; });
   route('POST', /^\/api\/channels\/(\d+)\/test$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => services.channels.testChannel(Number(params[0])));
   route('POST', /^\/api\/channels\/(\d+)\/accounts$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.addAccount(Number(params[0]), body));

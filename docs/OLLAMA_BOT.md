@@ -95,7 +95,49 @@ node --test tests/knowledge-loader.test.js
 npm test
 ```
 
-## 6. ملاحظات
+## 6. ربط واتساب: أين يوضع الربط؟
+
+**الاستقبال يجب أن يكون على السيرفر، والإرسال من الديسكتوب.**
+
+| الجزء | المكان الصحيح | السبب |
+|---|---|---|
+| استقبال رسائل واتساب (Webhook) | السيرفر: `whatsapp-webhook-relay.php` | Meta تحتاج رابط HTTPS عام + تحقق توقيع `X-Hub-Signature-256`؛ جهاز الموظف غير متاح دائمًا ولا يملك IP عام |
+| تخزين الرسائل الواردة | السيرفر (طابور `wa_relay_events`) | لا تُفقد الرسائل إذا كان الديسكتوب مغلقًا |
+| توليد الرد (Ollama) | الديسكتوب | النموذج محلي وسريع ولا يستهلك سيرفر الاستضافة |
+| إرسال الرد للعميل | الديسكتوب عبر قناة `whatsapp_cloud` | يحتاج `phoneNumberId` و`accessToken` فقط |
+| المنتجات والأسعار والطلبات | السيرفر عبر `ai-agent-bridge.php` | مصدر الحقيقة هو المتجر |
+
+### تفعيل جسر الواتساب (على السيرفر)
+
+`whatsapp-webhook-relay.php` منشور لكنه يعيد `503 RELAY_NOT_CONFIGURED` حتى تُنشأ ملفات الإعداد والجداول:
+
+1. أنشئ `~/domains/alalamia.shop/whatsapp-relay-config.php` خارج جذر الويب بصلاحيات `600`، ويعيد مصفوفة تحتوي: `app_secret` (سر تطبيق Meta)، `relay_key_id`، `relay_secret` (32 حرفًا على الأقل)، و`database` بمفاتيح `dsn` و`username` و`password`.
+2. أنشئ الجدولين `wa_relay_events` و`wa_relay_nonces` في قاعدة البيانات (الملف لا ينشئها).
+3. اضبط Webhook في Meta على: `https://alalamia.shop/whatsapp-webhook-relay.php` مع نفس `app_secret`.
+
+### تفعيل السحب في الديسكتوب
+
+أضف في `config/local.json` (غير مرفوع للمستودع):
+
+```json
+"whatsappRelay": {
+  "enabled": true,
+  "baseUrl": "https://alalamia.shop/whatsapp-webhook-relay.php",
+  "keyId": "relay-1",
+  "secret": "نفس relay_secret"
+}
+```
+
+ثم:
+
+- `GET /api/whatsapp/relay/status` — هل الإعداد مكتمل.
+- `POST /api/whatsapp/relay/poll` — يسحب حدثًا واحدًا، يمرّره إلى `channelManager.handleInbound`، ثم يؤكد `wa.events.ack` (فشل المعالجة = تأكيد بالفشل ليعيد السيرفر المحاولة).
+
+### ملاحظة عن جسر المتجر
+
+`ai-agent-bridge.php` أصبح الإصدار `1.0.5`: قائمة `capabilities.actions` تُعلن الآن كل الإجراءات المنفّذة فعليًا (`orders.cancel`, `orders.confirm_cod`, `cart.add_bundle`, `payment.receipt_status`, `products.related`). لا تعتمد على هذه القائمة لتقييد الاستدعاءات، فهي للاكتشاف فقط.
+
+## 7. ملاحظات
 
 - لا يحتاج البوت اتصالًا بالإنترنت إلا للمتجر وواتساب؛ النموذج يعمل محليًا.
 - إذا كان الجهاز ضعيفًا، جرّب `qwen2.5:3b` أو قلّل `maxContextMessages` في الإعدادات.
