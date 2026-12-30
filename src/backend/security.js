@@ -72,7 +72,15 @@ function loadMachineKey(dataDir) {
   return { key, created: true, file };
 }
 
+// مفتاح غير 32 بايت يُشتق منه مفتاح AES-256 ثابت بدل الفشل.
+function normalizeKey(key) {
+  const buffer = Buffer.isBuffer(key) ? key : Buffer.from(String(key ?? ''), 'utf8');
+  if (!buffer.length) throw new Error('مفتاح التشفير غير مضبوط');
+  return buffer.length === 32 ? buffer : crypto.createHash('sha256').update(buffer).digest();
+}
+
 function encryptSecret(plaintext, key) {
+  key = normalizeKey(key);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const enc = Buffer.concat([cipher.update(String(plaintext), 'utf8'), cipher.final()]);
@@ -81,6 +89,7 @@ function encryptSecret(plaintext, key) {
 
 function decryptSecret(payload, key) {
   try {
+    key = normalizeKey(key);
     const [version, ivB64, tagB64, dataB64] = String(payload).split(':');
     if (version !== 'v1') return null;
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64'));

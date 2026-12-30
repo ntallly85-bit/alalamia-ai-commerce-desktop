@@ -226,6 +226,12 @@ function createApiServer({ config, db, services, logs, events }) {
   });
   route('GET', /^\/api\/bot\/insights$/, PERMISSIONS.AI_VIEW, ({ query }) => services.orderDrafts.insights({ days: query.days }));
 
+  // قاعدة منصة التسويق المستقلة (قراءة فقط).
+  route('GET', /^\/api\/marketing\/platform\/status$/, PERMISSIONS.STORE_VIEW, () => services.store.marketingPlatformStatus());
+  route('GET', /^\/api\/marketing\/platform\/([a-z_]+)$/, PERMISSIONS.STORE_VIEW, ({ params, query }) => {
+    return services.store.marketingPlatformList(params[0], { status: query.status, limit: query.limit });
+  });
+
   route('POST', /^\/api\/customer-chat\/sessions$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ body }) => services.messaging.createSimulatorConversation({ name: body.name }));
   route('GET', /^\/api\/customer-chat\/sessions$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => services.messaging.listSimulatorConversations(Number(query.limit) || 20));
   route('GET', /^\/api\/customer-chat\/sessions\/(\d+)$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ params }) => services.messaging.simulatorConversation(Number(params[0])));

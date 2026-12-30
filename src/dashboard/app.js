@@ -156,6 +156,7 @@ const TITLES = {
   'bot-insights': ['إحصاءات البوت', 'الأسئلة المتكررة، النواقص، التحويل البشري، ومسودات الطلبات'],
   campaigns: ['الحملات', 'الرسائل الجماعية تتطلب موافقة صريحة'],
   marketing: ['التسويق الموحد', 'جمهور واحد، رسائل، قنوات، مهام وموافقات من محرك التنفيذ المركزي'],
+  'marketing-platform': ['قاعدة منصة التسويق', 'جداول التسويق في قاعدة MySQL المستقلة (قراءة فقط)'],
   'command-center': ['مركز قيادة الذكاء الاصطناعي', 'أرسل أوامر عربية، راجع الخطة، ووافق على العمليات الحساسة'],
   ai: ['إعدادات الذكاء الاصطناعي', 'مزودات النماذج المحلية والتحقق منها'],
   mcp: ['MCP والأدوات', 'حالة طبقة MCP والأدوات القراءة فقط المسجلة في النظام'],
@@ -4418,6 +4419,45 @@ async function renderBotInsights() {
     </tbody></table></div></div>`;
 }
 
+async function renderMarketingPlatform() {
+  S.platformEntity = S.platformEntity || 'campaigns';
+  const entities = ['campaigns', 'audiences', 'segments', 'templates', 'quick_sends', 'reminders', 'ai_plans', 'tasks'];
+  const labels = {
+    campaigns: 'الحملات', audiences: 'الجماهير', segments: 'الشرائح', templates: 'القوالب',
+    quick_sends: 'الإرسال السريع', reminders: 'التذكيرات', ai_plans: 'خطط الذكاء', tasks: 'المهام'
+  };
+  let status = null;
+  let list = null;
+  let failure = null;
+  try {
+    [status, list] = await Promise.all([
+      api('/api/marketing/platform/status'),
+      api(`/api/marketing/platform/${encodeURIComponent(S.platformEntity)}?limit=50`)
+    ]);
+  } catch (error) { failure = error.message; }
+
+  const tables = status?.tables || {};
+  const items = Array.isArray(list?.items) ? list.items : [];
+  const columns = items.length ? Object.keys(items[0]).slice(0, 8) : [];
+
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>قاعدة منصة التسويق (MySQL مستقلة)</h3>
+    <select id="platform-entity">${entities.map((key) => `<option value="${key}" ${S.platformEntity === key ? 'selected' : ''}>${labels[key]}</option>`).join('')}</select>
+    <button class="btn" id="platform-refresh">تحديث</button></div>
+    <div class="note">قراءة فقط عبر الجسر: قاعدة بيانات المنصة منفصلة عن قاعدة المتجر، ولا تُكتب أي بيانات من التطبيق إليها في هذه المرحلة.</div>
+    ${failure ? `<div class="note">⚠ تعذر الوصول: ${esc(failure)}</div>` : ''}
+    <div class="stats-grid" style="margin-top:12px">
+      <div class="card stat"><div><div class="num">${Number(status?.total_rows || 0)}</div><div class="lbl">إجمالي الصفوف</div></div></div>
+      ${entities.map((key) => `<div class="card stat"><div><div class="num">${Number(tables[key]?.rows ?? 0)}</div><div class="lbl">${labels[key]}</div></div></div>`).join('')}
+    </div></div>
+    <div class="card" style="margin-top:14px"><h3>${labels[S.platformEntity]} — ${items.length} صف</h3>
+    <div class="table-wrap"><table><thead><tr>${columns.map((key) => `<th>${esc(key)}</th>`).join('')}</tr></thead><tbody>
+    ${items.map((row) => `<tr>${columns.map((key) => `<td>${esc(typeof row[key] === 'object' ? JSON.stringify(row[key]) : row[key])}</td>`).join('')}</tr>`).join('') || `<tr><td class="empty" colspan="${columns.length || 1}">لا صفوف في هذه الجدول بعد</td></tr>`}
+    </tbody></table></div></div>`;
+
+  $('#platform-entity').onchange = (event) => { S.platformEntity = event.target.value; renderMarketingPlatform(); };
+  $('#platform-refresh').onclick = renderMarketingPlatform;
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   conversations: renderConversations,
@@ -4435,6 +4475,7 @@ const RENDERERS = {
   'bot-insights': renderBotInsights,
   campaigns: renderCampaigns,
   marketing: renderMarketing,
+  'marketing-platform': renderMarketingPlatform,
   'command-center': renderCommandCenter,
   ai: renderAI,
   mcp: renderMcp,

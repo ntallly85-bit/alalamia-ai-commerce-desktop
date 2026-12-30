@@ -233,6 +233,23 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
     return { ...result.data, source: result.data?.source || 'Laravel' };
   }
 
+  // قاعدة منصة التسويق المستقلة على السيرفر — قراءة فقط عبر الجسر.
+  const PLATFORM_MARKETING_ENTITIES = Object.freeze(['campaigns', 'audiences', 'segments', 'templates', 'quick_sends', 'reminders', 'ai_plans', 'tasks']);
+
+  async function marketingPlatformStatus() {
+    const result = await bridge.request('marketing.status', {});
+    return { ...result.data, source: result.data?.source || 'قاعدة منصة التسويق' };
+  }
+
+  async function marketingPlatformList(entity, { status, limit = 20 } = {}) {
+    const key = String(entity || '').trim();
+    if (!PLATFORM_MARKETING_ENTITIES.includes(key)) throw badRequest('كيان منصة التسويق غير معروف');
+    const payload = { entity: key, limit: Math.min(100, Math.max(1, Number(limit) || 20)) };
+    if (status) payload.status = String(status);
+    const result = await bridge.request('marketing.list', payload);
+    return { ...result.data, source: result.data?.source || 'قاعدة منصة التسويق' };
+  }
+
   async function sendFcmCampaign({ customerIds = [], title, body, data = {}, campaignId = null, planId = null, correlationId, idempotencyKey, approvedBy, approvedAt, liveConfirmedBy, liveConfirmedAt } = {}) {
     const ids = Array.isArray(customerIds) ? customerIds.map(Number).filter((id) => Number.isInteger(id) && id > 0).slice(0, 5000) : [];
     if (!ids.length) throw Object.assign(badRequest('لا يوجد عملاء مؤهلون للإرسال'), { uncertain: false, retryable: false, sendAttempted: false });
@@ -463,7 +480,8 @@ function createStoreService({ bridge, admin, db, logs, config: runtimeConfig = {
   return {
     config, health, ensureCart, searchProducts, getProduct, similarProducts, listCategories,
     listBrands, listVendors, listOffers, cleanupCartSessions, getCart, addToCart, updateCartQuantity, removeCartItem,
-    checkoutLink, lowStock, listOrders, getOrderDetails, salesSummary, productsSales, customerInsights, customerNotificationTargets, audienceQuery, reminderCandidates, sendFcmCampaign, compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
+    checkoutLink, lowStock, listOrders, getOrderDetails, salesSummary, productsSales, customerInsights, customerNotificationTargets, audienceQuery, reminderCandidates, sendFcmCampaign,
+    marketingPlatformStatus, marketingPlatformList, platformMarketingEntities: () => [...PLATFORM_MARKETING_ENTITIES], compareSalesPeriods, getOrderStatus, updateProduct, archiveProduct, updateOrderStatus, syncKnowledge, knowledgeStatus, searchKnowledge, listKnowledgeDocuments,
     saveKnowledgeDocument, deleteKnowledgeDocument, searchLocalKnowledge, searchStatus
   };
 }
