@@ -736,7 +736,7 @@ async function loadStoreOverview() {
     ]);
     return { ok: true, sales, customers };
   } catch (error) {
-    return { ok: false, error: error.message };
+    return { ok: false, error: error.message, code: error.code };
   }
 }
 
@@ -745,7 +745,7 @@ function storeOverviewHtml(data) {
   if (!data || !data.ok) {
     return `<div class="card" style="margin-top:16px"><div class="toolbar"><h3>المتجر (Laravel)</h3></div>
       <div class="note danger">تعذر جلب بيانات المتجر الحقيقية: ${esc(data?.error || 'خطأ غير معروف')}
-      <div class="small" style="margin-top:6px">هذه البطاقات تقرأ من Laravel عبر الجسر؛ إن كانت فارغة فالمشكلة في مفتاح الجسر أو الشبكة لا في قاعدة البيانات المحلية.</div></div>
+      <div class="small" style="margin-top:6px">${esc(storeErrorHint({ code: data?.code, message: data?.error }))}</div></div>
       ${actions}</div>`;
   }
   const totals = data.sales?.totals || {};
@@ -1043,6 +1043,17 @@ async function renderLocalCustomers() {
   bindCustomerButtons();
 }
 
+// 404 يعني أن الخادم المحلي لم يُحدَّث/لم يُعد تشغيله بعد، لا أن الجسر خطأ.
+function storeErrorHint(error) {
+  if (error?.code === 'NOT_FOUND' || /المسار غير موجود/.test(error?.message || '')) {
+    return 'الخادم المحلي يعمل بنسخة قديمة لا تعرف هذا المسار. أغلق التطبيق بالكامل ثم أعد تشغيله بعد تحديث الكود (أو أعد بناء المثبّت).';
+  }
+  if (error?.code === 'BRIDGE_CONFIG') {
+    return 'مفتاح الجسر غير مضبوط. افتح «الاتصال والجسر» وأدخل معرّف المفتاح والسر.';
+  }
+  return 'تأكد من ضبط مفتاح الجسر في «الاتصال والجسر»، ومن أن المتجر يسمح بـ crm.audience.query.';
+}
+
 async function renderStoreCustomers(page = 1, search = '') {
   const panel = $('#cust-panel');
   panel.innerHTML = '<div class="empty">جارٍ جلب عملاء المتجر من Laravel…</div>';
@@ -1051,7 +1062,7 @@ async function renderStoreCustomers(page = 1, search = '') {
     data = await api(`/api/store/customers?page=${page}&pageSize=50&q=${encodeURIComponent(search)}`);
   } catch (error) {
     panel.innerHTML = `<div class="note danger">تعذر جلب عملاء المتجر: ${esc(error.message)}
-      <div class="small" style="margin-top:6px">تأكد من ضبط مفتاح الجسر في «الاتصال والجسر»، ومن أن المتجر يسمح بـ crm.audience.query.</div>
+      <div class="small" style="margin-top:6px">${esc(storeErrorHint(error))}</div>
       <button class="btn sm" id="cust-retry" style="margin-top:8px">إعادة المحاولة</button></div>`;
     const retry = $('#cust-retry');
     if (retry) retry.onclick = () => renderStoreCustomers(page, search);
