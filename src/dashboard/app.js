@@ -269,6 +269,7 @@ async function boot() {
       const perm = btn.dataset.perm;
       btn.classList.toggle('hidden', (!!perm && !hasPerm(perm)) || (btn.dataset.view === 'command-center' && !isAdmin()));
     });
+    initNavGroups();
     S.chatSession = chatStorageRead(CHAT_SESSION_KEY, CHAT_SESSION_DEFAULT);
     connectWs();
     await navigate('dashboard');
@@ -365,12 +366,96 @@ $('#nav').addEventListener('click', (event) => {
   navigate(btn.dataset.view);
 });
 
+/* ---------------------- مجموعات القائمة الجانبية ---------------------- */
+
+const NAV_GROUPS_KEY = 'alalamia.nav.groups';
+
+function navGroupsStored() {
+  try {
+    const list = JSON.parse(localStorage.getItem(NAV_GROUPS_KEY) || '[]');
+    return Array.isArray(list) ? new Set(list) : null;
+  } catch {
+    return null;
+  }
+}
+
+function navGroupsSave(open) {
+  try { localStorage.setItem(NAV_GROUPS_KEY, JSON.stringify([...open])); } catch { /* التخزين المحلي قد يكون معطلاً */ }
+}
+
+function navGroupSetOpen(group, open) {
+  group.dataset.open = open ? 'true' : 'false';
+  const toggle = group.querySelector('.nav-group-toggle');
+  if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function navGroupItems(group) {
+  return $$('.nav-item', group);
+}
+
+function navItemGroup(item) {
+  return typeof item.closest === 'function' ? item.closest('.nav-group') : null;
+}
+
+function navNormalize(text) {
+  return String(text || '').replace(/[\u064B-\u0652\u0670]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+// يفتح المجموعة التي تحتوي الصفحة الحالية حتى لا تختفي الصفحة النشطة.
+function revealNavGroup(view) {
+  const item = $$('#nav .nav-item').find((button) => button.dataset.view === view);
+  const group = item ? navItemGroup(item) : null;
+  if (!group) return;
+  navGroupSetOpen(group, true);
+  const open = navGroupsStored() || new Set();
+  open.add(group.dataset.group);
+  navGroupsSave(open);
+}
+
+// يطبّق البحث والصلاحيات: يخفي الصفحات غير المطابقة والمجموعات الفارغة.
+function syncNavVisibility() {
+  const term = navNormalize($('#nav-search') ? $('#nav-search').value : '');
+  const groups = $$('#nav .nav-group');
+  for (const group of groups) {
+    let visible = 0;
+    for (const item of navGroupItems(group)) {
+      const matches = !term || navNormalize(item.textContent).includes(term);
+      item.classList.toggle('nav-filtered', !matches);
+      if (matches && !item.classList.contains('hidden')) visible += 1;
+    }
+    group.classList.toggle('hidden', visible === 0);
+    if (term) navGroupSetOpen(group, visible > 0);
+  }
+}
+
+function initNavGroups() {
+  const groups = $$('#nav .nav-group');
+  if (!groups.length) return;
+  const stored = navGroupsStored();
+  for (const group of groups) {
+    const toggle = group.querySelector('.nav-group-toggle');
+    navGroupSetOpen(group, stored ? stored.has(group.dataset.group) : group.dataset.open === 'true');
+    if (!toggle || typeof toggle.addEventListener !== 'function') continue;
+    toggle.addEventListener('click', () => {
+      const next = group.dataset.open !== 'true';
+      navGroupSetOpen(group, next);
+      const open = navGroupsStored() || new Set();
+      if (next) open.add(group.dataset.group); else open.delete(group.dataset.group);
+      navGroupsSave(open);
+    });
+  }
+  const search = $('#nav-search');
+  if (search && typeof search.addEventListener === 'function') search.addEventListener('input', syncNavVisibility);
+  syncNavVisibility();
+}
+
 async function navigate(view) {
   if (view === 'command-center' && !isAdmin()) return toast('المحادثة الإدارية مخصصة للمدير فقط', 'error');
   S.view = view;
   if (S.statusTimer) { clearInterval(S.statusTimer); S.statusTimer = null; }
   if (S.ordersPollTimer) { clearInterval(S.ordersPollTimer); S.ordersPollTimer = null; }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  revealNavGroup(view);
   const [title, subtitle] = TITLES[view] || ['', ''];
   $('#view-title').textContent = title;
   $('#view-subtitle').textContent = subtitle;
