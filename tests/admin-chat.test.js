@@ -18,6 +18,11 @@ const key = Buffer.alloc(32, 7);
 async function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-admin-chat-'));
   const db = await new Database(dir).init();
+  db.run(
+    'INSERT INTO employees (name, username, password_hash, role, status, created_at) VALUES (?,?,?,?,?,?)',
+    ['Approver', 'approver', security.hashPassword('ApproverTestPass1!'), 'admin', 'active', new Date().toISOString()]
+  );
+  const approverId = db.lastId();
   const logs = createLogService({ db });
   const events = { emit: () => {} };
   const messaging = createMessagingService({ db, logs, events, channels: {}, sync: null });
@@ -51,7 +56,7 @@ async function setup() {
   });
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
-  return { db, logs, messaging, device, capabilities, commandCenter, automation };
+  return { db, logs, messaging, device, capabilities, commandCenter, automation, approverId };
 }
 
 test('admin chat creates, pauses, resumes and lists real tasks', async () => {
@@ -78,7 +83,7 @@ test('admin chat creates, pauses, resumes and lists real tasks', async () => {
 });
 
 test('sensitive SMS command exposes an approval card and cannot run before approval', async () => {
-  const { db, commandCenter, capabilities, device } = await setup();
+  const { db, commandCenter, capabilities, device, approverId } = await setup();
   const pending = await commandCenter.submitCapability({
     capability: 'device.send_sms',
     params: { to: '0501234567', text: 'مرحبًا من الاختبار' },
@@ -92,7 +97,7 @@ test('sensitive SMS command exposes an approval card and cannot run before appro
   assert.equal(pending.result.risk, 'high');
   assert.equal(capabilities.listCommands({ deviceId: device.id }).items.length, 0);
 
-  const approved = await commandCenter.approve(pending.id, 2);
+  const approved = await commandCenter.approve(pending.id, approverId);
   assert.equal(approved.status, 'queued');
   assert.equal(approved.state, 'approved');
   assert.equal(capabilities.listCommands({ deviceId: device.id }).items.length, 1);

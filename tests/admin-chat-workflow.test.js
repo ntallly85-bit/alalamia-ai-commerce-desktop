@@ -13,6 +13,9 @@ async function setup(t) {
   process.env.ALALAMIA_ADMIN_PASSWORD = 'ChatWorkflowTest1!';
   process.env.ALALAMIA_HOST = '127.0.0.1';
   const app = await start({ dataDir: dir, port: 0, backgroundEnabled: false });
+  for (const provider of app.services.admin.listAiProviders()) {
+    app.services.admin.deleteAiProvider(provider.id);
+  }
   t.after(() => { app.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${app.address.port}`;
   const login = await app.services.auth.login('admin', 'ChatWorkflowTest1!');

@@ -93,7 +93,7 @@ test('command center normalizes Arabic commands and reuses a duplicate plan', as
 test('command center records real service failures instead of reporting success', async () => {
   const { db, logs } = await setup();
   const center = createCommandCenter({ db, logs, admin: { reportSummary: () => { throw new Error('قاعدة البيانات غير متاحة'); } }, messaging: { stats: () => ({}) }, store: { listOffers: async () => ({ items: [] }) } });
-  const result = await center.submit({ text: 'حلل مبيعات اليوم', employeeId: 2 });
+  const result = await center.submit({ text: 'حلل مبيعات اليوم', employeeId: 1 });
   assert.equal(result.status, 'failed');
   assert.match(result.result.message, /قاعدة البيانات غير متاحة/);
   db.close();

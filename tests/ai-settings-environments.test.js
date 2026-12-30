@@ -54,6 +54,9 @@ test.before(async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-ai-settings-'));
   process.env.ALALAMIA_ADMIN_PASSWORD = 'AiSettingsPass1!';
   app = await start({ dataDir, port: 0, backgroundEnabled: false });
+  for (const provider of app.services.admin.listAiProviders()) {
+    app.services.admin.deleteAiProvider(provider.id);
+  }
   base = `http://127.0.0.1:${app.address.port}`;
   const login = await call('/api/auth/login', { method: 'POST', body: { username: 'admin', password: 'AiSettingsPass1!' } });
   token = login.json.data.token;
@@ -122,8 +125,9 @@ test('environments report real availability, including honest Windows and SSH un
   assert.equal(byId.desktop.available, true);
   assert.equal(byId.termux.available, false);
   assert.match(byId.termux.reason, /لا يوجد عامل Termux/);
-  assert.equal(byId.windows.available, false);
-  assert.match(byId.windows.reason, /لا يوجد عامل Windows/);
+  assert.equal(byId.windows.available, process.platform === 'win32');
+  if (process.platform === 'win32') assert.equal(byId.windows.reason, null);
+  else assert.match(byId.windows.reason, /لا يوجد عامل Windows/);
   assert.equal(byId.ssh.available, false);
   assert.match(byId.ssh.reason, /SSH/);
   assert.deepEqual(byId.ssh.items, []);

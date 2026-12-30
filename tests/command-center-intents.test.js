@@ -54,6 +54,9 @@ async function listenOnRandomPort(server) {
 async function createBackend(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-cc-'));
   const app = await start({ dataDir: dir, port: await freePort() });
+  for (const provider of app.services.admin.listAiProviders()) {
+    app.services.admin.deleteAiProvider(provider.id);
+  }
   t.after(() => {
     try { app.stop(); } catch { /* already stopped */ }
     fs.rmSync(dir, { recursive: true, force: true });

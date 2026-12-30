@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { spawn, execSync } = require('child_process');
+const { execSync, spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -10,8 +10,8 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const bridgeSource = fs.readFileSync(path.join(root, 'bridge', 'ai-agent-bridge.php'), 'utf8');
-let phpAvailable = true;
-try { execSync('php -v', { stdio: 'ignore' }); } catch { phpAvailable = false; }
+let phpBinary = null;
+try { phpBinary = execSync('php -r "echo PHP_BINARY;"', { encoding: 'utf8' }).trim(); } catch { /* PHP is optional for local tests. */ }
 
 test('order bridge extracts customer contacts from Laravel shipping snapshots and address rows', () => {
   assert.match(bridgeSource, /shipping_address_data/);
@@ -51,10 +51,11 @@ async function request(port, action, payload = {}, options = {}) {
   return { status: res.status, json, headers: res.headers, text };
 }
 
-test('PHP bridge enforces HMAC, replay protection and idempotency', { skip: !phpAvailable }, async (t) => {
+test('PHP bridge enforces HMAC, replay protection and idempotency', { skip: !phpBinary }, async (t) => {
   const port = 8127;
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-bridge-cache-'));
-  const child = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', path.join(root, 'bridge')], {
+  const phpArgs = ['-S', `127.0.0.1:${port}`, '-t', path.join(root, 'bridge')];
+  const options = {
     env: {
       ...process.env,
       ALAMIA_BRIDGE_TEST: '1',
@@ -64,8 +65,18 @@ test('PHP bridge enforces HMAC, replay protection and idempotency', { skip: !php
       ALAMIA_BRIDGE_CACHE_DIR: cacheDir
     },
     stdio: 'ignore'
+  };
+  const child = spawn(phpBinary, phpArgs, options);
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise((resolve) => {
+        child.once('exit', resolve);
+        child.once('error', resolve);
+        child.kill();
+      });
+    }
+    fs.rmSync(cacheDir, { recursive: true, force: true });
   });
-  t.after(() => child.kill());
   await new Promise((resolve) => setTimeout(resolve, 700));
 
   const health = await request(port, 'health');
