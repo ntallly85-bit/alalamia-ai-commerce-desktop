@@ -145,6 +145,7 @@ const TITLES = {
   customers: ['العملاء', 'بيانات العملاء القادمة من القنوات'],
   orders: ['طلبات المتجر', 'طلبات المتجر المحفوظة محليًا مع تنبيه للطلبات الجديدة'],
   catalog: ['بيانات المتجر', 'المنتجات والتصنيفات والعلامات والبائعون والعروض من متجر Laravel'],
+  'store-analytics': ['إحصاءات المبيعات', 'مبيعات يومية وشهرية وطلبات وأفضل المنتجات ونواقص المخزون من Laravel'],
   employees: ['الموظفون', 'الحسابات والصلاحيات'],
   roles: ['الأدوار والصلاحيات', 'مصفوفة الصلاحيات لكل دور'],
   'android-devices': ['أجهزة Android', 'تسجيل الأجهزة واعتمادها ومتابعة حالتها'],
@@ -607,6 +608,84 @@ async function renderStoreOrders({ sync = true } = {}) {
 }
 
 /* ----------------------------- store catalog ----------------------------- */
+
+function analyticsBar(value, max, tone = '') {
+  const width = max > 0 ? Math.max(2, Math.round((Number(value) || 0) / max * 100)) : 0;
+  return `<div class="bar-track"><div class="bar-fill ${tone}" style="width:${width}%"></div></div>`;
+}
+
+async function renderStoreAnalytics(days = 90) {
+  $('#content').innerHTML = '<div class="empty">جارٍ حساب إحصاءات المتجر من Laravel…</div>';
+  let data;
+  try {
+    data = await api(`/api/store/analytics?days=${days}`);
+  } catch (error) {
+    $('#content').innerHTML = `<div class="note danger">تعذر جلب إحصاءات المتجر: ${esc(error.message)}
+      <div class="small" style="margin-top:6px">${esc(storeErrorHint(error))}</div></div>`;
+    return;
+  }
+  const card = (label, value, sub = '') => `<div class="card stat"><div><div class="num">${esc(value)}</div><div class="lbl">${label}</div>${sub ? `<div class="small muted">${esc(sub)}</div>` : ''}</div><div class="ico">📈</div></div>`;
+  const growth = data.growthPercent == null ? '—' : `${data.growthPercent > 0 ? '+' : ''}${data.growthPercent}%`;
+  const maxMonth = Math.max(1, ...data.months.map((row) => row.revenue));
+  const maxDay = Math.max(1, ...data.daily.map((row) => row.revenue));
+  const statusLabels = { pending: 'معلّق', processing: 'قيد المعالجة', completed: 'مكتمل', delivered: 'تم التسليم', canceled: 'ملغي', cancelled: 'ملغي', returned: 'مرتجع', failed: 'فشل', unknown: 'غير محدد' };
+  $('#content').innerHTML = `
+    <div class="toolbar">
+      <h3>إحصاءات المتجر (Laravel)</h3>
+      <div class="chat-tabs">
+        ${[30, 60, 90].map((value) => `<button class="btn sm ${Number(days) === value ? 'primary' : ''}" data-analytics-days="${value}">${value} يومًا</button>`).join('')}
+      </div>
+      <button class="btn sm" id="analytics-refresh">تحديث من المتجر</button>
+    </div>
+    <div class="grid cards">
+      ${card('طلبات اليوم', data.today.orders, `${money(data.today.revenue)} ${data.currency}`)}
+      ${card('آخر 7 أيام', data.last7.orders, `${money(data.last7.revenue)} ${data.currency}`)}
+      ${card('آخر 30 يومًا', data.last30.orders, `${money(data.last30.revenue)} ${data.currency}`)}
+      ${card('نمو 30 يومًا', growth, `السابق: ${money(data.previous30.revenue)}`)}
+      ${card('متوسط الطلب', money(data.averageOrder), data.currency)}
+      ${card('إجمالي النافذة', data.window.orders, `${money(data.window.revenue)} ${data.currency}`)}
+      ${data.customers ? card('عملاء المتجر', data.customers.total, `${data.customers.registered} مسجّل · ${data.customers.guests} زائر`) : ''}
+    </div>
+    <div class="two-col" style="margin-top:16px">
+      <div class="card">
+        <div class="toolbar"><h3>المبيعات شهريًا</h3><span class="small muted">النافذة ${data.windowDays} يومًا</span></div>
+        <div class="table-wrap"><table><thead><tr><th>الشهر</th><th>الطلبات</th><th>المبيعات</th><th>المتوسط</th><th></th></tr></thead><tbody>
+        ${data.months.map((row) => `<tr><td>${esc(row.month)}</td><td>${row.orders}</td><td>${money(row.revenue)}</td><td>${money(row.avgOrder)}</td><td style="min-width:120px">${analyticsBar(row.revenue, maxMonth)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا مبيعات في النافذة</td></tr>'}
+        </tbody></table></div>
+        <p class="small muted" style="margin-top:8px">${esc((data.limitations || []).join(' · '))}</p>
+      </div>
+      <div class="card">
+        <div class="toolbar"><h3>حالات الطلبات</h3><span class="small muted">${data.ordersInWindow} طلبًا في النافذة</span></div>
+        <div class="table-wrap"><table><thead><tr><th>الحالة</th><th>العدد</th></tr></thead><tbody>
+        ${Object.entries(data.statuses).map(([status, count]) => `<tr><td>${esc(statusLabels[status] || status)}</td><td>${count}</td></tr>`).join('') || '<tr><td colspan="2" class="empty">لا طلبات</td></tr>'}
+        </tbody></table></div>
+        <div class="toolbar" style="margin-top:14px"><h3>أفضل المنتجات</h3></div>
+        <div class="table-wrap"><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الإيراد</th></tr></thead><tbody>
+        ${data.topProducts.map((row) => `<tr><td>${esc(row.name)}</td><td>${row.quantity}</td><td>${money(row.revenue)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا بيانات منتجات</td></tr>'}
+        </tbody></table></div>
+      </div>
+    </div>
+    <div class="two-col" style="margin-top:16px">
+      <div class="card">
+        <div class="toolbar"><h3>المبيعات اليومية (آخر 30 يومًا)</h3><span class="small muted">أفضل يوم: ${data.bestDay ? `${esc(data.bestDay.day)} — ${money(data.bestDay.revenue)}` : '—'}</span></div>
+        <div class="table-wrap"><table><thead><tr><th>اليوم</th><th>الطلبات</th><th>المبيعات</th><th></th></tr></thead><tbody>
+        ${data.daily.slice().reverse().map((row) => `<tr><td>${esc(row.day)}</td><td>${row.orders}</td><td>${money(row.revenue)}</td><td style="min-width:110px">${analyticsBar(row.revenue, maxDay, 'ok')}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا بيانات</td></tr>'}
+        </tbody></table></div>
+      </div>
+      <div class="card">
+        <div class="toolbar"><h3>نواقص المخزون</h3><span class="small muted">حد التنبيه 5 قطع</span></div>
+        <div class="table-wrap"><table><thead><tr><th>المنتج</th><th>المخزون</th></tr></thead><tbody>
+        ${data.lowStock.map((row) => `<tr><td>${esc(row.name)}</td><td>${row.stock == null ? '—' : esc(String(row.stock))}</td></tr>`).join('') || '<tr><td colspan="2" class="empty">لا نواقص</td></tr>'}
+        </tbody></table></div>
+        <p class="small muted" style="margin-top:8px">آخر حساب: ${fmt(data.generatedAt)}</p>
+      </div>
+    </div>`;
+  $$('[data-analytics-days]').forEach((button) => { button.onclick = () => renderStoreAnalytics(Number(button.dataset.analyticsDays)); });
+  if ($('#analytics-refresh')) $('#analytics-refresh').onclick = async () => {
+    await api('/api/store/analytics?refresh=true&days=1').catch(() => null);
+    renderStoreAnalytics(Number(days));
+  };
+}
 
 async function renderStoreCatalog() {
   const tabs = [
@@ -1256,7 +1335,7 @@ async function renderAndroidData(kind = 'contacts') {
   ].map(([label, value]) => `<div class="card stat"><div><div class="num">${esc(value)}</div><div class="lbl">${label}</div></div><div class="ico">📱</div></div>`).join('')}</div>
   <div class="card" style="margin-top:16px"><div class="toolbar"><div><h3>إدارة بيانات الهواتف</h3><p class="muted small">لا تظهر البيانات إلا بعد موافقة مالك الهاتف ومنح الأذونات الرسمية.</p></div><select id="android-data-device"><option value="">كل الأجهزة</option>${summary.devices.map((d) => `<option value="${d.id}">${esc(d.deviceName)}</option>`).join('')}</select></div>
   <div class="tabs" style="display:flex;gap:8px;margin-bottom:12px">${Object.entries(tabs).map(([key, label]) => `<button class="btn sm ${key === kind ? 'primary' : ''}" data-android-data-tab="${key}">${label}</button>`).join('')}</div>
-  <div class="toolbar"><input id="android-data-search" placeholder="بحث في البيانات" style="max-width:280px"><button class="btn sm" id="android-data-refresh">تحديث</button></div><div id="android-data-table" class="table-wrap"><div class="empty">جارٍ التحميل…</div></div></div>`;
+  <div class="toolbar"><input id="android-data-search" placeholder="بحث في البيانات" style="max-width:280px"><button class="btn sm" id="android-data-refresh">تحديث</button><button class="btn sm" id="android-data-dedupe">حذف المكرر</button></div><div id="android-data-dedupe-result"></div><div id="android-data-table" class="table-wrap"><div class="empty">جارٍ التحميل…</div></div></div>`;
   async function load() {
     const deviceId = $('#android-data-device').value;
     const q = $('#android-data-search').value.trim();
@@ -1274,6 +1353,19 @@ async function renderAndroidData(kind = 'contacts') {
   $('#android-data-device').onchange = guard(load);
   $('#android-data-search').oninput = debounce(guard(load), 300);
   $('#android-data-refresh').onclick = guard(load);
+  if ($('#android-data-dedupe')) $('#android-data-dedupe').onclick = guard(async () => {
+    const preview = await api('/api/android/data/dedupe', { method: 'POST', body: { kind: 'all', scope: 'all', dryRun: true } });
+    const box = $('#android-data-dedupe-result');
+    const rows = Object.entries(preview.kinds).map(([name, info]) => `<li>${esc(name)}: ${info.removed} مكررًا من ${info.scanned}</li>`).join('');
+    box.innerHTML = `<div class="note">سيُحذف ${preview.removedTotal} سجلًا مكررًا (مع إبقاء الأحدث):<ul class="small">${rows}</ul>
+      <div class="actions"><button class="btn sm danger" id="android-data-dedupe-confirm">تأكيد الحذف</button><button class="btn sm" id="android-data-dedupe-cancel">إلغاء</button></div></div>`;
+    $('#android-data-dedupe-cancel').onclick = () => { box.innerHTML = ''; };
+    $('#android-data-dedupe-confirm').onclick = guard(async () => {
+      const result = await api('/api/android/data/dedupe', { method: 'POST', body: { kind: 'all', scope: 'all' } });
+      toast(`تم حذف ${result.removedTotal} سجلًا مكررًا`, 'ok');
+      renderAndroidData(kind);
+    });
+  });
   await load();
 }
 
@@ -4984,6 +5076,7 @@ const RENDERERS = {
   customers: renderCustomers,
   orders: renderStoreOrders,
   catalog: renderStoreCatalog,
+  'store-analytics': renderStoreAnalytics,
   employees: renderEmployees,
   roles: renderRoles,
   'android-devices': renderAndroidDevices,

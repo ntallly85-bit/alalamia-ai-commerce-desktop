@@ -71,6 +71,9 @@ nav { display: grid; gap: 2px; margin-top: 14px; overflow-y: auto; padding-botto
 .nav-group-items .nav-item { padding-right: 10px; font-size: 13px; }
 .nav-group.hidden { display: none; }
 .nav-filtered { display: none !important; }
+.bar-track { background: rgba(18,137,127,.12); border-radius: 999px; height: 8px; overflow: hidden; }
+.bar-fill { background: linear-gradient(90deg, var(--brand), var(--brand-2)); height: 100%; border-radius: 999px; transition: width .3s; }
+.bar-fill.ok { background: linear-gradient(90deg, #1f9d6b, #56c596); }
 .sidebar-footer { margin-top: auto; display: grid; gap: 8px; padding: 10px 8px 0; border-top: 1px solid rgba(255,255,255,.08); color: #7fa6a6; font-size: 11px; }
 
 .main { min-width: 0; display: flex; flex-direction: column; }

@@ -166,6 +166,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/android\/commands$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ query }) => services.capabilities.listCommands({ deviceId: query.get('deviceId'), status: query.get('status'), limit: query.get('limit') }));
   route('GET', /^\/api\/android\/commands\/([A-Za-z0-9-]+)$/, PERMISSIONS.ANDROID_DEVICES_VIEW, ({ params }) => services.capabilities.getCommand(params[0]));
   route('POST', /^\/api\/android\/commands\/([A-Za-z0-9-]+)\/cancel$/, PERMISSIONS.ANDROID_DEVICES_MANAGE, ({ params, employee }) => services.capabilities.cancelCommand(params[0], employee.id));
+  route('POST', /^\/api\/android\/data\/dedupe$/, PERMISSIONS.ANDROID_DATA_MANAGE, ({ body }) => services.androidData.dedupe({ kind: body?.kind || 'all', scope: body?.scope || 'all', dryRun: body?.dryRun === true }));
   route('GET', /^\/api\/android\/data\/summary$/, PERMISSIONS.ANDROID_DATA_VIEW, () => services.androidData.summary());
   route('GET', /^\/api\/android\/data\/(contacts|messages|calls|notifications)$/, PERMISSIONS.ANDROID_DATA_VIEW, ({ params, query }) => services.androidData.list(params[0], { deviceId: query.get('deviceId'), query: query.get('q'), limit: query.get('limit') }));
 
@@ -572,6 +573,7 @@ function createApiServer({ config, db, services, logs, events }) {
     force: query.refresh === 'true'
   }));
   route('GET', /^\/api\/store\/customers\/summary$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.storeCustomers.summary({ force: query.refresh === 'true' }));
+  route('GET', /^\/api\/store\/analytics$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.storeAnalytics.overview({ days: Number(query.days) || 90, force: query.refresh === 'true' }));
   route('GET', /^\/api\/store\/sales\/summary$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.store.salesSummary({ days: Number(query.days) || 30 }));
   route('GET', /^\/api\/store\/orders$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.storeOrders.list({ days: Number(query.days) || 30, limit: Number(query.limit) || 50, offset: Number(query.offset) || 0, unreadOnly: query.unreadOnly === 'true' }));
   route('POST', /^\/api\/store\/orders\/sync$/, PERMISSIONS.STORE_VIEW, ({ body }) => services.storeOrders.sync({ days: Number(body?.days) || 7, limit: Number(body?.limit) || 50, offset: Number(body?.offset) || 0 }));

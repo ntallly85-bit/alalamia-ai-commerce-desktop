@@ -46,7 +46,13 @@ function createAndroidDataService({ db, logs, events }) {
           const value = item?.[camel(column)] ?? item?.[column];
           return ['is_message', 'preview_available'].includes(column) ? (value ? 1 : 0) : clean(value);
         });
-        const exists = db.get(`SELECT id FROM ${spec.table} WHERE device_id = ? AND source_id = ?`, [current.id, sourceId]);
+        let exists = db.get(`SELECT id FROM ${spec.table} WHERE device_id = ? AND source_id = ?`, [current.id, sourceId]);
+        if (!exists && kind === 'contacts') {
+          const digits = String(values[2] || values[1] || '').replace(/\D+/g, '');
+          if (digits.length >= 6) {
+            exists = db.get('SELECT id FROM android_contacts WHERE device_id = ? AND (normalized_phone = ? OR REPLACE(REPLACE(REPLACE(phone_number, "+", ""), " ", ""), "-", "") = ?)', [current.id, digits, digits]);
+          }
+        }
         if (exists) {
           const assignments = spec.columns.map((column) => `${column} = ?`).join(', ');
           db.run(`UPDATE ${spec.table} SET ${assignments}, updated_at = ? WHERE id = ?`, [...values, timestamp, exists.id]);
@@ -63,6 +69,56 @@ function createAndroidDataService({ db, logs, events }) {
     logs?.info('android_data', 'استقبال دفعة بيانات Android', { deviceId: current.id, counts: result });
     events?.emit('android.data.synced', { deviceId: current.id, counts: result });
     return { accepted: true, ...result, syncedAt: timestamp };
+  }
+
+  // مفاتيح التكرار: الهاتف لجهات الاتصال، ومحتوى العنصر للبقية.
+  const DEDUPE_KEYS = {
+    contacts: (row) => {
+      const digits = String(row.normalized_phone || row.phone_number || '').replace(/\D+/g, '');
+      return digits.length >= 6 ? `phone:${digits}` : null;
+    },
+    messages: (row) => [row.thread_id, String(row.address || '').replace(/\D+/g, ''), row.message_timestamp, row.body].join('|'),
+    calls: (row) => [String(row.phone_number || '').replace(/\D+/g, ''), row.call_timestamp, row.call_type].join('|'),
+    notifications: (row) => [row.package_name, row.notification_timestamp, row.title, row.text].join('|')
+  };
+
+  function dedupe({ kind = 'all', scope = 'all', dryRun = false } = {}) {
+    if (!['all', ...Object.keys(DEDUPE_KEYS)].includes(kind)) throw badRequest('نوع بيانات غير معروف');
+    if (!['all', 'device'].includes(scope)) throw badRequest('نطاق غير معروف');
+    const kinds = kind === 'all' ? Object.keys(DEDUPE_KEYS) : [kind];
+    const report = { scope, dryRun, kinds: {}, removedTotal: 0 };
+    for (const current of kinds) {
+      const spec = KINDS[current];
+      const keyOf = DEDUPE_KEYS[current];
+      const rows = db.all(`SELECT id, device_id, created_at, updated_at, ${spec.columns.join(', ')} FROM ${spec.table} ORDER BY id ASC`);
+      const groups = new Map();
+      for (const row of rows) {
+        const key = keyOf(row);
+        if (!key) continue;
+        const full = scope === 'device' ? `d${row.device_id}:${key}` : key;
+        if (!groups.has(full)) groups.set(full, []);
+        groups.get(full).push(row);
+      }
+      const removeIds = [];
+      for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        group.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')) || b.id - a.id);
+        for (const extra of group.slice(1)) removeIds.push(extra.id);
+      }
+      if (!dryRun && removeIds.length) {
+        for (let index = 0; index < removeIds.length; index += 400) {
+          const chunk = removeIds.slice(index, index + 400);
+          db.run(`DELETE FROM ${spec.table} WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk);
+        }
+      }
+      report.kinds[current] = { scanned: rows.length, groups: groups.size, removed: removeIds.length };
+      report.removedTotal += removeIds.length;
+    }
+    if (!dryRun && report.removedTotal) {
+      logs?.info('android_data', 'حذف بيانات Android مكررة', report);
+      events?.emit('android.data.deduped', report);
+    }
+    return report;
   }
 
   function mapRow(row, kind) {
@@ -99,7 +155,7 @@ function createAndroidDataService({ db, logs, events }) {
     return db.get(`SELECT COUNT(*) AS n FROM ${table}${deviceId ? ' WHERE device_id = ?' : ''}`, deviceId ? [Number(deviceId)] : [])?.n || 0;
   }
 
-  return { ingest, list, summary };
+  return { ingest, list, summary, dedupe };
 }
 
 function camel(value) {
