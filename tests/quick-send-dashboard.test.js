@@ -170,7 +170,7 @@ test('quick send screen renders the full flow with shared pickers and no manual 
   assert.match(fixture.nodes.get('qs-log').innerHTML, /عملية|التفاصيل/);
 });
 
-test('quick send resolves customers and product from real searches, previews, requires explicit approval and posts once', async () => {
+test('quick send resolves customers and product from real searches, previews, then sends directly once without approval', async () => {
   const fixture = quickFixture();
   fixture.ui.setMarketingTab('quick');
   await fixture.ui.renderMarketing();
@@ -205,26 +205,15 @@ test('quick send resolves customers and product from real searches, previews, re
   assert.match(nodes.get('qs-preview').innerHTML, /مؤكد/);
   assert.doesNotMatch(nodes.get('qs-preview').innerHTML, /\[object Object\]/);
   assert.match(nodes.get('qs-preview').innerHTML, /انسحب العميل من الاستلام/);
-  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0, 'nothing is sent before approval');
-  // Without approval nothing is posted
-  nodes.get('qs-approve').checked = false;
+  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0, 'nothing is sent before the send button');
+  // الإرسال السريع مباشر: زر واحد يرسل بلا موافقة ولا نافذة تأكيد
   await nodes.get('qs-send-btn').onclick();
-  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0);
-  assert.match(nodes.get('toast').textContent, /وافق صراحة/);
-  // Explicit approval → confirmation modal → single send with idempotency and fingerprint
-  nodes.get('qs-approve').checked = true;
-  await nodes.get('qs-send-btn').onclick();
-  const form = nodes.get('modal-form');
-  assert.ok(form, 'approval modal is shown');
-  assert.match(nodes.get('modal-root').innerHTML, /1 مستلمًا عبر/, 'modal shows the final preview recipients');
-  nodes.get('qs-modal-approve').checked = true;
-  form.formData = {};
-  await form.onsubmit({ target: form, preventDefault() {} });
+  assert.ok(!nodes.has('modal-form'), 'لا نافذة موافقة في الإرسال السريع');
   const sends = posts(fixture).filter((call) => call.route === '/api/marketing/quick-send');
   assert.equal(sends.length, 1);
   assert.equal(sends[0].body.confirm, true);
-  assert.equal(sends[0].body.approvalFingerprint, 'b'.repeat(64));
-  assert.match(sends[0].body.idempotencyKey, /^ui:/);
+  assert.equal(sends[0].body.approvalMode, 'direct');
+  assert.equal(sends[0].body.approvalFingerprint, undefined, 'لا بصمة موافقة مطلوبة');
   assert.equal(sends[0].body.mode, 'live');
   assert.equal(sends[0].body.productId, 55);
   assert.deepEqual(JSON.parse(JSON.stringify(sends[0].body.audience)), { mode: 'single', customerIds: [7], customerKeys: ['user:7'] });
@@ -276,7 +265,7 @@ test('quick send supports several customers, saved groups and dynamic segments w
   assert.match(nodes.get('toast').textContent, /اختر منتجًا حقيقيًا/, 'product buyers require a real product from the store search');
 });
 
-test('a blocked preview cannot be sent live, and dry run requires approval too', async () => {
+test('a blocked preview cannot be sent live even in direct mode', async () => {
   const fixture = quickFixture({ preview: { readiness: { ready: false, blockers: ['audience_truncated', 'product_inactive'] }, mode: 'live' } });
   fixture.ui.setMarketingTab('quick');
   await fixture.ui.renderMarketing();
@@ -291,7 +280,6 @@ test('a blocked preview cannot be sent live, and dry run requires approval too',
   assert.match(nodes.get('qs-preview').innerHTML, /الجمهور أكبر من الحد المسموح/);
   assert.match(nodes.get('qs-preview').innerHTML, /المنتج غير نشط/);
   assert.ok(nodes.get('qs-send-btn').disabled, 'live send button is disabled for a blocked preview');
-  nodes.get('qs-approve').checked = true;
   await nodes.get('qs-send-btn').onclick();
   assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0);
   assert.match(nodes.get('toast').textContent, /غير جاهزة/);

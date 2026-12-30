@@ -2112,8 +2112,7 @@ function quickPreviewHtml(preview) {
     <dt>متغيرات مفقودة</dt><dd>${esc((preview.preview?.missingVariables || []).join('، ') || 'لا يوجد')}</dd></dl>
     ${(preview.preview?.items || []).length ? `<h4>معاينة الرسالة بعد الاستبدال</h4><div class="table-wrap"><table><thead><tr><th>النص</th><th>معاملات القالب</th><th>المستلم</th></tr></thead><tbody>${preview.preview.items.slice(0, 10).map((item) => `<tr><td class="dialogue-copy">${esc(item.content)}</td><td class="small">${esc((item.templateComponents || []).flatMap((component) => (component.parameters || []).map((parameter) => parameter.text)).join(' · ') || '—')}</td><td>${esc(item.name || item.customerKey)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(preview.excludedItems || []).length ? `<h4>المستبعدون وأسبابهم</h4><div class="table-wrap"><table><thead><tr><th>المستلم</th><th>الهاتف</th><th>سبب الاستبعاد</th><th>تفاصيل</th></tr></thead><tbody>${preview.excludedItems.slice(0, 50).map((item) => `<tr><td>${esc(item.name || item.customerKey)}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(marketingReasonLabel(item.reason))}</td><td>${esc((item.detail || '').split(',').map((reason) => marketingReasonLabel(reason.trim())).join('، ') || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <label class="check" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="qs-approve"> وافقت على المعاينة النهائية: إرسال هذه الرسالة ${preview.mode === 'live' ? 'فعليًا الآن' : 'كـ Dry Run'} إلى ${esc(preview.eligibleCount)} مستلمًا فقط، دون المستبعدين.</label>
-    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="qs-send-btn" ${preview.mode === 'live' && (!preview.readiness?.ready || preview.readiness?.requiresDataAcknowledgement) ? 'disabled' : ''}>إرسال فوري الآن (${esc(preview.eligibleCount)})</button></div>`;
+    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="qs-send-btn" ${preview.mode === 'live' && (!preview.readiness?.ready || preview.readiness?.requiresDataAcknowledgement) ? 'disabled' : ''}>إرسال فوري الآن (${esc(preview.eligibleCount)})</button><span class="small muted">الإرسال السريع مباشر بلا خطوة موافقة منفصلة.</span></div>`;
 }
 
 function quickResultHtml(send, deduplicated = false) {
@@ -2225,29 +2224,30 @@ function bindQuickLog() {
   });
 }
 
-function quickSendNow() {
-  const preview = marketingState.quick.preview;
-  if (!preview) throw new Error('شغّل المعاينة أولًا');
-  if (!$('#qs-approve')?.checked) throw new Error('وافق صراحة على المعاينة النهائية أولًا');
+async function quickSendNow() {
   const payload = quickSendPayload();
-  if (preview.mode === 'live' && preview.readiness?.requiresDataAcknowledgement) throw new Error('بيانات المصدر غير متحقق منها؛ أقرّ بذلك في المعاينة وأعد تشغيلها أولًا');
+  // معاينة داخلية للتأكد من الجاهزية فقط (لا تُطلب موافقة ولا بصمة).
+  let preview = marketingState.quick.preview;
+  if (!preview || marketingState.quick.stalePayload !== JSON.stringify(payload)) {
+    preview = await api('/api/marketing/quick-send/preview', { method: 'POST', body: payload });
+    marketingState.quick.preview = preview;
+    marketingState.quick.stalePayload = JSON.stringify(payload);
+    $('#qs-preview').innerHTML = quickPreviewHtml(preview);
+  }
+  if (preview.mode === 'live' && preview.readiness?.requiresDataAcknowledgement) throw new Error('بيانات المصدر غير متحقق منها؛ أقرّ بذلك في المعاينة ثم أعد الإرسال');
   if (preview.mode === 'live' && !preview.readiness?.ready) throw new Error(`المعاينة غير جاهزة للإرسال: ${(preview.readiness?.blockers || []).map(marketingReasonLabel).join('، ')}`);
+  if (!preview.eligibleCount) throw new Error('لا يوجد مستلم مؤهل لهذا الإرسال');
   const channelLabel = marketingState.channels.find((channel) => channel.code === payload.channel)?.label || payload.channel;
-  modal('تأكيد الإرسال الفوري', `<p>ستُرسل الرسالة <strong>الآن مباشرة</strong> إلى ${esc(preview.eligibleCount)} مستلمًا عبر ${esc(channelLabel)} (${preview.mode === 'live' ? 'إرسال حقيقي' : 'Dry Run بلا إرسال'}).</p>
-    <p class="small muted">المستبعدون (${esc(preview.excludedCount)}) لن يصلهم شيء. لا يُنشأ جمهور محفوظ ولا حملة. قبول المزود ليس دليل وصول، ولا إعادة إرسال تلقائية.</p>
-    ${preview.readiness?.dataStatusAcknowledged ? '<p class="small danger">إرسال حقيقي إلى بيانات غير متحقق منها بإقرارك الصريح.</p>' : ''}
-    <label class="check" style="display:flex;gap:8px"><input type="checkbox" id="qs-modal-approve"> أؤكد أنني راجعت المعاينة النهائية وأوافق على هذا الإرسال.</label>`, async () => {
-    if (!$('#qs-modal-approve').checked) throw new Error('يلزم التأكيد الصريح داخل النافذة');
-    const result = await api('/api/marketing/quick-send', { method: 'POST', body: { ...quickSendPayload(), confirm: true, approvalFingerprint: preview.previewHash, idempotencyKey: `ui:${preview.previewHash.slice(0, 40)}` } });
-    marketingState.quick.result = result.send;
-    marketingState.quick.preview = null;
-    marketingState.quick.acknowledgeDataStatus = false; // a new operation needs its own acknowledgement
-    $('#qs-preview').innerHTML = quickPreviewHtml(null);
-    $('#qs-result').innerHTML = quickResultHtml(result.send, result.deduplicated);
-    await refreshQuickLog();
-    const status = result.send?.status;
-    toast(result.deduplicated ? 'طلب مكرر: أُعيد سجل العملية نفسه دون إرسال جديد' : status === 'failed' || status === 'uncertain' ? 'انتهى التنفيذ دون تأكيد نجاح؛ راجع السجل ولا تعد الإرسال يدويًا' : 'انتهى تنفيذ الإرسال؛ راجع نتائج كل مستلم', status === 'failed' || status === 'uncertain' ? 'error' : 'ok');
-  });
+  const result = await api('/api/marketing/quick-send', { method: 'POST', body: { ...payload, confirm: true, approvalMode: 'direct' } });
+  marketingState.quick.result = result.send;
+  marketingState.quick.preview = null;
+  marketingState.quick.stalePayload = null;
+  marketingState.quick.acknowledgeDataStatus = false;
+  $('#qs-preview').innerHTML = quickPreviewHtml(null);
+  $('#qs-result').innerHTML = quickResultHtml(result.send, result.deduplicated);
+  await refreshQuickLog();
+  const status = result.send?.status;
+  toast(result.deduplicated ? 'طلب مكرر: أُعيد سجل العملية نفسه دون إرسال جديد' : status === 'failed' || status === 'uncertain' ? 'انتهى التنفيذ دون تأكيد نجاح؛ راجع السجل ولا تعد الإرسال يدويًا' : `أُرسل عبر ${channelLabel}؛ راجع نتائج كل مستلم`, status === 'failed' || status === 'uncertain' ? 'error' : 'ok');
 }
 
 function bindQuickSend() {

@@ -264,11 +264,13 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
   async function send(input = {}, employeeId = null) {
     const employee = Number(employeeId);
     if (!Number.isSafeInteger(employee) || employee <= 0) throw badRequest('هوية منفّذ الإرسال مطلوبة');
-    if (input.confirm !== true) throw badRequest('لا يُرسل شيء قبل موافقة صريحة على المعاينة النهائية');
+    // الإرسال السريع الافتراضي مباشر: لا خطوة موافقة منفصلة، وتبقى فحوص الجاهزية والاستبعادات.
+    const direct = String(input.approvalMode || input.approval_mode || '').toLowerCase() === 'direct';
+    if (!direct && input.confirm !== true) throw badRequest('لا يُرسل شيء قبل موافقة صريحة على المعاينة النهائية');
     const approvalHash = String(input.approvalFingerprint || input.previewHash || '');
-    if (!/^[a-f0-9]{64}$/.test(approvalHash)) throw badRequest('بصمة المعاينة النهائية مطلوبة قبل الإرسال');
+    if (!direct && !/^[a-f0-9]{64}$/.test(approvalHash)) throw badRequest('بصمة المعاينة النهائية مطلوبة قبل الإرسال');
     const ctx = await resolveContext(input, employee);
-    if (ctx.previewHash !== approvalHash) throw conflict('تغيّر المستلمون أو وجهات التواصل أو الاستبعادات أو الرسالة منذ المعاينة؛ أعد المعاينة ووافق عليها من جديد');
+    if (!direct && ctx.previewHash !== approvalHash) throw conflict('تغيّر المستلمون أو وجهات التواصل أو الاستبعادات أو الرسالة منذ المعاينة؛ أعد المعاينة ووافق عليها من جديد');
     if (ctx.runMode === 'live' && ctx.dataStatusBlockers.length && !ctx.acknowledgeDataStatus) throw badRequest('بيانات المصدر غير متحققة؛ أكّد الإرسال رغم ذلك صراحةً من المعاينة ثم وافق');
     if (ctx.runMode === 'live' && ctx.blockers.length) throw badRequest(`المعاينة غير جاهزة للإرسال: ${ctx.blockers.join('، ')}`);
     const adapter = adapters.get(ctx.channel);
@@ -280,7 +282,7 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     });
     const idempotencyKey = input.idempotencyKey
       ? `client:${String(input.idempotencyKey).trim().slice(0, 200)}`
-      : `preview:${ctx.previewHash}:${ctx.runMode}`;
+      : `${direct ? 'direct' : 'preview'}:${ctx.previewHash}:${ctx.runMode}`;
     if (input.idempotencyKey && idempotencyKey === 'client:') throw badRequest('مفتاح التكرار فارغ');
     const existing = db.get('SELECT * FROM quick_sends WHERE idempotency_key=?', [idempotencyKey]);
     if (existing) {

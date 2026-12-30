@@ -15,6 +15,7 @@
     "test:bridge": "node --test tests/bridge-php.test.js",
     "mcp:server": "node scripts/mcp-server.js",
     "dedupe:android": "node scripts/dedupe-android-data.js",
+    "quick-send:test": "node scripts/quick-send-test.js",
     "package:win": "node scripts/package-win.js",
     "build:installer": "bash scripts/build-installer.sh",
     "up": "node scripts/up.js",
