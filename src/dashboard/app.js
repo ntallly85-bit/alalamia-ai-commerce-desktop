@@ -1583,15 +1583,49 @@ function openWhatsappWebManually() {
 
 let campaignPreview = null;
 
+// لوحة التحكم في إشعارات Firebase: تبديل الوضع دون إعادة تشغيل الخادم.
+const FCM_MODE_OPTIONS = ['mock', 'dry_run', 'live'];
+
+function fcmSettingsHtml(settings) {
+  if (!settings) return '<h3>إشعارات Firebase (FCM)</h3><div class="note danger">تعذر تحميل إعدادات Firebase؛ تحتاج صلاحية الإدارة.</div>';
+  const mode = settings.mode || 'mock';
+  return `<h3>إشعارات Firebase (FCM)</h3>
+    <p class="small muted">الإرسال الحقيقي ينفذه Laravel عبر Firebase. الوضع الحالي: <strong>${esc(FCM_MODES[mode] || mode)}</strong>${settings.liveActive ? ' — مفعّل للإرسال الفعلي' : ' — لا يُرسل فعليًا'}.</p>
+    <div class="form-grid">
+      <label class="field">الوضع<select id="fcm-mode">${FCM_MODE_OPTIONS.map((value) => `<option value="${value}" ${value === mode ? 'selected' : ''}>${esc(FCM_MODES[value] || value)}</option>`).join('')}</select></label>
+      <label class="check" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="fcm-allow-live" ${settings.liveEnabled ? 'checked' : ''}> السماح بالإرسال الحقيقي (allowLive)</label>
+    </div>
+    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="fcm-save">حفظ إعدادات Firebase</button></div>
+    <p class="small ${settings.ready ? 'muted' : 'danger'}">مسار Laravel: ${settings.bridgeReady ? 'متاح' : 'غير مهيأ'} · أجهزة بتوكن FCM نشط: ${esc(settings.pushTokens)} · ملف الإعدادات: <span dir="ltr">${esc(settings.configFile || '')}</span></p>
+    ${mode === 'live' && !settings.liveEnabled ? '<div class="note danger">الوضع live بلا allowLive: يبقى الإرسال تجربة (dry_run) ولن يصل إشعار حقيقي.</div>' : ''}
+    ${!settings.pushTokens ? '<div class="note">لا توجد أجهزة سجّلت توكن FCM بعد؛ ثبّت التطبيق على جهاز وامنحه إذن الإشعارات.</div>' : ''}`;
+}
+
+function bindFcmSettings(settings) {
+  const button = $('#fcm-save');
+  if (!button) return;
+  button.onclick = guard(async () => {
+    const mode = $('#fcm-mode').value;
+    const allowLive = $('#fcm-allow-live').checked;
+    if (mode === 'live' && allowLive && !confirm('تشغيل الإرسال الحقيقي لإشعارات Firebase؟ ستُرسل الإشعارات فعليًا لأجهزة العملاء بعد اعتماد الخطة.')) return;
+    const updated = await api('/api/notifications/fcm/settings', { method: 'PUT', body: { mode, allowLive } });
+    const holder = $('#fcm-settings');
+    if (holder) holder.innerHTML = fcmSettingsHtml(updated);
+    bindFcmSettings(updated);
+    toast(updated.liveActive ? 'إشعارات Firebase مفعّلة للإرسال الحقيقي' : `حُفظ الوضع: ${mode}`, 'ok');
+  });
+}
+
 async function renderCampaigns() {
   campaignPreview = null;
+  const fcmSettings = await (async () => { try { return await api('/api/notifications/fcm/settings'); } catch { return null; } })();
   let plans = [];
   let plansUnavailable = false;
   try {
     const data = await api('/api/notifications/fcm/plans');
     plans = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
   } catch { plansUnavailable = true; }
-  $('#content').innerHTML = `<div class="card"><h3>حملات إشعارات المتجر (FCM)</h3>
+  $('#content').innerHTML = `<div class="card" id="fcm-settings">${fcmSettingsHtml(fcmSettings)}</div><div class="card"><h3>حملات إشعارات المتجر (FCM)</h3>
     <p class="small muted">الجمهور يُبنى من بيانات المتجر الحقيقية (الطلبات، السلال، والإنفاق) عبر Laravel. الإرسال ينفذه محرك Desktop المركزي، ويبقى Firebase وLaravel هما مسار التسليم الحالي.</p>
     <div class="form-grid" style="margin-top:14px">
       <label class="field">عنوان الإشعار<input id="campaign-title" maxlength="120" placeholder="مثال: خصم نهاية الأسبوع"></label>
@@ -1604,6 +1638,8 @@ async function renderCampaigns() {
     <div class="toolbar" style="margin-top:12px"><button class="btn" id="campaign-refresh">تحديث مؤشرات العملاء</button><button class="btn primary" id="campaign-preview">معاينة الجمهور</button></div>
     <div id="campaign-preview-result"></div></div>
     <section id="campaign-plans" style="margin-top:14px"><h3>خطط الحملات</h3><p class="small muted">الموافقة والتأكيد والجدولة إجراءات منفصلة. لا يوجد زر إرسال مباشر.</p>${plansUnavailable ? '<div class="note danger">تعذر تحميل خطط الحملات.</div>' : plans.map(fcmPlanHtml).join('') || '<div class="empty">لا توجد خطط بعد</div>'}</section>`;
+
+  bindFcmSettings(fcmSettings);
 
   const values = () => ({
     title: $('#campaign-title').value.trim(), body: $('#campaign-body').value.trim(),
