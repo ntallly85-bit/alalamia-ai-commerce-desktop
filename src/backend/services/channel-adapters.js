@@ -2,7 +2,7 @@
 
 const { badRequest } = require('../../shared/errors');
 
-const CHANNEL_CODES = Object.freeze({ firebase: 'Firebase Cloud Messaging', whatsapp: 'WhatsApp Cloud', sms: 'SMS' });
+const CHANNEL_CODES = Object.freeze({ firebase: 'Firebase Cloud Messaging', whatsapp: 'WhatsApp Business API (Meta Cloud)', sms: 'SMS', whatsapp_device: 'WhatsApp التطبيق (إرسال مباشر من الهاتف)' });
 
 function cleanText(value, field, max) {
   const text = String(value ?? '').trim();
@@ -451,11 +451,63 @@ class SmsAdapter {
   }
 }
 
+// واتساب التطبيق: إرسال من رقم الهاتف نفسه — منفصل عن WhatsApp Business API.
+class WhatsAppDeviceAdapter extends SmsAdapter {
+  constructor(options) {
+    super(options);
+    this.code = 'whatsapp_device';
+    this.label = CHANNEL_CODES.whatsapp_device;
+  }
+
+  waitMilliseconds() { return 5000; }
+
+  status(accountId = null) {
+    const base = super.status(accountId);
+    return {
+      ...base,
+      code: this.code,
+      label: this.label,
+      capabilities: ['whatsapp_device', 'device_result_reconciliation'],
+      requirements: [
+        { code: 'whatsapp_active_device', ok: base.accounts.length > 0, label: 'هاتف أندرويد نشط وموافَق عليه' },
+        { code: 'whatsapp_recent_connection', ok: base.accounts.some((device) => device.connected), label: 'اتصال حديث خلال 5 دقائق' }
+      ],
+      detail: base.configured
+        ? `${base.accounts.length} هاتف جاهز لإرسال واتساب من التطبيق`
+        : 'لا يوجد هاتف أندرويد معتمد لإرسال واتساب من التطبيق'
+    };
+  }
+
+  validate(message) {
+    const status = this.status();
+    if (!status.configured) return { ok: false, errors: ['whatsapp_device_not_available'] };
+    return { ok: true, message: { body: cleanText(message?.body, 'نص واتساب', 4000) } };
+  }
+
+  async dispatchOne({ recipient, message, accountId, approvedBy, liveConfirmedBy }) {
+    const device = this.selectDevice(accountId);
+    const command = await this.capabilities().dispatch({
+      capability: 'device.send_whatsapp',
+      params: { to: this.normalizePhone(recipient.phone), text: String(recipient.body ?? message.body ?? '').slice(0, 4000), mode: 'intent' },
+      deviceId: device.id,
+      employeeId: approvedBy || null,
+      approvedBy: liveConfirmedBy || approvedBy || null
+    });
+    return { customerKey: recipient.customerKey, commandId: command.commandId, deviceId: device.id, deviceName: device.device_name, status: 'queued', providerStatus: 'queued' };
+  }
+
+  async sendBatch(options) {
+    const result = await super.sendBatch(options);
+    return { ...result, provider: 'whatsapp_device' };
+  }
+}
+
 function createChannelAdapterRegistry({ channels, store, fcmSender, logs, fetchImpl, db, getCapabilities } = {}) {
   const adapters = new Map([
     ['firebase', new FirebaseAdapter({ store, fcmSender, logs })],
     ['whatsapp', new WhatsAppAdapter({ channels, logs, fetchImpl })],
-    ['sms', new SmsAdapter({ channels, db, logs, getCapabilities })]
+    ['sms', new SmsAdapter({ channels, db, logs, getCapabilities })],
+    ['whatsapp_device', new WhatsAppDeviceAdapter({ channels, db, logs, getCapabilities })]
   ]);
   function get(code) {
     const adapter = adapters.get(String(code || ''));
@@ -468,4 +520,4 @@ function createChannelAdapterRegistry({ channels, store, fcmSender, logs, fetchI
   return { get, list, adapters };
 }
 
-module.exports = { createChannelAdapterRegistry, FirebaseAdapter, WhatsAppAdapter, SmsAdapter, CHANNEL_CODES };
+module.exports = { createChannelAdapterRegistry, FirebaseAdapter, WhatsAppAdapter, SmsAdapter, WhatsAppDeviceAdapter, CHANNEL_CODES };

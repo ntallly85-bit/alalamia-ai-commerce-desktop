@@ -24,8 +24,9 @@ const MESSAGE_ROLES = Object.freeze({
 
 const CHANNEL_TYPES = Object.freeze({
   manual: 'يدوي / اختبار',
-  whatsapp_cloud: 'WhatsApp Business Platform',
+  whatsapp_cloud: 'WhatsApp Business API (Meta Cloud) — رسمي بقوالب',
   whatsapp_web: 'WhatsApp Web (يتطلب موافقة)',
+  whatsapp_device: 'WhatsApp التطبيق (إرسال مباشر من الهاتف)',
   sms: 'SMS',
   android_future: 'تطبيق Android مستقبلي'
 });

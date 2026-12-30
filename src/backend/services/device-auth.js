@@ -122,7 +122,8 @@ function createDeviceAuthService({ db, config, logs, events }) {
     const appVersion = String(payload.appVersion || payload.app_version || '').trim().slice(0, 40) || null;
     const osVersion = String(payload.osVersion || payload.os_version || '').trim().slice(0, 80) || null;
     const accessibilityPackage = String(payload.whatsappAccessibilityPackage || '').trim();
-    const accessibilityEnabled = accessibilityPackage === 'com.whatsapp.w4b' && payload.whatsappAccessibilityEnabled === true;
+    // واتساب العادي وأعمال كلاهما مقبولان لتقرير الحالة (الإرسال يتم من تطبيق الهاتف نفسه).
+    const accessibilityEnabled = ['com.whatsapp.w4b', 'com.whatsapp'].includes(accessibilityPackage) && payload.whatsappAccessibilityEnabled === true;
     const timestamp = now();
     db.run(
       'UPDATE android_devices SET app_version = COALESCE(?, app_version), os_version = COALESCE(?, os_version), whatsapp_accessibility_enabled = ?, whatsapp_accessibility_package = ?, whatsapp_accessibility_seen_at = ?, last_seen_at = ?, updated_at = ? WHERE id = ?',

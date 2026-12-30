@@ -5,7 +5,10 @@ const { now } = require('../db');
 const { badRequest, notFound } = require('../../shared/errors');
 
 const VARIABLE_PATTERN = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g;
-const CHANNELS = new Set(['firebase', 'whatsapp', 'sms']);
+// whatsapp = WhatsApp Business API (Meta Cloud)، whatsapp_device = واتساب التطبيق من الهاتف.
+const CHANNELS = new Set(['firebase', 'whatsapp', 'whatsapp_device', 'sms']);
+// قناة الهاتف تستخدم نفس موافقة الواتساب المسجلة للعميل.
+const CONSENT_KEY = Object.freeze({ whatsapp_device: 'whatsapp' });
 
 function stable(value) {
   if (Array.isArray(value)) return value.map(stable);
@@ -216,7 +219,8 @@ function createMarketingPreflightService({ db, audience, adapters, store, logs }
     if (!allowUnverifiedData && item.provenance?.data_status && item.provenance.data_status !== 'verified') reasons.push(`data_${item.provenance.data_status}`);
     if (!item.phone && code !== 'firebase') reasons.push('phone_invalid');
     if (item.optOut?.status === 'opted_out') reasons.push('opted_out');
-    if (item.channels?.[code] !== true) reasons.push(item.exclusions?.[code] || 'channel_not_available');
+    const consentKey = CONSENT_KEY[code] || code;
+    if (item.channels?.[consentKey] !== true) reasons.push(item.exclusions?.[consentKey] || 'channel_not_available');
     if (!adapterStatus.configured) reasons.push('channel_not_configured');
     if (validation.ok !== true) reasons.push(...(validation.errors || []));
     if (code === 'firebase') {

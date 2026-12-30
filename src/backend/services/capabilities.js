@@ -178,6 +178,24 @@ const CAPABILITIES = [
     verify: (result) => Boolean(result && result.ok === true && result.data && (result.data.dispatched === true || result.data.sent === true))
   },
   {
+    // واتساب التطبيق (من الهاتف) منفصل عن WhatsApp Business API: يُرسل من رقم الهاتف نفسه.
+    id: 'device.send_whatsapp',
+    scope: 'android',
+    name: 'إرسال واتساب من الهاتف (التطبيق)',
+    description: 'يفتح واتساب على الهاتف برقم المستلم ونص جاهز، بلا علاقة بـ WhatsApp Business API.',
+    risk: 'high',
+    approval: true,
+    inputs: {
+      to: { type: 'phone', required: true },
+      text: { type: 'string', required: true, max: 4000 },
+      mode: { type: 'string', required: false, max: 20 },
+      package: { type: 'string', required: false, max: 60 }
+    },
+    ttlSeconds: 600,
+    plan: ['التحقق من الرقم والنص', 'إرسال الأمر إلى هاتف التطبيق', 'فتح محادثة واتساب بالنص الجاهز', 'تسجيل نتيجة الإرسال من الهاتف'],
+    verify: (result) => Boolean(result && result.ok === true && result.data && (result.data.dispatched === true || result.data.opened === true || result.data.sent === true))
+  },
+  {
     id: 'store.products.search',
     scope: 'desktop',
     name: 'البحث عن منتجات',
@@ -1008,6 +1026,7 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
 
   function summarize(capability, params, device) {
     if (capability.id === 'device.send_sms') return `إرسال SMS إلى ${params.to} عبر ${device?.device_name || 'الهاتف'}:\n${params.text}`;
+    if (capability.id === 'device.send_whatsapp') return `إرسال واتساب (من الهاتف) إلى ${params.to} عبر ${device?.device_name || 'الهاتف'}:\n${params.text}`;
     if (capability.id === 'device.open_app') return `فتح ${params.app || params.package} على ${device?.device_name || 'الهاتف'}`;
     if (capability.id === 'device.status') return `قراءة حالة ${device?.device_name || 'الهاتف'}`;
     if (capability.id === 'worker.termux.project.scan') return `فحص ملفات المشروع «${params.path}» داخل ${device?.device_name || 'عامل Termux'}`;
