@@ -222,7 +222,8 @@ class WhatsAppAdapter {
     };
     let response;
     try {
-      response = await this.fetchImpl(`https://graph.facebook.com/v20.0/${encodeURIComponent(channel.config.phoneNumberId)}/messages`, {
+      const graphVersion = /^v\d{1,2}\.\d$/.test(String(channel.config.graphVersion || '')) ? channel.config.graphVersion : 'v20.0';
+      response = await this.fetchImpl(`https://graph.facebook.com/${graphVersion}/${encodeURIComponent(channel.config.phoneNumberId)}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${channel.config.accessToken}` },
         body: JSON.stringify(payload),

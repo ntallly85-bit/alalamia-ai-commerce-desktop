@@ -7,6 +7,42 @@ const { badRequest, notFound, AppError, ERROR_CODES } = require('../../shared/er
 const { CHANNEL_TYPES } = require('../../shared/constants');
 
 const SECRET_CONFIG_FIELDS = ['accessToken', 'verifyToken', 'appSecret'];
+const META_GRAPH_VERSION = 'v20.0';
+const META_LABELS = Object.freeze({
+  whatsappBusinessAccountId: 'WABA ID',
+  phoneNumberId: 'Phone Number ID',
+  accessToken: 'Access Token',
+  verifyToken: 'Verify Token',
+  appSecret: 'App Secret'
+});
+
+// بيانات Meta تُطبّع قبل الحفظ: إزالة الفراغات وضبط إصدار Graph API.
+function normalizeMetaConfig(config) {
+  const out = { ...(config || {}) };
+  for (const field of ['whatsappBusinessAccountId', 'phoneNumberId', 'displayPhoneNumber', 'verifyToken', 'appSecret']) {
+    if (out[field] !== undefined && out[field] !== null) out[field] = String(out[field]).trim();
+  }
+  const version = String(out.graphVersion || '').trim();
+  out.graphVersion = /^v\d{1,2}\.\d$/.test(version) ? version : META_GRAPH_VERSION;
+  return out;
+}
+
+// الحد الأدنى للإرسال: معرّف الرقم والتوكن؛ الباقي يُنبَّه عليه لأنه لازم للويب هوك.
+function assertMetaConfig(config) {
+  const cfg = normalizeMetaConfig(config);
+  const missing = ['phoneNumberId', 'accessToken'].filter((field) => !cfg[field]).map((field) => META_LABELS[field]);
+  if (missing.length) throw badRequest(`بيانات الربط مع Meta ناقصة: ${missing.join('، ')}`);
+  return cfg;
+}
+
+function metaWarnings(config) {
+  const cfg = config || {};
+  const warnings = [];
+  if (!cfg.verifyToken) warnings.push('Verify Token غير مضبوط: لن يعمل التحقق من الويب هوك');
+  if (!cfg.appSecret) warnings.push('App Secret غير مضبوط: سيُرفض أي ويب هوك غير موقّع');
+  if (!cfg.whatsappBusinessAccountId) warnings.push('WABA ID غير مضبوط: لا يمكن إدارة القوالب والحساب');
+  return warnings;
+}
 
 function createChannelsService({ db, key, logs, events }) {
   // الأسرار تُفكّ عند القراءة الداخلية فقط، وتُشفّر عند الحفظ. القيم القديمة غير المشفرة تُقرأ كما هي.
@@ -52,6 +88,15 @@ function createChannelsService({ db, key, logs, events }) {
     return out;
   }
 
+  function buildChannelConfig(row, includeSecrets) {
+    const raw = row.config ? decodeConfig(row.config) : {};
+    const config = row.type === 'whatsapp_cloud' ? normalizeMetaConfig(raw) : raw;
+    if (includeSecrets) return config;
+    const safe = sanitizeConfig(config);
+    if (row.type === 'whatsapp_cloud') safe.metaWarnings = metaWarnings(config);
+    return safe;
+  }
+
   function listChannels({ includeSecrets = false } = {}) {
     const channels = db.all('SELECT * FROM channels ORDER BY id ASC').map((row) => ({
       id: row.id,
@@ -59,7 +104,7 @@ function createChannelsService({ db, key, logs, events }) {
       type: row.type,
       typeLabel: CHANNEL_TYPES[row.type] || row.type,
       status: row.status,
-      config: row.config ? (includeSecrets ? decodeConfig(row.config) : sanitizeConfig(decodeConfig(row.config))) : {},
+      config: buildChannelConfig(row, includeSecrets),
       createdAt: row.created_at,
       accounts: []
     }));
@@ -87,6 +132,7 @@ function createChannelsService({ db, key, logs, events }) {
     if (!name || !CHANNEL_TYPES[type]) throw badRequest('اسم القناة ونوعها مطلوبان');
     if (type === 'whatsapp_web') status = status || 'pending_approval';
     if (type === 'android_future') status = status || 'pending_approval';
+    if (type === 'whatsapp_cloud') config = assertMetaConfig(config);
     db.run('INSERT INTO channels (name, type, status, config, created_at) VALUES (?,?,?,?,?)',
       [name, type, status || 'inactive', config ? JSON.stringify(encodeConfig(config)) : null, nowIso()]);
     events.emit('channels.changed');
@@ -98,6 +144,13 @@ function createChannelsService({ db, key, logs, events }) {
     if (!channel) throw notFound('القناة غير موجودة');
     if (patch.type && !CHANNEL_TYPES[patch.type]) throw badRequest('نوع القناة غير صالح');
     const previous = decodeConfig(channel.config);
+    if (patch.config !== undefined && (patch.type || channel.type) === 'whatsapp_cloud') {
+      // الحقول السرية الفارغة تعني الإبقاء على القيمة المحفوظة
+      const merged = { ...previous, ...patch.config };
+      for (const field of SECRET_CONFIG_FIELDS) if (!merged[field]) merged[field] = previous[field];
+      assertMetaConfig(merged);
+      patch = { ...patch, config: normalizeMetaConfig(patch.config) };
+    }
     db.run('UPDATE channels SET name = ?, status = ?, config = ? WHERE id = ?', [
       patch.name ?? channel.name,
       patch.status ?? channel.status,
@@ -146,19 +199,39 @@ function createChannelsService({ db, key, logs, events }) {
     if (!channel) throw notFound('القناة غير موجودة');
     if (channel.type === 'manual') return { ok: true, message: 'القناة اليدوية تعمل محليًا' };
     if (channel.type === 'whatsapp_cloud') {
-      const cfg = channel.config || {};
+      const cfg = normalizeMetaConfig(channel.config || {});
       if (!cfg.phoneNumberId || !cfg.accessToken || !cfg.verifyToken) {
         return { ok: false, message: 'بيانات WhatsApp Cloud غير مكتملة (phoneNumberId / accessToken / verifyToken)' };
       }
+      const base = `https://graph.facebook.com/${cfg.graphVersion}`;
+      const auth = { Authorization: `Bearer ${cfg.accessToken}` };
       try {
-        const res = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(cfg.phoneNumberId)}?fields=verified_name,display_phone_number`, {
-          headers: { Authorization: `Bearer ${cfg.accessToken}` },
+        const res = await fetch(`${base}/${encodeURIComponent(cfg.phoneNumberId)}?fields=verified_name,display_phone_number,quality_rating`, {
+          headers: auth,
           signal: AbortSignal.timeout(10000)
         });
         const data = await res.json().catch(() => ({}));
-        return res.ok
-          ? { ok: true, message: `متصل: ${data.verified_name || data.display_phone_number || 'رقم WhatsApp'}` }
-          : { ok: false, message: data?.error?.message || `فشل الاتصال (${res.status})` };
+        if (!res.ok) return { ok: false, message: data?.error?.message || `فشل الاتصال (${res.status})` };
+        let waba = null;
+        if (cfg.whatsappBusinessAccountId) {
+          const wabaRes = await fetch(`${base}/${encodeURIComponent(cfg.whatsappBusinessAccountId)}?fields=name,id`, {
+            headers: auth,
+            signal: AbortSignal.timeout(10000)
+          });
+          waba = await wabaRes.json().catch(() => null);
+          if (wabaRes.ok === false) waba = null;
+        }
+        return {
+          ok: true,
+          message: `متصل: ${data.verified_name || data.display_phone_number || 'رقم WhatsApp'}${waba?.name ? ` — ${waba.name}` : ''}`,
+          details: {
+            graphVersion: cfg.graphVersion,
+            verifiedName: data.verified_name || null,
+            displayPhoneNumber: data.display_phone_number || null,
+            qualityRating: data.quality_rating || null,
+            wabaName: waba?.name || null
+          }
+        };
       } catch (error) {
         return { ok: false, message: `تعذر الاتصال: ${error.message}` };
       }
@@ -191,11 +264,11 @@ function createChannelsService({ db, key, logs, events }) {
   }
 
   async function sendWhatsAppCloud(channel, toPhone, text) {
-    const cfg = channel.config || {};
+    const cfg = normalizeMetaConfig(channel.config || {});
     if (!cfg.phoneNumberId || !cfg.accessToken) {
       throw new AppError(ERROR_CODES.BRIDGE_CONFIG, 'بيانات WhatsApp Cloud غير مكتملة', 503);
     }
-    const res = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
+    const res = await fetch(`https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.accessToken}` },
       body: JSON.stringify({

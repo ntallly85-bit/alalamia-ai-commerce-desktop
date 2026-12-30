@@ -1060,7 +1060,7 @@ async function renderChannels() {
   const data = await api('/api/channels');
   $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>القنوات</h3><button class="btn primary" id="add-channel">إضافة قناة</button></div>
     <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>النوع</th><th>الحالة</th><th>الحسابات</th><th></th></tr></thead><tbody>
-    ${data.items.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.typeLabel)}</td><td><span class="badge ${esc(c.status)}">${channelStatus(c.status)}</span></td><td>${c.accounts.length}</td>
+    ${data.items.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.typeLabel)}</td><td><span class="badge ${esc(c.status)}">${channelStatus(c.status)}</span>${(c.config?.metaWarnings || []).length ? `<span class="badge error" title="${esc(c.config.metaWarnings.join(' | '))}">بيانات Meta ناقصة</span>` : ''}</td><td>${c.accounts.length}</td>
     <td class="actions"><button class="btn sm" data-test-channel="${c.id}">اختبار</button><button class="btn sm" data-edit-channel="${c.id}">تعديل</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا قنوات</td></tr>'}
     </tbody></table></div></div>`;
   $('#add-channel').onclick = () => channelModal();
@@ -1089,12 +1089,17 @@ function channelModal(channel) {
       </select></label>
       <label class="field">الحالة<select name="status">${Object.entries({ active: 'نشط', inactive: 'متوقف', pending_approval: 'بانتظار الموافقة' }).map(([k, v]) => `<option value="${k}" ${channel?.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     </div>
-    <h4 style="margin-top:16px">WhatsApp Cloud (إن اختير)</h4>
+    <h4 style="margin-top:16px">بيانات الربط مع Meta (WhatsApp Business Platform)</h4>
+    <div class="note">خذ WABA ID وPhone Number ID وAccess Token من Meta for Developers ← WhatsApp ← Configuration، واضبط Webhook على <b dir="ltr">https://نطاقك/webhooks/whatsapp</b> بنفس Verify Token. App Secret من App settings ← Basic. تُحفظ الأسرار مشفّرة ولا تُعرض بعد الحفظ.</div>
+    ${(cfg.metaWarnings || []).map((w) => `<div class="note">⚠ ${esc(w)}</div>`).join('')}
     <div class="form-grid">
-      <label class="field">Phone Number ID<input name="phoneNumberId" value="${esc(cfg.phoneNumberId || '')}"></label>
-      <label class="field">Access Token<input name="accessToken" type="password" value="${esc(cfg.accessToken || '')}"></label>
-      <label class="field">Verify Token<input name="verifyToken" value="${esc(cfg.verifyToken || '')}"></label>
-      <label class="field">App Secret<input name="appSecret" type="password" value="${esc(cfg.appSecret || '')}"></label>
+      <label class="field">WABA ID<input name="whatsappBusinessAccountId" dir="ltr" value="${esc(cfg.whatsappBusinessAccountId || '')}" placeholder="102290129340398"></label>
+      <label class="field">Phone Number ID<input name="phoneNumberId" dir="ltr" value="${esc(cfg.phoneNumberId || '')}" placeholder="106540352242922"></label>
+      <label class="field">الرقم المعروض (اختياري)<input name="displayPhoneNumber" dir="ltr" value="${esc(cfg.displayPhoneNumber || '')}" placeholder="+967 7xx xxx xxx"></label>
+      <label class="field">Access Token<input name="accessToken" type="password" dir="ltr" autocomplete="new-password" value="" placeholder="${cfg.hasAccessToken ? 'محفوظ — اتركه فارغًا للإبقاء' : 'EAA...'}"></label>
+      <label class="field">Verify Token<input name="verifyToken" type="password" dir="ltr" autocomplete="new-password" value="" placeholder="${cfg.hasVerifyToken ? 'محفوظ — اتركه فارغًا للإبقاء' : 'نص سري تختاره'}"></label>
+      <label class="field">App Secret<input name="appSecret" type="password" dir="ltr" autocomplete="new-password" value="" placeholder="${cfg.hasAppSecret ? 'محفوظ — اتركه فارغًا للإبقاء' : 'من App settings ← Basic'}"></label>
+      <label class="field">إصدار Graph API<select name="graphVersion">${['v20.0', 'v21.0', 'v22.0', 'v23.0'].map((v) => `<option value="${v}" ${(cfg.graphVersion || 'v20.0') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="field"><span><input type="checkbox" name="allowFreeText" ${cfg.allowFreeText ? 'checked' : ''} style="width:auto"> السماح بالنص الحر في واتساب (لا يُنصح به للتسويق)</span></label>
     </div>
     <h4 style="margin-top:16px">SMS عبر هواتف Android (إن اختير)</h4>
@@ -1103,7 +1108,16 @@ function channelModal(channel) {
       <label class="field">رقم جهاز Android (اختياري)<input name="smsDeviceId" type="number" min="1" value="${esc(cfg.deviceId || '')}" placeholder="اتركه فارغًا للتوزيع التلقائي"></label>
       <label class="field">مهلة انتظار نتيجة الهاتف (ثانية)<input name="smsWaitSeconds" type="number" min="3" max="60" value="${esc(cfg.waitSeconds || 5)}"></label>
     </div>`, async (data) => {
-    const config = data.type === 'sms' ? { deviceId: Number(data.smsDeviceId) || null, waitSeconds: Math.min(60, Math.max(3, Number(data.smsWaitSeconds) || 5)) } : { phoneNumberId: data.phoneNumberId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '', allowFreeText: data.allowFreeText === 'on' };
+    const config = data.type === 'sms' ? { deviceId: Number(data.smsDeviceId) || null, waitSeconds: Math.min(60, Math.max(3, Number(data.smsWaitSeconds) || 5)) } : {
+      whatsappBusinessAccountId: String(data.whatsappBusinessAccountId || '').trim(),
+      phoneNumberId: String(data.phoneNumberId || '').trim(),
+      displayPhoneNumber: String(data.displayPhoneNumber || '').trim(),
+      accessToken: data.accessToken || '',
+      verifyToken: data.verifyToken || '',
+      appSecret: data.appSecret || '',
+      graphVersion: data.graphVersion || 'v20.0',
+      allowFreeText: data.allowFreeText === 'on'
+    };
     const payload = { name: data.name, type: data.type, status: data.status, config };
     if (channel) await api(`/api/channels/${channel.id}`, { method: 'PATCH', body: payload });
     else await api('/api/channels', { method: 'POST', body: payload });

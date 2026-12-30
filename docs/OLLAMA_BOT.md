@@ -137,7 +137,27 @@ npm test
 
 `ai-agent-bridge.php` أصبح الإصدار `1.0.5`: قائمة `capabilities.actions` تُعلن الآن كل الإجراءات المنفّذة فعليًا (`orders.cancel`, `orders.confirm_cod`, `cart.add_bundle`, `payment.receipt_status`, `products.related`). لا تعتمد على هذه القائمة لتقييد الاستدعاءات، فهي للاكتشاف فقط.
 
-## 7. ملاحظات
+## 7. بيانات الربط مع Meta عند إضافة قناة واتساب
+
+عند اختيار النوع `whatsapp_cloud` في «القنوات ← إضافة قناة» تُطلب هذه الحقول:
+
+| الحقل | إلزامي | من أين في Meta for Developers | الغرض |
+|---|---|---|---|
+| WABA ID | مستحسن | WhatsApp ← API Setup ← WhatsApp Business Account ID | إدارة القوالب والحساب، ويُقرأ اسمه في «اختبار» القناة |
+| Phone Number ID | **نعم** | WhatsApp ← API Setup ← Phone number ID | كل نداءات الإرسال |
+| الرقم المعروض | لا | API Setup | للعرض فقط في الواجهة |
+| Access Token | **نعم** | API Setup (توكن مؤقت) أو System User (دائم) | التصريح في `Authorization: Bearer` |
+| Verify Token | مستحسن | نص سري تختاره أنت | التحقق من الويب هوك عند إضافته في Meta |
+| App Secret | مستحسن | App settings ← Basic ← App secret | رفض أي ويب هوك غير موقّع (403) |
+| إصدار Graph API | لا | — | افتراضي `v20.0`، ويُستخدم في الاختبار والإرسال |
+
+- الحفظ بلا `Phone Number ID` أو `Access Token` يُرفض برسالة عربية تسمّي الحقل الناقص.
+- الأسرار (`Access Token` و`Verify Token` و`App Secret`) تُشفّر قبل التخزين، ولا تعود في `GET /api/channels` (يظهر `hasAccessToken`/`hasVerifyToken`/`hasAppSecret` فقط).
+- في التعديل: اترك حقل السر فارغًا للإبقاء على القيمة المحفوظة.
+- عند نقص `Verify Token` أو `App Secret` أو `WABA ID` تظهر شارة «بيانات Meta ناقصة» في جدول القنوات مع قائمة التنبيهات.
+- زر «اختبار» يقرأ `verified_name` و`display_phone_number` و`quality_rating` من Graph API، ويقرأ اسم WABA إن كان WABA ID مضبوطًا.
+
+## 8. ملاحظات
 
 - لا يحتاج البوت اتصالًا بالإنترنت إلا للمتجر وواتساب؛ النموذج يعمل محليًا.
 - إذا كان الجهاز ضعيفًا، جرّب `qwen2.5:3b` أو قلّل `maxContextMessages` في الإعدادات.
