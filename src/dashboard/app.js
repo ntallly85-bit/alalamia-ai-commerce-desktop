@@ -1590,18 +1590,29 @@ function fcmSettingsHtml(settings) {
   if (!settings) return '<h3>إشعارات Firebase (FCM)</h3><div class="note danger">تعذر تحميل إعدادات Firebase؛ تحتاج صلاحية الإدارة.</div>';
   const mode = settings.mode || 'mock';
   return `<h3>إشعارات Firebase (FCM)</h3>
-    <p class="small muted">الإرسال الحقيقي ينفذه Laravel عبر Firebase. الوضع الحالي: <strong>${esc(FCM_MODES[mode] || mode)}</strong>${settings.liveActive ? ' — مفعّل للإرسال الفعلي' : ' — لا يُرسل فعليًا'}.</p>
+    <p class="small muted">إشعارات <strong>عملاء المتجر</strong> عبر Firebase (Laravel Notification Center) — ليست إشعارات تطبيق الإدارة. الوضع الحالي: <strong>${esc(FCM_MODES[mode] || mode)}</strong>${settings.liveActive ? ' — مفعّل للإرسال الفعلي' : ' — لا يُرسل فعليًا'}.</p>
     <div class="form-grid">
       <label class="field">الوضع<select id="fcm-mode">${FCM_MODE_OPTIONS.map((value) => `<option value="${value}" ${value === mode ? 'selected' : ''}>${esc(FCM_MODES[value] || value)}</option>`).join('')}</select></label>
       <label class="check" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="fcm-allow-live" ${settings.liveEnabled ? 'checked' : ''}> السماح بالإرسال الحقيقي (allowLive)</label>
     </div>
-    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="fcm-save">حفظ إعدادات Firebase</button></div>
-    <p class="small ${settings.ready ? 'muted' : 'danger'}">مسار Laravel: ${settings.bridgeReady ? 'متاح' : 'غير مهيأ'} · أجهزة بتوكن FCM نشط: ${esc(settings.pushTokens)} · ملف الإعدادات: <span dir="ltr">${esc(settings.configFile || '')}</span></p>
+    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="fcm-save">حفظ إعدادات Firebase</button><button class="btn" id="fcm-probe">فحص توكنات عملاء المتجر</button></div>
+    <div id="fcm-probe-result"></div>
+    <p class="small ${settings.ready ? 'muted' : 'danger'}">جسر المتجر: ${settings.bridgeReady ? 'متاح' : 'غير مهيأ'} · ملف الإعدادات: <span dir="ltr">${esc(settings.configFile || '')}</span></p>
     ${mode === 'live' && !settings.liveEnabled ? '<div class="note danger">الوضع live بلا allowLive: يبقى الإرسال تجربة (dry_run) ولن يصل إشعار حقيقي.</div>' : ''}
-    ${!settings.pushTokens ? '<div class="note">لا توجد أجهزة سجّلت توكن FCM بعد؛ ثبّت التطبيق على جهاز وامنحه إذن الإشعارات.</div>' : ''}`;
+    <div class="note">التوكنات تُسجَّل من متجر العملاء (الموقع/تطبيق العملاء) في Laravel. استخدم زر الفحص لمعرفة عدد العملاء الذين لديهم توكن مؤهل.</div>`;
 }
 
 function bindFcmSettings(settings) {
+  const probeButton = $('#fcm-probe');
+  if (probeButton) probeButton.onclick = guard(async () => {
+    const result = await api('/api/notifications/fcm/probe', { method: 'POST', body: { limit: 25 } });
+    const box = $('#fcm-probe-result');
+    if (!box) return;
+    const rows = (result.customers || []).filter((row) => row.tokenCount > 0).slice(0, 5);
+    box.innerHTML = `<div class="note ${result.eligible ? '' : 'danger'}">فُحص ${esc(result.checked)} عميلًا مسجّلًا: لديهم توكن ${esc(result.withTokens)} · مؤهلون للاستلام ${esc(result.eligible)}.</div>
+      ${rows.length ? `<p class="small muted">أمثلة: ${rows.map((row) => `${esc(row.name || row.customerId)} (${esc(row.tokenCount)})`).join(' · ')}</p>` : '<p class="small muted">لا يوجد عميل في العيّنة لديه توكن مسجّل.</p>'}`;
+    toast(result.eligible ? `مؤهلون للاستلام: ${result.eligible}` : 'لا يوجد عميل مؤهل في العيّنة', result.eligible ? 'ok' : 'error');
+  });
   const button = $('#fcm-save');
   if (!button) return;
   button.onclick = guard(async () => {

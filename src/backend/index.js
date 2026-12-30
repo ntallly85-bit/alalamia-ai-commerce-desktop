@@ -133,7 +133,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const whatsappRelay = createRelayClient({ getConfig: () => config.whatsappRelay || {}, logs });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
   const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
-  const fcmSettings = createFcmSettingsService({ db, sender: fcmSender, config, logs, bridgeReady: typeof store?.sendFcmCampaign === 'function' });
+  const fcmSettings = createFcmSettingsService({ db, sender: fcmSender, config, logs, bridgeReady: typeof store?.sendFcmCampaign === 'function', store, storeCustomers });
   const audience = createAudienceService({ db, store, logs });
   let capabilities;
   const channelAdapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilities });

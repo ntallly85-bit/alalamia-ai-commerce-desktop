@@ -34,7 +34,7 @@ test('إعدادات FCM: قراءة الوضع الافتراضي ثم تفعي
   assert.equal(initial.status, 200);
   assert.equal(initial.body.data.mode, 'mock');
   assert.equal(initial.body.data.liveActive, false);
-  assert.equal(initial.body.data.pushTokens, 0);
+  assert.equal(initial.body.data.bridgeReady, true);
   assert.deepEqual(initial.body.data.modes, ['mock', 'dry_run', 'live']);
 
   const live = await call('PUT', '/api/notifications/fcm/settings', { mode: 'live', allowLive: true });
@@ -67,14 +67,23 @@ test('إعدادات FCM: live بلا allowLive يبقى تجربة، والوض
   assert.equal(wrongType.status, 400);
 });
 
-test('إعدادات FCM: عدّاد توكنات الأجهزة المعتمدة', async (t) => {
+test('إعدادات FCM: فحص توكنات عملاء المتجر عبر الجسر', async (t) => {
   const { app, call } = await setup(t);
-  const uuid = crypto.randomUUID();
-  const registered = app.services.devices.register({ deviceUuid: uuid, deviceName: 'phone-fcm', appVersion: '1.3.0', platform: 'android' });
-  const approved = app.services.devices.approve(registered.device.id, { id: 1, type: 'test' });
-  app.services.devices.pair(uuid, approved.pairingCode);
-  app.services.pushTokens.register(registered.device.id, 'fcm-token-' + 'a'.repeat(140));
-  const settings = await call('GET', '/api/notifications/fcm/settings');
-  assert.equal(settings.body.data.pushTokens, 1);
-  assert.equal(settings.body.data.bridgeReady, true, 'مسار Laravel متاح عبر الجسر');
+  app.services.storeCustomers.list = async () => ({
+    items: [
+      { id: 101, name: 'عميل أول', phone: '+967777255617' },
+      { id: 102, name: 'عميل ثانٍ', phone: '+967700000002' },
+      { id: 103, name: 'عميل ثالث', phone: '+967700000003' }
+    ]
+  });
+  app.services.store.customerNotificationTargets = async (ids) => ({
+    targets: ids.map((id) => ({ customer_id: id, token_count: id === 101 ? 2 : 0, eligible: id === 101, token_status: id === 101 ? 'active' : 'missing' }))
+  });
+  const probe = await call('POST', '/api/notifications/fcm/probe', { limit: 25 });
+  assert.equal(probe.status, 200, JSON.stringify(probe.body));
+  assert.equal(probe.body.data.checked, 3);
+  assert.equal(probe.body.data.withTokens, 1);
+  assert.equal(probe.body.data.eligible, 1);
+  assert.equal(probe.body.data.customers[0].tokenCount, 2);
+  assert.equal(probe.body.data.customers[1].tokenStatus, 'missing');
 });

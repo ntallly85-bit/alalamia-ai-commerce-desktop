@@ -302,6 +302,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/notifications\/fcm\/plans$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.fcmCampaigns.list(query.limit));
   route('GET', /^\/api\/notifications\/fcm\/settings$/, PERMISSIONS.AI_MANAGE, () => services.fcmSettings.snapshot());
   route('PUT', /^\/api\/notifications\/fcm\/settings$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.fcmSettings.update(body || {}, employee?.id));
+  route('POST', /^\/api\/notifications\/fcm\/probe$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.fcmSettings.probe(body || {}));
   route('GET', /^\/api\/marketing\/channels$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.channelAdapters.list() }));
   route('GET', /^\/api\/marketing\/audience\/segments$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.audience.listSegments() }));
   route('GET', /^\/api\/marketing\/audience\/groups$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.audience.listGroups() }));
