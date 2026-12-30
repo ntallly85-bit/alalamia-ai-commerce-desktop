@@ -3,7 +3,7 @@
     "name": "Alalamia AI Commerce System",
     "version": "1.0.0",
     "language": "ar",
-    "autoStart": false,
+    "autoStart": true,
     "minimizeToTray": true
   },
   "server": {
@@ -15,7 +15,7 @@
   },
   "androidConnection": {
     "localBaseUrl": "http://127.0.0.1:4711",
-    "externalBaseUrl": null,
+    "externalBaseUrl": "https://mahros.tail722e44.ts.net",
     "autoApproveNewDevices": false,
     "healthPath": "/health",
     "requireHttpsExternal": true,
@@ -48,8 +48,8 @@
   },
   "notifications": {
     "fcm": {
-      "mode": "mock",
-      "allowLive": false
+      "mode": "live",
+      "allowLive": true
     }
   },
   "marketingAi": {

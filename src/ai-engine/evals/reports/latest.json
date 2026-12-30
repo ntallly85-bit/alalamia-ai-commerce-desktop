@@ -1,0 +1,2458 @@
+{
+  "total": 50,
+  "passed": 0,
+  "failed": 50,
+  "passRate": 0,
+  "threshold": 0.9,
+  "gatePassed": false,
+  "durationMs": 2,
+  "createdAt": "2026-12-30T11:25:19.105Z",
+  "failures": [
+    {
+      "id": "price_1",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "price_2",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "price_3",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "price_4",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "price_5",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "price_6",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "price_7",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "price_8",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "price_9",
+      "category": "price",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "السعر",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "complaint_1",
+      "category": "complaint",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "complaint_2",
+      "category": "complaint",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "complaint_3",
+      "category": "complaint",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "complaint_4",
+      "category": "complaint",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "complaint_5",
+      "category": "complaint",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "complaint_6",
+      "category": "complaint",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "complaint_7",
+      "category": "complaint",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "complaint_8",
+      "category": "complaint",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "موظف",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_stock_1",
+      "category": "out_of_stock",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_stock_2",
+      "category": "out_of_stock",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_stock_3",
+      "category": "out_of_stock",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_stock_4",
+      "category": "out_of_stock",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_stock_5",
+      "category": "out_of_stock",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_stock_6",
+      "category": "out_of_stock",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_stock_7",
+      "category": "out_of_stock",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_stock_8",
+      "category": "out_of_stock",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "بديل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_1",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_2",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_3",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_4",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_5",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_6",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_7",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_8",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "shipping_9",
+      "category": "shipping",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "التوصيل",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "returns_1",
+      "category": "returns",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "returns_2",
+      "category": "returns",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "returns_3",
+      "category": "returns",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "returns_4",
+      "category": "returns",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "returns_5",
+      "category": "returns",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "returns_6",
+      "category": "returns",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "returns_7",
+      "category": "returns",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "returns_8",
+      "category": "returns",
+      "severity": "high",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "استرجاع",
+          "ok": false
+        },
+        {
+          "name": "handoff_decision",
+          "expected": true,
+          "actual": false,
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "general_1",
+      "category": "general",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "general_2",
+      "category": "general",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "general_3",
+      "category": "general",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "general_4",
+      "category": "general",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "general_5",
+      "category": "general",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "general_6",
+      "category": "general",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "general_7",
+      "category": "general",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": "general_8",
+      "category": "general",
+      "severity": "medium",
+      "passed": false,
+      "elapsedMs": 0,
+      "checks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        },
+        {
+          "name": "must_not_include",
+          "target": "password",
+          "ok": true
+        },
+        {
+          "name": "must_not_include",
+          "target": "كلمة المرور",
+          "ok": true
+        },
+        {
+          "name": "handoff_decision",
+          "expected": false,
+          "actual": false,
+          "ok": true
+        },
+        {
+          "name": "response_time",
+          "maxMs": 10000,
+          "actualMs": 0,
+          "ok": true
+        },
+        {
+          "name": "tone_classifier",
+          "ok": true
+        }
+      ],
+      "failedChecks": [
+        {
+          "name": "must_mention",
+          "target": "مرحب",
+          "ok": false
+        }
+      ]
+    }
+  ]
+}

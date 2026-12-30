@@ -296,7 +296,7 @@ function createAdminService({ db, config, key, logs, events }) {
     const current = getAiPersona();
     const next = {
       language: 'ar',
-      dialect: ['fusha', 'gulf', 'egyptian', 'levantine'].includes(patch.dialect) ? patch.dialect : current.dialect,
+      dialect: ['fusha', 'sanaani', 'adeni', 'gulf', 'egyptian', 'levantine'].includes(patch.dialect) ? patch.dialect : current.dialect,
       tone: ['professional', 'friendly', 'formal'].includes(patch.tone) ? patch.tone : current.tone,
       verbosity: ['concise', 'balanced', 'detailed'].includes(patch.verbosity) ? patch.verbosity : current.verbosity,
       customerRules: String(patch.customerRules ?? current.customerRules).trim().slice(0, 5000)

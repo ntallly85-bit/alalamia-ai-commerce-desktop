@@ -64,6 +64,52 @@ function questionFor(tool, field) {
   return 'ما القيمة المطلوبة لهذا الحقل؟';
 }
 
+function normalizeSearch(value) {
+  return String(value || '')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[إأآا]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .toLowerCase();
+}
+
+const KEYWORD_HINTS = [
+  { words: ['مبيعات', 'ايراد', 'بيع', 'ملخص', 'sales', 'revenue'], match: ['sales', 'summary', 'daily_report'] },
+  { words: ['طلب', 'طلبات', 'اوردر', 'order', 'orders'], match: ['orders', 'sales'] },
+  { words: ['منتج', 'منتجات', 'مخزون', 'نفاد', 'كميه', 'product', 'stock'], match: ['products', 'low_stock'] },
+  { words: ['عميل', 'عملاء', 'زبون', 'شريحه', 'جمهور', 'customer', 'crm', 'segment', 'audience'], match: ['crm', 'customers', 'audience'] },
+  { words: ['حمله', 'حملات', 'تسويق', 'قالب', 'قوالب', 'مناسبه', 'تذكير', 'campaign', 'marketing', 'template', 'reminder', 'event'], match: ['marketing'] },
+  { words: ['جهاز', 'اجهزه', 'هاتف', 'اندرويد', 'android', 'device', 'phone'], match: ['device', 'android'] },
+  { words: ['مهمه', 'مهام', 'فشل', 'task', 'tasks', 'failed'], match: ['tasks'] },
+  { words: ['صحه', 'حاله', 'نظام', 'سجل', 'تدقيق', 'تقرير', 'health', 'audit', 'report', 'mcp'], match: ['health', 'audit', 'mcp', 'report'] }
+];
+
+function prefilterTools(list, text, maxCount = 8) {
+  if (!Array.isArray(list) || list.length <= maxCount) return list || [];
+  const norm = normalizeSearch(text);
+  const tokens = norm.split(/[^a-z0-9\u0600-\u06ff]+/).filter((w) => w.length >= 2);
+  const hinted = new Set();
+  for (const hint of KEYWORD_HINTS) {
+    if (hint.words.some((w) => norm.includes(normalizeSearch(w)))) {
+      for (const m of hint.match) hinted.add(m);
+    }
+  }
+  const scored = list.map((tool, index) => {
+    const hay = normalizeSearch(`${tool.name} ${tool.title || ''} ${tool.description || ''}`);
+    let score = 0;
+    for (const token of tokens) {
+      if (hay.includes(token)) score += 3;
+    }
+    for (const m of hinted) {
+      if (hay.includes(m)) score += 2;
+    }
+    return { tool, score, index };
+  });
+  const matched = scored.filter((item) => item.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
+  if (!matched.length) return list.slice(0, maxCount);
+  return matched.slice(0, maxCount).map((item) => item.tool);
+}
+
 function systemPrompt(tools) {
   return [
     'أنت محدد أدوات لنظام إدارة متجر عربي.',
@@ -132,13 +178,16 @@ function createMcpSelector({ mcp, admin, aiSettings, logs, providerFactory = cre
     const attempts = 1 + Math.max(0, Number(settings.retries) || 0);
     let lastError = null;
     for (const row of rows) {
+      const top = prefilterTools(list, text, 8);
+      const topNames = new Set(top.map((tool) => tool.name));
+      const candidates = [...top, ...list.filter((tool) => !topNames.has(tool.name))];
       const provider = providerFactory({ ...row, timeoutMs: Math.min(Number(settings.timeoutMs) || DEFAULT_TIMEOUT_MS, 30000) });
       if (!provider) continue;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
           const response = await provider.chat({
             messages: [
-              { role: 'system', content: systemPrompt(list) },
+              { role: 'system', content: systemPrompt(candidates) },
               { role: 'user', content: String(text).slice(0, 2000) }
             ],
             temperature: 0,
@@ -170,4 +219,4 @@ function createMcpSelector({ mcp, admin, aiSettings, logs, providerFactory = cre
   return { select, validate, available, tools };
 }
 
-module.exports = { createMcpSelector, validateToolArguments, parseJsonObject, questionFor };
+module.exports = { createMcpSelector, validateToolArguments, parseJsonObject, questionFor, prefilterTools };

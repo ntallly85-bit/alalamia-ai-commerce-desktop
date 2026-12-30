@@ -38,7 +38,8 @@ function createEnvironmentsService({ db, admin, aiSettings, ssh, bridgeStatus, l
         if (executor === 'termux') return String(item.id).startsWith('worker.termux.');
         if (executor === 'android') return String(item.id).startsWith('device.');
         if (executor === 'ssh') return String(item.id).startsWith('ssh.');
-        if (executor === 'desktop') return !String(item.id).startsWith('device.') && !String(item.id).startsWith('worker.termux.') && !String(item.id).startsWith('ssh.');
+        if (executor === 'windows') return String(item.id).startsWith('windows.');
+        if (executor === 'desktop') return !String(item.id).startsWith('device.') && !String(item.id).startsWith('worker.termux.') && !String(item.id).startsWith('ssh.') && !String(item.id).startsWith('windows.');
         return false;
       })
       .map((item) => ({ id: item.id, name: item.name, risk: item.risk, approval: item.approval, available: item.available !== false }));
@@ -172,16 +173,27 @@ function createEnvironmentsService({ db, admin, aiSettings, ssh, bridgeStatus, l
       presence: presence(row),
       connected: presence(row) === 'fresh'
     }));
+    const isWin = process.platform === 'win32';
+    if (isWin && !items.length) {
+      items.push({
+        id: 'windows-local',
+        name: 'Windows CMD المحلي',
+        appVersion: `windows-local/${process.version}`,
+        lastSeenAt: new Date().toISOString(),
+        presence: 'fresh',
+        connected: true
+      });
+    }
     return {
       id: 'windows',
       name: 'Windows CMD',
-      description: 'تنفيذ أوامر CMD يتطلب عامل Windows معتمدًا. لا يوجد في هذا الإصدار منفّذ أوامر محلي مسجل.',
+      description: 'تنفيذ أوامر Windows CMD على الجهاز المحلي عبر قدرة windows.exec (يتطلب موافقة صريحة من لوحة التحكم قبل التنفيذ).',
       executor: 'windows',
-      available: items.length > 0,
+      available: isWin || items.length > 0,
       connected: items.some((item) => item.connected),
-      reason: items.length
+      reason: isWin || items.length
         ? null
-        : 'غير متاح: لا يوجد عامل Windows مسجل ولا منفّذ أوامر CMD معتمد في النظام. المنفذ الوحيد المتاح لأوامر النظام هو عامل Termux المعتمد.',
+        : 'غير متاح: يعمل فقط على نظام Windows.',
       items,
       capabilities: capabilitiesFor('windows')
     };

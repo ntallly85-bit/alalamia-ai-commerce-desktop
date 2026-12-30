@@ -62,7 +62,7 @@ test('database flushes a mutation at the end of the event loop', async () => {
 test('database applies numbered migrations once', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-migrations-'));
   const db = await new Database(dir).init();
-  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 30);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 43);
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 1').name, 'baseline-and-message-meta-index');
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 2').name, 'employee-totp-fields');
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 3').name, 'android-device-management');
@@ -93,9 +93,27 @@ test('database applies numbered migrations once', async () => {
   assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='notification_campaign_attempts'"));
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 30').name, 'local-store-orders-inbox');
   assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='store_orders'"));
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 35').name, 'whatsapp-foundation-compliance-events');
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='whatsapp_opt_ins'"));
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 36').name, 'whatsapp-sales-core');
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='wa_cod_confirmations'"));
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 37').name, 'whatsapp-experience-ai');
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='faq_candidates'"));
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 38').name, 'whatsapp-operations-localization');
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='template_experiments'"));
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 39').name, 'whatsapp-localization-dialects-payments');
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='arabic_dialects'"));
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='payment_methods'"));
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 40').name, 'whatsapp-payment-receipts-matching');
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='payment_receipts'"));
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 41').name, 'whatsapp-payment-methods-priority');
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 42').name, 'whatsapp-payment-receipts-rejection-reason');
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 43').name, 'assistant-order-drafts-and-bot-insights');
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='assistant_order_drafts'"));
+  assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='bot_insights_events'"));
   db.close();
   const db2 = await new Database(dir).init();
-  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 30);
+  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 43);
   db2.close();
 });
 
@@ -106,7 +124,7 @@ test('database copies the file before applying pending migrations', async () => 
   db.close();
   const reopened = await new Database(dir).init();
   const backups = fs.readdirSync(path.join(dir, 'backups'));
-  assert.ok(backups.some((name) => /^pre-migration-v23-/.test(name)));
+  assert.ok(backups.some((name) => /^snapshot-pre-migration-v23-/.test(name)));
   reopened.close();
 });
 

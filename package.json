@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "better-sqlite3": "^13.2.0",
     "proper-lockfile": "4.1.2",
     "sql.js": "1.13.0",
     "ssh2": "1.17.0",

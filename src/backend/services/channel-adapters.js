@@ -109,12 +109,79 @@ class FirebaseAdapter {
 }
 
 class WhatsAppAdapter {
-  constructor({ channels, logs, fetchImpl = global.fetch }) {
+  constructor({ channels, logs, fetchImpl = global.fetch, db = null, getCapabilities = null }) {
     this.code = 'whatsapp';
     this.label = CHANNEL_CODES.whatsapp;
     this.channels = channels;
     this.logs = logs;
     this.fetchImpl = fetchImpl;
+    this.db = db;
+    this.getCapabilities = getCapabilities;
+    this.cursor = 0;
+  }
+
+  androidDevices() {
+    if (!this.db || !this.getCapabilities) return [];
+    return this.db.all("SELECT id, device_name, status, approval_status, last_seen_at FROM android_devices WHERE status='active' AND approval_status='approved' ORDER BY id ASC");
+  }
+
+  selectAndroidDevice() {
+    const devices = this.androidDevices();
+    if (!devices.length) throw Object.assign(badRequest('لا يوجد هاتف أندرويد نشط ومعتمد لإرسال WhatsApp'), { retryable: false });
+    return devices[this.cursor++ % devices.length];
+  }
+
+  mapCommand(command) {
+    if (!command) return { status: 'failed', error: 'android_command_not_found' };
+    const data = command.result?.data || {};
+    if (command.status === 'succeeded') return { status: 'sent', providerMessageId: data.messageId || null, providerStatus: data.delivery || 'accessibility_clicked' };
+    if (command.status === 'failed') {
+      return { status: 'failed', error: command.error || 'فشل إرسال WhatsApp على الهاتف' };
+    }
+    if (['expired', 'cancelled', 'rejected'].includes(command.status)) return { status: 'failed', error: command.error || `أمر الهاتف ${command.status}` };
+    return { status: 'queued', providerStatus: command.status };
+  }
+
+  async dispatchAndroidOne({ recipient, message, approvedBy, liveConfirmedBy }) {
+    const capabilities = this.getCapabilities?.();
+    if (!capabilities || typeof capabilities.dispatch !== 'function') {
+      throw Object.assign(badRequest('خدمة أوامر الهاتف غير متاحة'), { retryable: false });
+    }
+    const device = this.selectAndroidDevice();
+    const phone = String(recipient.phone || '').trim().replace(/[^\d+]/g, '');
+    if (!/^\+?\d{6,15}$/.test(phone)) throw Object.assign(badRequest('رقم الهاتف غير صالح لإرسال WhatsApp'), { retryable: false });
+    const command = await capabilities.dispatch({
+      capability: 'device.send_whatsapp',
+      params: { to: phone, text: String(recipient.body ?? message.body ?? '').slice(0, 4096), app: 'whatsapp_business' },
+      deviceId: device.id,
+      employeeId: approvedBy || null,
+      approvedBy: liveConfirmedBy || approvedBy || null
+    });
+    return {
+      customerKey: recipient.customerKey,
+      commandId: command.commandId,
+      deviceId: device.id,
+      deviceName: device.device_name,
+      status: 'queued',
+      providerStatus: 'queued'
+    };
+  }
+
+  async pollAndroidOne(item) {
+    if (!item.commandId) return { ...item, status: 'failed', error: 'android_command_id_missing' };
+    const capabilities = this.getCapabilities?.();
+    if (!capabilities) return { ...item, status: 'failed', error: 'android_capabilities_missing' };
+    return { ...item, ...this.mapCommand(capabilities.getCommand(item.commandId)) };
+  }
+
+  async reconcileItems(items = []) {
+    const capabilities = this.getCapabilities?.();
+    if (!capabilities) return [];
+    return items.map((item) => {
+      if (!item.commandId) return { customerKey: item.customerKey, status: 'failed', error: 'android_command_id_missing' };
+      const mapped = this.mapCommand(capabilities.getCommand(item.commandId));
+      return { customerKey: item.customerKey, commandId: item.commandId, deviceId: item.deviceId || null, ...mapped };
+    });
   }
 
   accounts() {
@@ -130,21 +197,59 @@ class WhatsAppAdapter {
       }));
   }
 
+  hasCloudAccount(accountId = null) {
+    const accounts = this.accounts();
+    const selected = accountId ? accounts.find((account) => Number(account.id) === Number(accountId)) : accounts.find((account) => account.configured && account.status === 'active');
+    return Boolean(selected?.configured);
+  }
+
   status(accountId = null) {
     const accounts = this.accounts();
     const selected = accountId ? accounts.find((account) => Number(account.id) === Number(accountId)) : accounts.find((account) => account.configured && account.status === 'active');
     const configured = Boolean(selected?.configured);
+    if (configured) {
+      return {
+        code: this.code,
+        label: this.label,
+        configured: true,
+        status: 'ready',
+        errors: [],
+        requirements: [
+          { code: 'whatsapp_phone_number_id', ok: Boolean(selected?.phoneNumberId), label: 'Phone Number ID محفوظ في القناة' },
+          { code: 'whatsapp_access_token', ok: Boolean(selected?.configured), label: 'Access Token صالح وقناة نشطة' }
+        ],
+        detail: 'WhatsApp Cloud مهيأ؛ القالب المعتمد أو السماح الصريح بالنص الحر مطلوب.',
+        capabilities: ['template', 'free_text_when_explicitly_enabled'],
+        accounts
+      };
+    }
+    const devices = this.androidDevices();
+    if (!accountId && devices.length > 0) {
+      return {
+        code: this.code,
+        label: 'WhatsApp عبر هواتف Android (Accessibility)',
+        configured: true,
+        status: 'ready',
+        errors: [],
+        requirements: [
+          { code: 'whatsapp_android_device', ok: true, label: 'هاتف أندرويد نشط وموافق عليه (فعّل Accessibility لواتساب)' }
+        ],
+        detail: `${devices.length} هاتف أندرويد نشط؛ سيتم إرسال الرسائل عبر تطبيق WhatsApp/Business وخدمة Accessibility.`,
+        capabilities: ['free_text', 'android_whatsapp', 'device_result_reconciliation'],
+        accounts
+      };
+    }
     return {
       code: this.code,
       label: this.label,
-      configured,
-      status: configured ? 'ready' : 'not_configured',
-      errors: configured ? [] : ['whatsapp_cloud_not_configured'],
+      configured: false,
+      status: 'not_configured',
+      errors: ['whatsapp_cloud_not_configured'],
       requirements: [
         { code: 'whatsapp_phone_number_id', ok: Boolean(selected?.phoneNumberId), label: 'Phone Number ID محفوظ في القناة' },
         { code: 'whatsapp_access_token', ok: Boolean(selected?.configured), label: 'Access Token صالح وقناة نشطة' }
       ],
-      detail: configured ? 'WhatsApp Cloud مهيأ؛ القالب المعتمد أو السماح الصريح بالنص الحر مطلوب.' : 'أضف Phone Number ID وAccess Token وفعّل القناة.',
+      detail: 'أضف Phone Number ID وAccess Token وفعّل القناة، أو اربط هاتف أندرويد وفعّل Accessibility.',
       capabilities: ['template', 'free_text_when_explicitly_enabled'],
       accounts
     };
@@ -153,6 +258,9 @@ class WhatsAppAdapter {
   validate(message, accountId = null) {
     const status = this.status(accountId);
     if (!status.configured) return { ok: false, errors: ['whatsapp_cloud_not_configured'] };
+    if (!this.hasCloudAccount(accountId) && this.androidDevices().length > 0) {
+      return { ok: true, message: { body: cleanText(message?.body, 'نص رسالة واتساب', 4096) } };
+    }
     const templateName = String(message?.templateName || '').trim();
     const body = String(message?.body || '').trim();
     if (templateName) {
@@ -175,14 +283,56 @@ class WhatsAppAdapter {
     return { ok: true, message: { body: cleanText(body, 'نص رسالة واتساب', 4096) } };
   }
 
-  async sendTest({ recipient, message, confirmTest, accountId }) {
+  async sendTest({ recipient, message, confirmTest, accountId, employeeId }) {
     if (confirmTest !== true) throw badRequest('إرسال اختبار واتساب يتطلب تأكيدًا صريحًا');
     const phone = recipient?.phone;
     if (!phone) throw badRequest('رقم المسؤول غير مسجل لإرسال الاختبار');
+    if (!this.hasCloudAccount(accountId) && this.androidDevices().length > 0) {
+      const item = await this.dispatchAndroidOne({ recipient, message, approvedBy: employeeId, liveConfirmedBy: employeeId });
+      const deadline = Date.now() + 25000;
+      let current = item;
+      while (Date.now() < deadline && current.status === 'queued') {
+        await sleep(1000);
+        current = await this.pollAndroidOne(item);
+      }
+      return { ...current, provider: 'android_whatsapp' };
+    }
     return this.sendOne({ phone, message, accountId });
   }
 
-  async sendBatch({ recipients, message, accountId }) {
+  async sendBatch({ recipients, message, accountId, task }) {
+    if (!this.hasCloudAccount(accountId) && this.androidDevices().length > 0) {
+      const results = [];
+      for (const recipient of recipients) {
+        try {
+          results.push(await this.dispatchAndroidOne({ recipient, message, approvedBy: task?.approvedBy, liveConfirmedBy: task?.liveConfirmedBy }));
+        } catch (error) {
+          results.push({ customerKey: recipient.customerKey, status: error.uncertain ? 'uncertain' : 'failed', error: safeError(error) });
+        }
+      }
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && results.some((item) => item.status === 'queued')) {
+        await sleep(1000);
+        for (let index = 0; index < results.length; index += 1) {
+          if (results[index].status !== 'queued') continue;
+          results[index] = await this.pollAndroidOne(results[index]);
+        }
+      }
+      return {
+        sent: results.some((item) => item.status === 'sent'),
+        provider: 'android_whatsapp',
+        results: results.map((item) => ({
+          customerKey: item.customerKey,
+          status: item.status,
+          commandId: item.commandId || null,
+          deviceId: item.deviceId || null,
+          deviceName: item.deviceName || null,
+          providerMessageId: item.providerMessageId || null,
+          providerStatus: item.providerStatus || null,
+          error: item.error || null
+        }))
+      };
+    }
     const results = [];
     for (const recipient of recipients) {
       try {
@@ -448,7 +598,7 @@ class SmsAdapter {
 function createChannelAdapterRegistry({ channels, store, fcmSender, logs, fetchImpl, db, getCapabilities } = {}) {
   const adapters = new Map([
     ['firebase', new FirebaseAdapter({ store, fcmSender, logs })],
-    ['whatsapp', new WhatsAppAdapter({ channels, logs, fetchImpl })],
+    ['whatsapp', new WhatsAppAdapter({ channels, logs, fetchImpl, db, getCapabilities })],
     ['sms', new SmsAdapter({ channels, db, logs, getCapabilities })]
   ]);
   function get(code) {

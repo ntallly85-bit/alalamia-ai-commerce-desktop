@@ -6,6 +6,9 @@ const { createOfflineEngine } = require('./offline');
 const { createGrounder, looksLikeToolCall, findInventedNumbers } = require('./grounding');
 const { createDialogueStore } = require('./dialogue');
 const { createCustomerDialogue } = require('./customer-dialogue');
+const { createFaqCache } = require('./faq-cache');
+const { createCustomerMemoryService } = require('./memory');
+const { createKnowledgeLoader } = require('./knowledge-loader');
 
 const SYSTEM_PROMPT = `أنت مساعد مبيعات وخدمة عملاء لمتجر «العالمية» (alalamia.shop).
 تتكلم العربية الفصحى وتفهم اللهجات الخليجية والمصرية والشامية والأخطاء الإملائية.
@@ -63,8 +66,12 @@ function verifyReplyText({ text, userText = '', facts = '', verifyPrices = true 
   return { ok: true };
 }
 
-function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore }) {
+function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore, events, faqCache: providedFaqCache, customerMemory: providedMemory, localization = null, knowledgeLoader: providedKnowledgeLoader = null, orderDrafts = null }) {
   const customerDialogue = createCustomerDialogue({ store, messaging, logs, dialogueStore: dialogueStore || createDialogueStore({ db }) });
+  const faqCache = providedFaqCache || (db ? createFaqCache({ db, events }) : null);
+  const customerMemory = providedMemory || (db ? createCustomerMemoryService({ db }) : null);
+  // طبقة ملفات الشخصية والمعرفة القابلة للتعديل مع إعادة تحميل تلقائية
+  const knowledgeLoader = providedKnowledgeLoader || createKnowledgeLoader();
   const memory = new Map();
   const memoryTtlMs = 30 * 60 * 1000;
 
@@ -102,13 +109,25 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     const customerLine = conversation.customer?.name
       ? `\nاسم العميل: ${conversation.customer.name}.`
       : '\nاسم العميل غير معروف.';
+    const memoryContext = customerMemory && conversation.customer?.phone
+      ? customerMemory.buildPromptContext({ phone: conversation.customer.phone })
+      : '';
+    const recommendRules = '\nسياسة recommend_products: اقترح منتجًا واحدًا كحد أقصى في المحادثة فقط عند نية شراء صريحة؛ ممنوع عند الغضب أو الشكوى أو إذا تجاوزت السلة 200,000 دينار؛ اعرضه بلطف مع السعر.';
+    const dialectGuide = localization?.buildDialectInstruction
+      ? localization.buildDialectInstruction(persona.dialect || null, conversation?.customer?.phone || null)
+      : '';
+    const knowledgeFileLayer = knowledgeLoader?.buildPromptLayer ? knowledgeLoader.buildPromptLayer() : '';
     return [
       SYSTEM_PROMPT,
+      knowledgeFileLayer,
       custom ? `\n=== تعليمات إضافية من إدارة المتجر (مكمّلة ولا تلغي القواعد الإلزامية) ===\n${custom}` : '',
       `\nإعدادات الشخصية: اللغة العربية، اللهجة ${persona.dialect || 'fusha'}، الأسلوب ${persona.tone || 'professional'}، مستوى التفصيل ${persona.verbosity || 'concise'}.\nقاعدة العملاء: ${persona.customerRules || 'لا تخترع الأسعار أو المخزون.'}`,
+      dialectGuide ? `\n${dialectGuide}` : '',
       agentInstruction ? `\nتعليمات وكيل خدمة العملاء:\n${agentInstruction}` : '',
       knowledgeLine,
       customerLine,
+      memoryContext,
+      recommendRules,
       `\n${ground.facts}`,
       `\n${FINAL_RULES}`
     ].filter(Boolean).join('\n');
@@ -135,7 +154,15 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     if (messaging.isSimulatorConversation?.(conversation)) {
       return customerDialogue.reply(conversationId, userText, { preview });
     }
-    const baseExecutor = createToolExecutor({ store, messaging, conversationId, readOnly: preview });
+    const baseExecutor = createToolExecutor({
+      store,
+      messaging,
+      conversationId,
+      readOnly: preview,
+      customerMemory,
+      customerPhone: conversation?.customer?.phone || null,
+      orderDrafts
+    });
     const executor = async (...args) => {
       if (trace) trace.toolCalls += 1;
       return baseExecutor(...args);
@@ -165,6 +192,23 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     }
     if (!providers.length) {
       return offlineReply({ executor, userText, ground, groundError, provider: 'offline', readOnly: preview });
+    }
+
+    // FAQ cache lookup (single injection point before calling AI provider)
+    if (faqCache && !['add', 'cart', 'checkout', 'handoff'].includes(ground.intent) && !faqCache.isBlacklisted(userText)) {
+      const cached = faqCache.lookup(userText);
+      if (cached.hit) {
+        return {
+          text: cached.answer,
+          products: dedupeProducts(ground.products),
+          provider: `faq_cache:${cached.matchType}`,
+          grounded: true,
+          cacheHit: true,
+          cacheMatchType: cached.matchType,
+          intent: ground.intent
+        };
+      }
+      faqCache.recordAiCall();
     }
 
     const messages = [
@@ -237,8 +281,24 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
             }
             break;
           }
+          const replyText = response.content.trim();
+          if (faqCache && !preview && !['add', 'cart', 'checkout', 'handoff'].includes(ground.intent)) {
+            faqCache.storeAsync({
+              question: userText,
+              answer: replyText,
+              source: 'ai',
+              confidence: 0.85,
+              sourceDocId: null
+            });
+          }
+          if (customerMemory && !preview && conversation?.customer?.phone) {
+            customerMemory.extractAsync({
+              phone: conversation.customer.phone,
+              messages: [{ id: null, role: 'user', content: userText }]
+            });
+          }
           return {
-            text: response.content.trim(),
+            text: replyText,
             products: dedupeProducts(ground.products),
             provider: provider.name,
             usage: response.usage,
@@ -506,7 +566,7 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
   }
 
   return {
-    generateReply, testProvider, testPrompt, status,
+    generateReply, testProvider, testPrompt, status, faqCache, customerMemory,
     simulatorDiagnostics: customerDialogue.diagnostics,
     resetSimulator: customerDialogue.reset
   };

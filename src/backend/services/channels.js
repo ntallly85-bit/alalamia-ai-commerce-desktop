@@ -6,6 +6,75 @@ const security = require('../security');
 const { badRequest, notFound, AppError, ERROR_CODES } = require('../../shared/errors');
 const { CHANNEL_TYPES } = require('../../shared/constants');
 
+const CHANNEL_SECRET_FIELDS = ['accessToken', 'appSecret', 'verifyToken'];
+const ENC_PREFIX = 'enc:';
+const SECRET_MASK = '***';
+
+/** إخفاء الحقول السرية من استجابة API دون المساس بالبيانات الداخلية. */
+function maskChannelSecrets(channel) {
+  if (!channel || typeof channel !== 'object') return channel;
+  const cfg = channel.config && typeof channel.config === 'object' ? { ...channel.config } : {};
+  for (const field of CHANNEL_SECRET_FIELDS) {
+    const hasValue = typeof cfg[field] === 'string' && cfg[field].length > 0;
+    const cap = field[0].toUpperCase() + field.slice(1);
+    cfg[`has${cap}`] = hasValue;
+    if (hasValue) cfg[field] = SECRET_MASK;
+  }
+  return { ...channel, config: cfg };
+}
+
+function isEncryptedChannelSecret(value) {
+  return typeof value === 'string' && value.startsWith(`${ENC_PREFIX}v1:`);
+}
+
+function encryptChannelSecrets(config, key) {
+  if (!config || typeof config !== 'object' || Array.isArray(config) || !key) return config;
+  const out = { ...config };
+  for (const field of CHANNEL_SECRET_FIELDS) {
+    const value = out[field];
+    if (typeof value === 'string' && value.length > 0 && !isEncryptedChannelSecret(value)) {
+      out[field] = `${ENC_PREFIX}${security.encryptSecret(value, key)}`;
+    }
+  }
+  return out;
+}
+
+function decryptChannelSecrets(config, key) {
+  if (!config || typeof config !== 'object' || Array.isArray(config) || !key) return config;
+  const out = { ...config };
+  for (const field of CHANNEL_SECRET_FIELDS) {
+    const value = out[field];
+    if (isEncryptedChannelSecret(value)) {
+      const decrypted = security.decryptSecret(value.slice(ENC_PREFIX.length), key);
+      if (decrypted !== null) out[field] = decrypted;
+    }
+  }
+  return out;
+}
+
+/**
+ * Idempotently encrypts plaintext WhatsApp/channel secrets in existing DB rows.
+ * Safe to run on every startup; already-encrypted `enc:v1:...` values are skipped.
+ */
+function migrateChannelSecrets(db, key) {
+  if (!db || !key) return { scanned: 0, migrated: 0 };
+  const rows = db.all('SELECT id, config FROM channels WHERE config IS NOT NULL');
+  let migrated = 0;
+  for (const row of rows) {
+    let parsed;
+    try { parsed = JSON.parse(row.config); } catch { continue; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    const encrypted = encryptChannelSecrets(parsed, key);
+    const serializedBefore = JSON.stringify(parsed);
+    const serializedAfter = JSON.stringify(encrypted);
+    if (serializedBefore !== serializedAfter) {
+      db.run('UPDATE channels SET config = ? WHERE id = ?', [serializedAfter, row.id]);
+      migrated += 1;
+    }
+  }
+  return { scanned: rows.length, migrated };
+}
+
 function createChannelsService({ db, key, logs, events }) {
   function listChannels() {
     const channels = db.all('SELECT * FROM channels ORDER BY id ASC').map((row) => ({
@@ -14,7 +83,7 @@ function createChannelsService({ db, key, logs, events }) {
       type: row.type,
       typeLabel: CHANNEL_TYPES[row.type] || row.type,
       status: row.status,
-      config: row.config ? safeJson(row.config) : {},
+      config: row.config ? decryptChannelSecrets(safeJson(row.config), key) : {},
       createdAt: row.created_at,
       accounts: []
     }));
@@ -43,7 +112,7 @@ function createChannelsService({ db, key, logs, events }) {
     if (type === 'whatsapp_web') status = status || 'pending_approval';
     if (type === 'android_future') status = status || 'pending_approval';
     db.run('INSERT INTO channels (name, type, status, config, created_at) VALUES (?,?,?,?,?)',
-      [name, type, status || 'inactive', config ? JSON.stringify(config) : null, now()]);
+      [name, type, status || 'inactive', config ? JSON.stringify(encryptChannelSecrets(config, key)) : null, now()]);
     events.emit('channels.changed');
     return getChannel(db.lastId());
   }
@@ -52,10 +121,22 @@ function createChannelsService({ db, key, logs, events }) {
     const channel = db.get('SELECT * FROM channels WHERE id = ?', [id]);
     if (!channel) throw notFound('القناة غير موجودة');
     if (patch.type && !CHANNEL_TYPES[patch.type]) throw badRequest('نوع القناة غير صالح');
+    let nextConfig = channel.config;
+    if (patch.config !== undefined) {
+      const existingCfg = channel.config ? safeJson(channel.config) : {};
+      const mergedCfg = { ...patch.config };
+      // عند إرسال القيمة المقنّعة '***' من الواجهة، نُبقي السر المشفّر الحالي كما هو
+      for (const field of CHANNEL_SECRET_FIELDS) {
+        if (mergedCfg[field] === SECRET_MASK && existingCfg && existingCfg[field]) {
+          mergedCfg[field] = existingCfg[field];
+        }
+      }
+      nextConfig = JSON.stringify(encryptChannelSecrets(mergedCfg, key));
+    }
     db.run('UPDATE channels SET name = ?, status = ?, config = ? WHERE id = ?', [
       patch.name ?? channel.name,
       patch.status ?? channel.status,
-      patch.config !== undefined ? JSON.stringify(patch.config) : channel.config,
+      nextConfig,
       id
     ]);
     events.emit('channels.changed');
@@ -204,4 +285,13 @@ function createChannelsService({ db, key, logs, events }) {
   };
 }
 
-module.exports = { createChannelsService };
+module.exports = {
+  createChannelsService,
+  encryptChannelSecrets,
+  decryptChannelSecrets,
+  maskChannelSecrets,
+  isEncryptedChannelSecret,
+  migrateChannelSecrets,
+  CHANNEL_SECRET_FIELDS,
+  SECRET_MASK
+};

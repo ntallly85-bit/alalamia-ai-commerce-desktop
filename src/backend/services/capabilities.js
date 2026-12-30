@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { execFile } = require('child_process');
 const security = require('../security');
 const { now } = require('../db');
 const { badRequest, notFound, unauthorized, conflict, AppError, ERROR_CODES } = require('../../shared/errors');
@@ -108,6 +109,36 @@ const CAPABILITIES = [
     }
   },
   {
+    id: 'windows.exec',
+    scope: 'desktop',
+    name: 'تنفيذ أمر Windows CMD',
+    description: 'تنفيذ أمر واحد عبر Windows CMD على الجهاز المحلي بعد موافقة صريحة من لوحة التحكم.',
+    risk: 'high',
+    approval: true,
+    ttlSeconds: 120,
+    inputs: {
+      command: { type: 'string', required: true, max: 500 }
+    },
+    plan: ['طلب موافقة صريحة من لوحة التحكم', 'تنفيذ الأمر عبر cmd.exe', 'عرض المخرجات ورمز الخروج'],
+    verify: (result) => Boolean(result && typeof result.ok === 'boolean' && typeof result.exitCode !== 'undefined'),
+    async execute({ params }) {
+      if (process.platform !== 'win32') {
+        return { ok: false, exitCode: -1, stdout: '', stderr: 'متاح على نظام Windows فقط' };
+      }
+      return new Promise((resolve) => {
+        execFile('cmd.exe', ['/d', '/s', '/c', params.command], { timeout: 30000, maxBuffer: 256 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+          const exitCode = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+          resolve({
+            ok: !error,
+            exitCode,
+            stdout: String(stdout || '').slice(0, 8000),
+            stderr: String(stderr || (error?.message || '')).slice(0, 4000)
+          });
+        });
+      });
+    }
+  },
+  {
     id: 'device.status',
     scope: 'android',
     name: 'حالة الهاتف',
@@ -175,6 +206,22 @@ const CAPABILITIES = [
     },
     ttlSeconds: 600,
     plan: ['التحقق من الرقم والنص', 'طلب موافقة من لوحة التحكم', 'إرسال الأمر إلى الهاتف', 'تسجيل نتيجة الإرسال الفعلية'],
+    verify: (result) => Boolean(result && result.ok === true && result.data && (result.data.dispatched === true || result.data.sent === true))
+  },
+  {
+    id: 'device.send_whatsapp',
+    scope: 'android',
+    name: 'إرسال WhatsApp من الهاتف',
+    description: 'إرسال رسالة واتساب عبر تطبيق WhatsApp/WhatsApp Business وخدمة Accessibility بعد موافقة صريحة من لوحة التحكم.',
+    risk: 'high',
+    approval: true,
+    inputs: {
+      to: { type: 'phone', required: true },
+      text: { type: 'string', required: true, max: 4096 },
+      app: { type: 'enum', values: ['whatsapp', 'whatsapp_business'], default: 'whatsapp_business' }
+    },
+    ttlSeconds: 600,
+    plan: ['التحقق من الرقم والنص', 'طلب موافقة من لوحة التحكم', 'إرسال الأمر إلى الهاتف', 'فتح المحادثة والضغط على إرسال عبر Accessibility'],
     verify: (result) => Boolean(result && result.ok === true && result.data && (result.data.dispatched === true || result.data.sent === true))
   },
   {

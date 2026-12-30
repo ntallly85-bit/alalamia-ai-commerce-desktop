@@ -2,8 +2,21 @@
 
 const fs = require('fs');
 const path = require('path');
-const initSqlJs = require('sql.js');
 const lockfile = require('proper-lockfile');
+
+const MAX_SNAPSHOTS = 7;
+
+function tryLoadBetterSqlite3() {
+  try {
+    return require('better-sqlite3');
+  } catch {
+    return null;
+  }
+}
+
+function tryLoadSqlJs() {
+  return require('sql.js');
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1044,13 +1057,473 @@ const MIGRATIONS = [
       updated_at TEXT
     );
   ` }
+  ,{ version: 31, name: 'faq-cache-and-metrics', sql: `
+    CREATE TABLE IF NOT EXISTS faq_cache (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      question_hash TEXT NOT NULL UNIQUE,
+      question_text TEXT NOT NULL,
+      question_normalized TEXT NOT NULL,
+      answer_text TEXT NOT NULL,
+      answer_source TEXT NOT NULL DEFAULT 'ai',
+      confidence REAL NOT NULL DEFAULT 0,
+      source_doc_id INTEGER,
+      embedding TEXT,
+      hit_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      last_hit_at TEXT,
+      expires_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_faq_cache_source_doc ON faq_cache(source_doc_id);
+    CREATE INDEX IF NOT EXISTS idx_faq_cache_hits ON faq_cache(hit_count DESC);
+    CREATE TABLE IF NOT EXISTS faq_cache_metrics (
+      day TEXT PRIMARY KEY,
+      total_queries INTEGER NOT NULL DEFAULT 0,
+      exact_hits INTEGER NOT NULL DEFAULT 0,
+      semantic_hits INTEGER NOT NULL DEFAULT 0,
+      misses INTEGER NOT NULL DEFAULT 0,
+      ai_calls INTEGER NOT NULL DEFAULT 0,
+      unanswered_json TEXT NOT NULL DEFAULT '[]'
+    );
+  ` }
+  ,{ version: 32, name: 'abandoned-cart-recovery', sql: `
+    CREATE TABLE IF NOT EXISTS abandoned_carts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      store_id TEXT NOT NULL DEFAULT 'default',
+      customer_phone TEXT NOT NULL,
+      customer_name TEXT,
+      cart_snapshot TEXT NOT NULL DEFAULT '{}',
+      cart_total REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'YER',
+      checkout_url TEXT,
+      detected_at TEXT NOT NULL,
+      notified_at TEXT,
+      recovered_at TEXT,
+      recovery_order_id TEXT,
+      status TEXT NOT NULL DEFAULT 'detected',
+      expires_at TEXT NOT NULL,
+      UNIQUE(customer_phone, detected_at)
+    );
+    CREATE INDEX IF NOT EXISTS idx_abandoned_carts_phone_status ON abandoned_carts(customer_phone, status);
+    CREATE INDEX IF NOT EXISTS idx_abandoned_carts_detected ON abandoned_carts(detected_at DESC);
+    CREATE TABLE IF NOT EXISTS cart_followups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cart_id INTEGER NOT NULL,
+      attempt_no INTEGER NOT NULL,
+      message_id TEXT,
+      sent_at TEXT NOT NULL,
+      replied_at TEXT,
+      reply_text TEXT,
+      outcome TEXT NOT NULL DEFAULT 'no_reply',
+      FOREIGN KEY (cart_id) REFERENCES abandoned_carts(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cart_followups_cart ON cart_followups(cart_id, attempt_no);
+    CREATE TABLE IF NOT EXISTS cart_marketing_consent (
+      customer_phone TEXT PRIMARY KEY,
+      opted_in INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL,
+      ignore_count INTEGER NOT NULL DEFAULT 0,
+      cooldown_until TEXT
+    );
+    CREATE TABLE IF NOT EXISTS cart_rate_limits (
+      bucket_key TEXT PRIMARY KEY,
+      sent_count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+  ` }
+  ,{ version: 33, name: 'health-monitoring-and-evals', sql: `
+    CREATE TABLE IF NOT EXISTS health_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      component TEXT NOT NULL,
+      status TEXT NOT NULL,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT,
+      checked_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_health_checks_comp_time ON health_checks(component, checked_at DESC);
+    CREATE TABLE IF NOT EXISTS alert_rules (
+      id TEXT PRIMARY KEY,
+      component TEXT NOT NULL,
+      condition TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'warn',
+      cooldown_minutes INTEGER NOT NULL DEFAULT 30,
+      telegram_enabled INTEGER NOT NULL DEFAULT 0,
+      in_app_enabled INTEGER NOT NULL DEFAULT 1,
+      enabled INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS alert_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rule_id TEXT NOT NULL,
+      triggered_at TEXT NOT NULL,
+      resolved_at TEXT,
+      dismissed_at TEXT,
+      message TEXT NOT NULL,
+      notified_via TEXT NOT NULL DEFAULT 'in_app',
+      FOREIGN KEY (rule_id) REFERENCES alert_rules(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_alert_history_rule_time ON alert_history(rule_id, triggered_at DESC);
+    CREATE TABLE IF NOT EXISTS eval_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      total INTEGER NOT NULL,
+      passed INTEGER NOT NULL,
+      pass_rate REAL NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      report_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+  ` }
+  ,{ version: 34, name: 'customer-memory-and-recommendations', sql: `
+    CREATE TABLE IF NOT EXISTS customer_facts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      phone TEXT NOT NULL,
+      store_id TEXT NOT NULL DEFAULT 'default',
+      fact_type TEXT NOT NULL,
+      fact_key TEXT NOT NULL,
+      fact_value TEXT NOT NULL,
+      confidence REAL NOT NULL DEFAULT 0.8,
+      source TEXT NOT NULL DEFAULT 'conversation',
+      source_message_id INTEGER,
+      first_seen_at TEXT NOT NULL,
+      last_confirmed_at TEXT NOT NULL,
+      expires_at TEXT,
+      is_sensitive INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(phone, store_id, fact_type, fact_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_facts_phone ON customer_facts(phone, store_id);
+    CREATE TABLE IF NOT EXISTS customer_profile_summary (
+      phone TEXT NOT NULL,
+      store_id TEXT NOT NULL DEFAULT 'default',
+      summary TEXT NOT NULL DEFAULT '',
+      top_categories TEXT NOT NULL DEFAULT '[]',
+      avg_order_value REAL NOT NULL DEFAULT 0,
+      lifetime_orders INTEGER NOT NULL DEFAULT 0,
+      last_order_at TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (phone, store_id)
+    );
+    CREATE TABLE IF NOT EXISTS recommendation_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER,
+      phone TEXT,
+      product_id INTEGER NOT NULL,
+      context_reason TEXT NOT NULL,
+      cart_total REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'suggested',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rec_events_conv ON recommendation_events(conversation_id, product_id);
+  ` }
+  ,{ version: 35, name: 'whatsapp-foundation-compliance-events', sql: `
+    ALTER TABLE messages ADD COLUMN sentiment TEXT;
+    ALTER TABLE conversations ADD COLUMN last_inbound_at TEXT;
+    ALTER TABLE conversations ADD COLUMN waiting_since TEXT;
+    ALTER TABLE conversations ADD COLUMN first_response_at TEXT;
+    CREATE TABLE IF NOT EXISTS whatsapp_opt_ins (
+      phone TEXT PRIMARY KEY,
+      opted_in INTEGER NOT NULL DEFAULT 1,
+      source TEXT NOT NULL DEFAULT 'unknown',
+      reason TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_message_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider_message_id TEXT,
+      conversation_id INTEGER,
+      phone TEXT,
+      event_type TEXT NOT NULL,
+      template_name TEXT,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_msg_events_pmid ON whatsapp_message_events(provider_message_id);
+    CREATE INDEX IF NOT EXISTS idx_wa_msg_events_type ON whatsapp_message_events(event_type, created_at DESC);
+  ` }
+  ,{ version: 36, name: 'whatsapp-sales-core', sql: `
+    CREATE TABLE IF NOT EXISTS wa_bundles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      description TEXT,
+      items_json TEXT NOT NULL DEFAULT '[]',
+      bundle_price REAL NOT NULL DEFAULT 0,
+      discount_percent REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'YER',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wa_flash_sales (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      product_ids_json TEXT NOT NULL DEFAULT '[]',
+      discount_percent REAL NOT NULL DEFAULT 0,
+      starts_at TEXT NOT NULL,
+      ends_at TEXT NOT NULL,
+      max_quantity INTEGER NOT NULL DEFAULT 0,
+      sold_quantity INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active',
+      template_name TEXT,
+      last_broadcast_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_flash_sales_status ON wa_flash_sales(status, ends_at);
+    CREATE TABLE IF NOT EXISTS wa_cod_confirmations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL UNIQUE,
+      customer_phone TEXT NOT NULL,
+      amount REAL,
+      currency TEXT NOT NULL DEFAULT 'YER',
+      status TEXT NOT NULL DEFAULT 'pending',
+      reminder_sent INTEGER NOT NULL DEFAULT 0,
+      prompt_sent_at TEXT,
+      reminded_at TEXT,
+      responded_at TEXT,
+      cancelled_reason TEXT,
+      bridge_synced INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_cod_status ON wa_cod_confirmations(status, prompt_sent_at);
+    CREATE TABLE IF NOT EXISTS loyalty_points (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_phone TEXT NOT NULL,
+      order_id INTEGER,
+      points INTEGER NOT NULL,
+      tx_type TEXT NOT NULL,
+      description TEXT,
+      expires_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_loyalty_phone ON loyalty_points(customer_phone, created_at DESC);
+    CREATE TABLE IF NOT EXISTS wa_referral_codes (
+      code TEXT PRIMARY KEY,
+      owner_phone TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wa_referrals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL,
+      referrer_phone TEXT NOT NULL,
+      referred_phone TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reward_points INTEGER NOT NULL DEFAULT 0,
+      first_order_id INTEGER,
+      rewarded_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_referrals_referrer ON wa_referrals(referrer_phone, status);
+  ` }
+  ,{ version: 37, name: 'whatsapp-experience-ai', sql: `
+    CREATE TABLE IF NOT EXISTS faq_candidates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      question_text TEXT NOT NULL,
+      question_normalized TEXT NOT NULL,
+      suggested_answer TEXT,
+      ask_count INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'pending',
+      sample_conversation_id INTEGER,
+      approved_doc_id INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_faq_candidates_status ON faq_candidates(status, ask_count DESC);
+    CREATE TABLE IF NOT EXISTS customer_preferences (
+      phone TEXT PRIMARY KEY,
+      orders_count INTEGER NOT NULL DEFAULT 0,
+      total_spent REAL NOT NULL DEFAULT 0,
+      favorite_categories_json TEXT NOT NULL DEFAULT '[]',
+      favorite_brands_json TEXT NOT NULL DEFAULT '[]',
+      price_band TEXT,
+      preferred_payment TEXT,
+      preferred_dialect TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wa_negotiation_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER NOT NULL,
+      customer_phone TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_offered_percent REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active',
+      last_request_percent REAL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(conversation_id)
+    );
+  ` }
+  ,{ version: 38, name: 'whatsapp-operations-localization', sql: `
+    CREATE TABLE IF NOT EXISTS customer_segments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_phone TEXT NOT NULL,
+      segment_key TEXT NOT NULL,
+      score REAL NOT NULL DEFAULT 0,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL,
+      UNIQUE(customer_phone, segment_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_segments_key ON customer_segments(segment_key, updated_at DESC);
+    CREATE TABLE IF NOT EXISTS agents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER UNIQUE,
+      name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'online',
+      max_concurrent INTEGER NOT NULL DEFAULT 10,
+      active_count INTEGER NOT NULL DEFAULT 0,
+      skills_json TEXT NOT NULL DEFAULT '[]',
+      last_assigned_at TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS template_experiments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      template_a TEXT NOT NULL,
+      template_b TEXT NOT NULL,
+      traffic_split REAL NOT NULL DEFAULT 0.5,
+      status TEXT NOT NULL DEFAULT 'running',
+      winner TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS template_experiment_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      experiment_id INTEGER NOT NULL,
+      variant TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      order_id INTEGER,
+      revenue REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (experiment_id) REFERENCES template_experiments(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_tpl_exp_events_exp ON template_experiment_events(experiment_id, variant, event_type);
+    CREATE TABLE IF NOT EXISTS wa_payment_receipts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER,
+      customer_phone TEXT NOT NULL,
+      gateway TEXT NOT NULL,
+      media_id TEXT,
+      ocr_text TEXT,
+      extracted_amount REAL,
+      extracted_ref TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wa_call_verifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      customer_phone TEXT NOT NULL,
+      amount REAL NOT NULL DEFAULT 0,
+      method TEXT NOT NULL DEFAULT 'urgent_template',
+      status TEXT NOT NULL DEFAULT 'requested',
+      provider_ref TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  ` }
+  ,{ version: 39, name: 'whatsapp-localization-dialects-payments', sql: `
+    ALTER TABLE conversations ADD COLUMN awaiting_receipt_gateway TEXT;
+    ALTER TABLE conversations ADD COLUMN awaiting_receipt_order_id INTEGER;
+    CREATE TABLE IF NOT EXISTS arabic_dialects (
+      code TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      prompt_instruction TEXT NOT NULL,
+      lexicon_json TEXT NOT NULL DEFAULT '{}',
+      active INTEGER NOT NULL DEFAULT 1,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS payment_methods (
+      code TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      account_name TEXT,
+      account_number TEXT,
+      template_name TEXT,
+      instructions TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+  ` }
+  ,{ version: 40, name: 'whatsapp-payment-receipts-matching', sql: `
+    CREATE TABLE IF NOT EXISTS payment_receipts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER,
+      customer_phone TEXT NOT NULL,
+      gateway TEXT NOT NULL,
+      media_id TEXT,
+      ocr_text TEXT,
+      expected_amount REAL,
+      extracted_amount REAL,
+      extracted_ref TEXT,
+      amount_matched INTEGER NOT NULL DEFAULT 0,
+      match_diff REAL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_payment_receipts_order ON payment_receipts(order_id, status);
+    CREATE INDEX IF NOT EXISTS idx_payment_receipts_phone ON payment_receipts(customer_phone, created_at DESC);
+  ` }
+  ,{ version: 41, name: 'whatsapp-payment-methods-priority', sql: `
+    ALTER TABLE payment_methods ADD COLUMN priority INTEGER NOT NULL DEFAULT 10;
+  ` }
+  ,{ version: 42, name: 'whatsapp-payment-receipts-rejection-reason', sql: `
+    ALTER TABLE payment_receipts ADD COLUMN rejection_reason TEXT;
+  ` }
+  ,{ version: 43, name: 'assistant-order-drafts-and-bot-insights', sql: `
+    CREATE TABLE IF NOT EXISTS assistant_order_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      customer_name TEXT,
+      customer_phone TEXT NOT NULL,
+      city TEXT,
+      district TEXT,
+      address TEXT,
+      landmark TEXT,
+      notes TEXT,
+      items_json TEXT NOT NULL DEFAULT '[]',
+      subtotal REAL NOT NULL DEFAULT 0,
+      delivery_fee REAL NOT NULL DEFAULT 0,
+      total REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'YER',
+      payment_method TEXT NOT NULL DEFAULT 'cod',
+      checkout_url TEXT,
+      summary_shown INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'draft',
+      approved_by INTEGER,
+      approved_at TEXT,
+      cancelled_by INTEGER,
+      cancelled_at TEXT,
+      cancel_reason TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_drafts_phone_status ON assistant_order_drafts(customer_phone, status);
+    CREATE INDEX IF NOT EXISTS idx_order_drafts_conv ON assistant_order_drafts(conversation_id, id DESC);
+    CREATE TABLE IF NOT EXISTS bot_insights_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_type TEXT NOT NULL,
+      conversation_id INTEGER,
+      customer_phone TEXT,
+      product_id INTEGER,
+      query_text TEXT,
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_insights_type_time ON bot_insights_events(event_type, created_at DESC);
+  ` }
 ];
 
 class Database {
-  constructor(dataDir) {
+  constructor(dataDir, options = {}) {
     this.dataDir = dataDir;
     this.file = path.join(dataDir, 'alalamia.db');
+    this.options = options || {};
     this.db = null;
+    this.driver = null;
+    this.stmtCache = new Map();
+    this.txDepth = 0;
     this.dirty = false;
     this.flushTimer = null;
     this.flushSoonTimer = null;
@@ -1061,43 +1534,97 @@ class Database {
   async init() {
     fs.mkdirSync(this.dataDir, { recursive: true });
     if (this.releaseWriter) throw new Error('DATABASE_ALREADY_INITIALIZED');
-    // SQL.js exports whole snapshots, not cross-process SQLite transactions.
     // Canonicalize the directory so symlink aliases cannot bypass ownership.
     this.releaseWriter = lockfile.lockSync(fs.realpathSync(this.dataDir), {
       stale: 120000, update: 10000,
       lockfilePath: path.join(fs.realpathSync(this.dataDir), '.alalamia-writer.lock')
     });
     try {
-      const SQL = await initSqlJs({ locateFile: (file) => require.resolve(`sql.js/dist/${file}`) });
-      const buffer = fs.existsSync(this.file) ? fs.readFileSync(this.file) : null;
-      this.db = buffer ? new SQL.Database(buffer) : new SQL.Database();
-      this.db.run('PRAGMA foreign_keys = ON;');
+      const forceSqlJs = this.options.forceSqlJs === true || process.env.ALALAMIA_DB_DRIVER === 'sql.js';
+      const BetterSqlite3 = forceSqlJs ? null : tryLoadBetterSqlite3();
+      if (BetterSqlite3) {
+        this.db = new BetterSqlite3(this.file);
+        this.driver = 'better-sqlite3';
+        this.db.pragma('journal_mode = WAL');
+        this.db.pragma('synchronous = NORMAL');
+        this.db.pragma('busy_timeout = 5000');
+        this.db.pragma('foreign_keys = ON');
+        this.db.pragma('wal_autocheckpoint = 1000');
+        this.db.pragma('cache_size = -64000');
+      } else {
+        const initSqlJs = tryLoadSqlJs();
+        const SQL = await initSqlJs({ locateFile: (file) => require.resolve(`sql.js/dist/${file}`) });
+        const buffer = fs.existsSync(this.file) ? fs.readFileSync(this.file) : null;
+        this.db = buffer ? new SQL.Database(buffer) : new SQL.Database();
+        this.driver = 'sql.js';
+        this.db.run('PRAGMA foreign_keys = ON;');
+      }
       this.db.exec(SCHEMA);
       this.backupBeforeMigrations();
       this.applyMigrations();
       this.seed();
       this.flush();
-      this.flushTimer = setInterval(() => this.flush(), this.flushIntervalMs);
-      this.flushTimer.unref?.();
+      if (this.driver === 'sql.js') {
+        this.flushTimer = setInterval(() => this.flush(), this.flushIntervalMs);
+        this.flushTimer.unref?.();
+      }
       return this;
     } catch (error) {
-      if (this.db) this.db.close();
+      this.stmtCache.clear();
+    if (this.db) {
+        try { this.db.close(); } catch { /* ignore */ }
+      }
       this.db = null;
+      this.driver = null;
       this.releaseWriter();
       this.releaseWriter = null;
       throw error;
     }
   }
 
+  createSnapshot(label = 'manual') {
+    if (!this.db) return null;
+    if (this.driver === 'better-sqlite3') {
+      try { this.db.pragma('wal_checkpoint(PASSIVE)'); } catch { /* ignore */ }
+    } else {
+      this.flush();
+    }
+    if (!fs.existsSync(this.file)) return null;
+    const backupDir = path.join(this.dataDir, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const safeLabel = String(label || 'manual').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64);
+    const target = path.join(backupDir, `snapshot-${safeLabel}-${Date.now()}-${Math.floor(Math.random() * 1000)}.db`);
+    fs.copyFileSync(this.file, target);
+    this.pruneSnapshots(MAX_SNAPSHOTS);
+    return target;
+  }
+
+  pruneSnapshots(keep = MAX_SNAPSHOTS) {
+    const backupDir = path.join(this.dataDir, 'backups');
+    if (!fs.existsSync(backupDir)) return 0;
+    const entries = fs.readdirSync(backupDir)
+      .filter((name) => name.endsWith('.db') && (name.startsWith('snapshot-') || name.startsWith('pre-migration-')))
+      .map((name) => {
+        const full = path.join(backupDir, name);
+        const stat = fs.statSync(full);
+        return { name, full, mtimeMs: stat.mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+    let removed = 0;
+    for (const entry of entries.slice(Math.max(0, Number(keep) || MAX_SNAPSHOTS))) {
+      try {
+        fs.unlinkSync(entry.full);
+        removed += 1;
+      } catch { /* ignore */ }
+    }
+    return removed;
+  }
+
   backupBeforeMigrations() {
     if (!fs.existsSync(this.file)) return null;
     const pending = MIGRATIONS.filter((migration) => !this.get('SELECT version FROM schema_migrations WHERE version = ?', [migration.version]));
     if (!pending.length) return null;
-    const backupDir = path.join(this.dataDir, 'backups');
-    fs.mkdirSync(backupDir, { recursive: true });
-    const target = path.join(backupDir, `pre-migration-v${pending[pending.length - 1].version}-${Date.now()}.db`);
-    fs.copyFileSync(this.file, target);
-    return target;
+    return this.createSnapshot(`pre-migration-v${pending[pending.length - 1].version}`);
   }
 
   applyMigrations() {
@@ -1132,16 +1659,36 @@ class Database {
     return this.db;
   }
 
+  prepareCached(sql) {
+    let stmt = this.stmtCache.get(sql);
+    if (!stmt) {
+      stmt = this.ensure().prepare(sql);
+      if (this.stmtCache.size > 200) this.stmtCache.clear();
+      this.stmtCache.set(sql, stmt);
+    }
+    return stmt;
+  }
+
   run(sql, params = []) {
-    this.ensure().run(sql, sanitizeParams(params));
+    const clean = sanitizeParams(params);
+    if (this.driver === 'better-sqlite3') {
+      this.prepareCached(sql).run(clean);
+      return this;
+    }
+    this.ensure().run(sql, clean);
     this.markDirty();
     return this;
   }
 
   get(sql, params = []) {
+    const clean = sanitizeParams(params);
+    if (this.driver === 'better-sqlite3') {
+      const row = this.prepareCached(sql).get(clean);
+      return row === undefined ? null : row;
+    }
     const stmt = this.ensure().prepare(sql);
     try {
-      stmt.bind(sanitizeParams(params));
+      stmt.bind(clean);
       if (!stmt.step()) return null;
       return stmt.getAsObject();
     } finally {
@@ -1150,10 +1697,14 @@ class Database {
   }
 
   all(sql, params = []) {
+    const clean = sanitizeParams(params);
+    if (this.driver === 'better-sqlite3') {
+      return this.prepareCached(sql).all(clean);
+    }
     const stmt = this.ensure().prepare(sql);
     const rows = [];
     try {
-      stmt.bind(sanitizeParams(params));
+      stmt.bind(clean);
       while (stmt.step()) rows.push(stmt.getAsObject());
       return rows;
     } finally {
@@ -1163,7 +1714,7 @@ class Database {
 
   exec(sql) {
     this.ensure().exec(sql);
-    this.markDirty();
+    if (this.driver === 'sql.js') this.markDirty();
   }
 
   lastId() {
@@ -1172,15 +1723,35 @@ class Database {
   }
 
   transaction(fn) {
-    this.ensure().run('BEGIN');
+    const depth = this.txDepth;
+    this.txDepth += 1;
+    const sp = `sp_${depth}`;
+    const beginSql = depth === 0 ? 'BEGIN' : `SAVEPOINT ${sp}`;
+    const commitSql = depth === 0 ? 'COMMIT' : `RELEASE SAVEPOINT ${sp}`;
+    const rollbackSql = depth === 0 ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${sp}`;
+    if (this.driver === 'better-sqlite3') {
+      this.ensure().exec(beginSql);
+    } else {
+      this.ensure().run(beginSql);
+    }
     try {
       const result = fn();
-      this.ensure().run('COMMIT');
-      this.markDirty();
+      if (this.driver === 'better-sqlite3') {
+        this.ensure().exec(commitSql);
+      } else {
+        this.ensure().run(commitSql);
+        if (depth === 0) this.markDirty();
+      }
       return result;
     } catch (error) {
-      this.ensure().run('ROLLBACK');
+      if (this.driver === 'better-sqlite3') {
+        try { this.ensure().exec(rollbackSql); } catch { /* ignore */ }
+      } else {
+        try { this.ensure().run(rollbackSql); } catch { /* ignore */ }
+      }
       throw error;
+    } finally {
+      this.txDepth -= 1;
     }
   }
 
@@ -1198,6 +1769,7 @@ class Database {
   }
 
   markDirty() {
+    if (this.driver === 'better-sqlite3') return;
     this.dirty = true;
     if (this.flushSoonTimer) return;
     this.flushSoonTimer = setTimeout(() => {
@@ -1208,7 +1780,13 @@ class Database {
   }
 
   flush() {
-    if (!this.db || !this.dirty) return;
+    if (!this.db) return;
+    if (this.driver === 'better-sqlite3') {
+      try { this.db.pragma('wal_checkpoint(PASSIVE)'); } catch { /* ignore */ }
+      this.dirty = false;
+      return;
+    }
+    if (!this.dirty) return;
     const data = Buffer.from(this.db.export());
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, data);
@@ -1220,9 +1798,17 @@ class Database {
     if (this.flushTimer) clearInterval(this.flushTimer);
     if (this.flushSoonTimer) clearTimeout(this.flushSoonTimer);
     this.flushSoonTimer = null;
-    this.flush();
-    if (this.db) this.db.close();
+    this.stmtCache.clear();
+    if (this.db) {
+      if (this.driver === 'better-sqlite3') {
+        try { this.db.pragma('wal_checkpoint(TRUNCATE)'); } catch { /* ignore */ }
+      } else {
+        this.flush();
+      }
+      this.db.close();
+    }
     this.db = null;
+    this.driver = null;
     if (this.releaseWriter) {
       this.releaseWriter();
       this.releaseWriter = null;

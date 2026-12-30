@@ -144,6 +144,9 @@ const TITLES = {
   conversations: ['محادثة العميل وصندوق الموظف', 'محاكي محادثة طبيعية مع مساعد المتجر، وصندوق المحادثات الفعلية'],
   customers: ['العملاء', 'بيانات العملاء القادمة من القنوات'],
   orders: ['طلبات المتجر', 'طلبات المتجر المحفوظة محليًا مع تنبيه للطلبات الجديدة'],
+  'order-drafts': ['مسودات الطلبات', 'مراجعة واعتماد أو إلغاء مسودات الطلبات التي أنشأها المساعد'],
+  receipts: ['الإيصالات', 'مراجعة إيصالات الدفع المحلية ومطابقة المبالغ وإعادة OCR'],
+  'bot-insights': ['إحصاءات البوت', 'أحداث المساعد: نفاد مخزون، أسئلة مجهولة، تحويلات، ومسودات الطلبات'],
   catalog: ['بيانات المتجر', 'المنتجات والتصنيفات والعلامات والبائعون والعروض من متجر Laravel'],
   employees: ['الموظفون', 'الحسابات والصلاحيات'],
   roles: ['الأدوار والصلاحيات', 'مصفوفة الصلاحيات لكل دور'],
@@ -630,7 +633,104 @@ async function renderDashboard() {
           <button class="btn sm" onclick="navigate('connection')">الإعدادات</button>
         </div>
       </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="toolbar">
+        <div><h3>حالة المنظومة (فحص الكل)</h3><div class="small muted" id="system-check-meta">تحقق لحظي من الجسر وOllama والهاتف وWebSocket وFCM وWhatsApp وSSH وWindows CMD وMCP</div></div>
+        <button class="btn sm primary" type="button" id="btn-check-all" onclick="runSystemCheckAll()">فحص الكل</button>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>المكوّن</th><th>الحالة</th><th>التفاصيل</th></tr></thead><tbody id="system-check-body"><tr><td colspan="3" class="empty">اضغط «فحص الكل» لتشغيل التشخيص اللحظي</td></tr></tbody></table></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="toolbar">
+        <div><h3>مؤشرات الذكاء والاسترجاع والمراقبة</h3><div class="small muted">كاش الأسئلة · استرجاع السلال · التنبيهات الصحية · Evals · ذاكرة العميل</div></div>
+        <div class="actions">
+          <button class="btn sm" type="button" id="btn-run-evals" onclick="runDashboardEvals()">تشغيل Evals</button>
+          <button class="btn sm" type="button" onclick="loadPlanAnalytics()">تحديث المؤشرات</button>
+        </div>
+      </div>
+      <div class="grid cards" id="plan-analytics-cards"><div class="small muted">جارٍ تحميل المؤشرات...</div></div>
+      <div id="plan-monitoring-alerts" style="margin-top:12px"></div>
     </div>`;
+  runSystemCheckAll();
+  loadPlanAnalytics();
+}
+
+async function loadPlanAnalytics() {
+  const wrap = $('#plan-analytics-cards');
+  const alertsEl = $('#plan-monitoring-alerts');
+  if (!wrap) return;
+  try {
+    const [faq, cart, mon, evals, mem] = await Promise.all([
+      api('/api/analytics/faq-cache'),
+      api('/api/analytics/cart-recovery'),
+      api('/api/monitoring/status'),
+      api('/api/evals/history?limit=5'),
+      api('/api/analytics/customer-memory')
+    ]);
+    const hitPct = Math.round((Number(faq?.daily?.hitRate) || 0) * 100);
+    const recPct = Math.round((Number(cart?.recoveryRate) || 0) * 100);
+    const accPct = Math.round((Number(mem?.acceptanceRate) || 0) * 100);
+    const latestEval = (evals?.items || [])[0];
+    const evalPct = latestEval ? Math.round((Number(latestEval.passRate) || 0) * 100) : null;
+    wrap.innerHTML = [
+      ['إصابة كاش FAQ', `${hitPct}%`, '⚡'],
+      ['استرجاع السلال', `${recPct}% (${cart?.recoveredCarts ?? 0})`, '🛒'],
+      ['الإيراد المسترجع', `${cart?.recoveredRevenue ?? 0}`, '💰'],
+      ['ذاكرة العملاء', `${mem?.memoryUsedConversations ?? 0} عميل`, '🧠'],
+      ['قبول الاقتراحات', `${accPct}%`, '✨'],
+      ['نجاح Evals', evalPct !== null ? `${evalPct}%` : 'لم يُشغّل', '🧪']
+    ].map(([l, v, i]) => `<div class="card stat"><div><div class="num">${esc(v)}</div><div class="lbl">${esc(l)}</div></div><div class="ico">${i}</div></div>`).join('');
+
+    if (alertsEl) {
+      const alerts = mon?.activeAlerts || [];
+      alertsEl.innerHTML = alerts.length
+        ? alerts.map((a) => `<div class="note danger small" style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span><strong>[${esc(a.severity)}]</strong> ${esc(a.message)}</span><button class="btn sm" onclick="dismissDashboardAlert(${Number(a.id)})">تجاهل</button></div>`).join('')
+        : '<div class="small muted">لا توجد تنبيهات صحية نشطة حاليًا.</div>';
+    }
+  } catch (error) {
+    wrap.innerHTML = `<div class="small muted">${esc(error.message)}</div>`;
+  }
+}
+
+async function dismissDashboardAlert(id) {
+  try {
+    await api(`/api/monitoring/alerts/${Number(id)}/dismiss`, { method: 'POST' });
+    toast('تم تجاهل التنبيه', 'ok');
+    loadPlanAnalytics();
+  } catch (error) { toast(error.message, 'error'); }
+}
+
+async function runDashboardEvals() {
+  const btn = $('#btn-run-evals');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/evals/run', { method: 'POST' });
+    toast(`Evals: ${res.passed}/${res.total} (${Math.round((res.passRate || 0) * 100)}%)`, res.gatePassed ? 'ok' : 'error');
+    loadPlanAnalytics();
+  } catch (error) { toast(error.message, 'error'); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+async function runSystemCheckAll() {
+  const btn = $('#btn-check-all');
+  const body = $('#system-check-body');
+  const meta = $('#system-check-meta');
+  if (btn) btn.disabled = true;
+  if (body) body.innerHTML = '<tr><td colspan="3" class="empty">جارٍ فحص جميع المكوّنات...</td></tr>';
+  try {
+    const res = await api('/api/system/check-all');
+    if (meta) meta.textContent = `سليم: ${res.okCount ?? 0} من ${res.total ?? 0} · آخر فحص: ${fmt(res.checkedAt)}`;
+    const statusLabelMap = { ok: 'جاهز', warn: 'تنبيه', off: 'غير متصل' };
+    if (body) {
+      body.innerHTML = (res.checks || []).map((c) => `<tr><td><strong>${esc(c.label)}</strong></td><td><span class="status-pill ${esc(c.status)}">${statusLabelMap[c.status] || esc(c.status)}</span></td><td class="small">${esc(c.detail || '—')}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا توجد نتائج</td></tr>';
+    }
+  } catch (error) {
+    if (body) body.innerHTML = `<tr><td colspan="3" class="empty">${esc(error.message)}</td></tr>`;
+    toast(error.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function checkBridge() {
@@ -825,7 +925,14 @@ async function openConversation(id) {
       </div>
     </div>
     <div class="chat-body" id="chat-body">
-      ${conv.messages.map((m) => `<div class="msg ${esc(m.role)}">${esc(m.content)}<div class="meta">${m.role === 'assistant' ? 'مساعد آلي' : m.role === 'employee' ? 'موظف' : m.role === 'system' ? 'نظام' : 'عميل'} · ${fmt(m.createdAt)}</div></div>`).join('') || '<div class="empty">لا رسائل بعد</div>'}
+      ${conv.messages.map((m) => {
+        const isPendingCopilot = m.meta?.copilot && m.meta?.status === 'pending_review';
+        const copilotBadge = m.meta?.copilot ? ` <span class="badge">${m.meta.status === 'pending_review' ? 'مقترح Copilot' : m.meta.status === 'rejected' ? 'مقترح مرفوض' : 'مقترح مرسل'}</span>` : '';
+        const copilotActions = isPendingCopilot
+          ? `<div class="actions" style="margin-top:6px"><button class="btn sm primary" data-copilot-send="${m.id}">إرسال المقترح</button><button class="btn sm danger" data-copilot-reject="${m.id}">رفض</button></div>`
+          : '';
+        return `<div class="msg ${esc(m.role)}">${esc(m.content)}${copilotActions}<div class="meta">${m.role === 'assistant' ? 'مساعد آلي' : m.role === 'employee' ? 'موظف' : m.role === 'system' ? 'نظام' : 'عميل'}${copilotBadge} · ${fmt(m.createdAt)}</div></div>`;
+      }).join('') || '<div class="empty">لا رسائل بعد</div>'}
     </div>
     <form class="chat-input" id="chat-form"><input id="chat-text" placeholder="اكتب ردك للعميل…" autocomplete="off"><button class="btn primary" type="submit">إرسال</button></form>`;
   const body = $('#chat-body');
@@ -857,6 +964,19 @@ async function openConversation(id) {
       await openConversation(id);
     } catch (error) { toast(error.message, 'error'); $('#chat-text').disabled = false; }
   };
+  $$('[data-copilot-send]').forEach((btn) => {
+    btn.onclick = async () => {
+      try { await api(`/api/conversations/${id}/suggestions/${btn.dataset.copilotSend}/send`, { method: 'POST' }); toast('تم إرسال المقترح للعميل', 'ok'); openConversation(id); }
+      catch (error) { toast(error.message, 'error'); }
+    };
+  });
+  $$('[data-copilot-reject]').forEach((btn) => {
+    btn.onclick = async () => {
+      const reason = prompt('سبب رفض المقترح (اختياري):') || '';
+      try { await api(`/api/conversations/${id}/suggestions/${btn.dataset.copilotReject}/reject`, { method: 'POST', body: { reason } }); toast('تم رفض المقترح', 'ok'); openConversation(id); }
+      catch (error) { toast(error.message, 'error'); }
+    };
+  });
 }
 
 function newConversationModal() {
@@ -879,10 +999,22 @@ function newConversationModal() {
 
 async function renderCustomers() {
   const data = await api('/api/customers?limit=200');
-  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>العملاء (${data.total})</h3><input id="cust-search" placeholder="بحث بالاسم أو الرقم" style="max-width:260px"></div>
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>العملاء (${data.total})</h3><div class="actions"><button class="btn sm primary" type="button" id="cust-sync-store">جلب العملاء من المتجر (Laravel)</button><input id="cust-search" placeholder="بحث بالاسم أو الرقم" style="max-width:260px"></div></div>
     <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>الرقم</th><th>القناة</th><th>محادثات</th><th>آخر نشاط</th><th></th></tr></thead><tbody id="cust-body">
     ${data.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا يوجد عملاء</td></tr>'}
     </tbody></table></div></div>`;
+  $('#cust-sync-store').onclick = guard(async () => {
+    const btn = $('#cust-sync-store');
+    btn.disabled = true;
+    try {
+      const result = await api('/api/customers/sync-store', { method: 'POST', body: { limit: 5000 } });
+      toast(`تم جلب ${result.synced ?? 0} عميل من المتجر (جديد: ${result.inserted ?? 0}، محدّث: ${result.updated ?? 0})`, 'ok');
+      await renderCustomers();
+    } catch (error) {
+      toast(error.message, 'error');
+      btn.disabled = false;
+    }
+  });
   $('#cust-search').oninput = debounce(async (event) => {
     const res = await api(`/api/customers?q=${encodeURIComponent(event.target.value)}`);
     $('#cust-body').innerHTML = res.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا نتائج</td></tr>';
@@ -4273,11 +4405,163 @@ function debounce(fn, wait) {
   return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), wait); };
 }
 
+async function renderOrderDrafts(statusFilter = '') {
+  const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+  const data = await api(`/api/order-drafts${query}`).catch(() => ({ items: [] }));
+  const items = data.items || [];
+  const statuses = [
+    ['', 'الكل'],
+    ['awaiting_confirmation', 'بانتظار التأكيد'],
+    ['confirmed', 'مؤكدة من العميل'],
+    ['approved', 'معتمدة'],
+    ['cancelled', 'ملغاة']
+  ];
+  $('#content').innerHTML = `
+    <div class="card">
+      <div class="toolbar">
+        <strong>مسودات الطلبات (${items.length})</strong>
+        <div class="actions">
+          <select id="draft-status-filter">${statuses.map(([k, v]) => `<option value="${k}" ${statusFilter === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          <button class="btn sm" id="drafts-refresh">تحديث</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>#</th><th>العميل</th><th>الهاتف</th><th>المدينة</th><th>المنتجات</th><th>الإجمالي</th><th>الحالة</th><th>التاريخ</th><th>إجراء</th></tr></thead>
+        <tbody>
+          ${items.map((d) => `<tr>
+            <td>${d.id}</td>
+            <td>${esc(d.customerName || '—')}</td>
+            <td dir="ltr">${esc(d.customerPhone || '—')}</td>
+            <td>${esc([d.city, d.district].filter(Boolean).join(' - ') || '—')}</td>
+            <td>${(d.items || []).map((i) => `${esc(i.name)} ×${i.quantity}`).join('، ') || '—'}</td>
+            <td>${money(d.total)} ${esc(d.currency || 'YER')}</td>
+            <td><span class="badge">${esc(d.status)}</span></td>
+            <td>${fmt(d.createdAt)}</td>
+            <td class="actions">
+              ${d.status !== 'approved' && d.status !== 'cancelled' ? `<button class="btn sm primary" data-draft-approve="${d.id}">اعتماد</button>` : ''}
+              ${d.status !== 'cancelled' ? `<button class="btn sm danger" data-draft-cancel="${d.id}">إلغاء</button>` : ''}
+            </td>
+          </tr>`).join('') || '<tr><td colspan="9" class="empty">لا توجد مسودات طلبات حاليًا</td></tr>'}
+        </tbody>
+      </table></div>
+    </div>`;
+  $('#draft-status-filter').onchange = (e) => renderOrderDrafts(e.target.value);
+  $('#drafts-refresh').onclick = () => renderOrderDrafts(statusFilter);
+  $$('[data-draft-approve]').forEach((btn) => {
+    btn.onclick = async () => {
+      try { await api(`/api/order-drafts/${btn.dataset.draftApprove}/approve`, { method: 'POST' }); toast('تم اعتماد المسودة', 'ok'); renderOrderDrafts(statusFilter); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+  });
+  $$('[data-draft-cancel]').forEach((btn) => {
+    btn.onclick = async () => {
+      const reason = prompt('سبب الإلغاء (اختياري):') || '';
+      try { await api(`/api/order-drafts/${btn.dataset.draftCancel}/cancel`, { method: 'POST', body: { reason } }); toast('تم إلغاء المسودة', 'ok'); renderOrderDrafts(statusFilter); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+  });
+}
+
+async function renderPaymentReceipts(statusFilter = '') {
+  const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+  const data = await api(`/api/whatsapp/receipts${query}`).catch(() => ({ items: [] }));
+  const items = data.items || [];
+  const statuses = [
+    ['', 'الكل'],
+    ['matched', 'مطابق'],
+    ['mismatch', 'غير مطابق'],
+    ['pending', 'قيد المراجعة'],
+    ['verified', 'مؤكد يدويًا'],
+    ['rejected', 'مرفوض']
+  ];
+  $('#content').innerHTML = `
+    <div class="card">
+      <div class="toolbar">
+        <strong>إيصالات الدفع المحلية (${items.length})</strong>
+        <div class="actions">
+          <select id="receipt-status-filter">${statuses.map(([k, v]) => `<option value="${k}" ${statusFilter === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          <button class="btn sm" id="receipts-refresh">تحديث</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>#</th><th>الطلب</th><th>الهاتف</th><th>البوابة</th><th>المتوقع</th><th>المستخرج</th><th>نص OCR</th><th>الحالة</th><th>التاريخ</th><th>إجراء</th></tr></thead>
+        <tbody>
+          ${items.map((r) => `<tr>
+            <td>${r.id}</td>
+            <td>${r.order_id ? `#${r.order_id}` : '—'}</td>
+            <td dir="ltr">${esc(r.customer_phone || '—')}</td>
+            <td>${esc(r.gateway || '—')}</td>
+            <td>${r.expected_amount != null ? money(r.expected_amount) : '—'}</td>
+            <td>${r.extracted_amount != null ? money(r.extracted_amount) : '—'}</td>
+            <td style="max-width:220px;white-space:normal">${esc(String(r.ocr_text || '—').slice(0, 120))}</td>
+            <td><span class="badge">${esc(r.status)}</span></td>
+            <td>${fmt(r.created_at)}</td>
+            <td class="actions">
+              <button class="btn sm primary" data-receipt-verify="${r.id}">تأكيد يدوي</button>
+              <button class="btn sm danger" data-receipt-reject="${r.id}">رفض</button>
+              <button class="btn sm" data-receipt-reocr="${r.id}">إعادة OCR</button>
+            </td>
+          </tr>`).join('') || '<tr><td colspan="10" class="empty">لا توجد إيصالات بعد</td></tr>'}
+        </tbody>
+      </table></div>
+    </div>`;
+  $('#receipt-status-filter').onchange = (e) => renderPaymentReceipts(e.target.value);
+  $('#receipts-refresh').onclick = () => renderPaymentReceipts(statusFilter);
+  $$('[data-receipt-verify]').forEach((btn) => {
+    btn.onclick = async () => {
+      try { await api(`/api/whatsapp/receipts/${btn.dataset.receiptVerify}/review`, { method: 'POST', body: { status: 'verified' } }); toast('تم تأكيد الإيصال', 'ok'); renderPaymentReceipts(statusFilter); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+  });
+  $$('[data-receipt-reject]').forEach((btn) => {
+    btn.onclick = async () => {
+      const reason = prompt('سبب رفض الإيصال:') || '';
+      try { await api(`/api/whatsapp/receipts/${btn.dataset.receiptReject}/review`, { method: 'POST', body: { status: 'rejected', reason } }); toast('تم رفض الإيصال', 'ok'); renderPaymentReceipts(statusFilter); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+  });
+  $$('[data-receipt-reocr]').forEach((btn) => {
+    btn.onclick = async () => {
+      try { await api(`/api/whatsapp/receipts/${btn.dataset.receiptReocr}/reocr`, { method: 'POST' }); toast('تمت إعادة تحليل OCR', 'ok'); renderPaymentReceipts(statusFilter); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+  });
+}
+
+async function renderBotInsights(days = 30) {
+  const data = await api(`/api/bot/insights?days=${days}`).catch(() => ({ byType: [], draftsByStatus: [], recent: [] }));
+  const byType = data.byType || [];
+  const draftsByStatus = data.draftsByStatus || [];
+  const recent = data.recent || [];
+  $('#content').innerHTML = `
+    <div class="grid-stats">
+      ${byType.map((row) => `<div class="card stat"><div><div class="num">${row.count}</div><div class="lbl">${esc(row.event_type)}</div></div><div class="ico">📈</div></div>`).join('') || '<div class="card empty">لا أحداث مسجلة بعد</div>'}
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="toolbar"><strong>حالة مسودات الطلبات (${days} يوم)</strong><button class="btn sm" id="insights-refresh">تحديث</button></div>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>الحالة</th><th>العدد</th></tr></thead>
+        <tbody>${draftsByStatus.map((r) => `<tr><td>${esc(r.status)}</td><td>${r.count}</td></tr>`).join('') || '<tr><td colspan="2" class="empty">لا بيانات</td></tr>'}</tbody>
+      </table></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="toolbar"><strong>آخر الأحداث</strong></div>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>النوع</th><th>الهاتف</th><th>الاستعلام</th><th>التفاصيل</th><th>الوقت</th></tr></thead>
+        <tbody>${recent.map((r) => `<tr><td><span class="badge">${esc(r.event_type)}</span></td><td dir="ltr">${esc(r.customer_phone || '—')}</td><td>${esc(r.query_text || '—')}</td><td>${esc(r.details_json || '{}')}</td><td>${fmt(r.created_at)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا أحداث</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+  $('#insights-refresh').onclick = () => renderBotInsights(days);
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   conversations: renderConversations,
   customers: renderCustomers,
   orders: renderStoreOrders,
+  'order-drafts': () => renderOrderDrafts(''),
+  receipts: () => renderPaymentReceipts(''),
+  'bot-insights': () => renderBotInsights(30),
   catalog: renderStoreCatalog,
   employees: renderEmployees,
   roles: renderRoles,

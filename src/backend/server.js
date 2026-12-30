@@ -11,6 +11,7 @@ const { PERMISSIONS } = require('../shared/permissions');
 const { AppError, ERROR_CODES, badRequest, unauthorized, notFound, forbidden } = require('../shared/errors');
 const { APP_VERSION } = require('../shared/constants');
 const { validateAttachment } = require('../shared/attachments');
+const { maskChannelSecrets } = require('./services/channels');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -174,6 +175,175 @@ function createApiServer({ config, db, services, logs, events }) {
     tasks: services.tasks.list(5)
   }));
   route('GET', /^\/api\/diagnostics$/, PERMISSIONS.SETTINGS_VIEW, () => services.diagnostics());
+  route('GET', /^\/api\/analytics\/faq-cache$/, PERMISSIONS.DASHBOARD_VIEW, ({ query }) => {
+    const faq = services.agent?.faqCache;
+    if (!faq) return { daily: { day: new Date().toISOString().slice(0, 10), totalQueries: 0, exactHits: 0, semanticHits: 0, misses: 0, aiCalls: 0, hitRate: 0 }, topQuestions: [], unanswered: [] };
+    return faq.analytics(query?.day);
+  });
+  route('GET', /^\/api\/analytics\/cart-recovery$/, PERMISSIONS.DASHBOARD_VIEW, () => {
+    return services.cartRecovery ? services.cartRecovery.analytics() : { totalCarts: 0, recoveredCarts: 0, recoveryRate: 0, recoveredRevenue: 0, avgRecoveryMinutes: 0 };
+  });
+  route('GET', /^\/api\/analytics\/customer-memory$/, PERMISSIONS.DASHBOARD_VIEW, () => {
+    return services.agent?.customerMemory ? services.agent.customerMemory.analytics() : { totalSuggested: 0, accepted: 0, acceptanceRate: 0, avgCartWithSuggestion: 0, avgCartWithoutSuggestion: 0, topProducts: [], memoryUsedConversations: 0 };
+  });
+  route('GET', /^\/api\/monitoring\/status$/, PERMISSIONS.DASHBOARD_VIEW, () => {
+    return services.monitoring ? services.monitoring.statusSummary() : { latest: {}, activeAlerts: [], rules: [] };
+  });
+  route('POST', /^\/api\/monitoring\/alerts\/(\d+)\/dismiss$/, PERMISSIONS.DASHBOARD_VIEW, ({ params }) => {
+    services.monitoring?.dismissAlert(Number(params[0]));
+    return { dismissed: true };
+  });
+  route('POST', /^\/api\/evals\/run$/, PERMISSIONS.AI_MANAGE, async () => {
+    return services.evalRunner ? services.evalRunner.runAll() : { total: 0, passed: 0, passRate: 0, gatePassed: false };
+  });
+  route('GET', /^\/api\/evals\/history$/, PERMISSIONS.AI_VIEW, ({ query }) => {
+    return { items: services.evalRunner ? services.evalRunner.history(query?.limit) : [] };
+  });
+  route('GET', /^\/api\/system\/check-all$/, PERMISSIONS.DASHBOARD_VIEW, async () => {
+    const checkedAt = new Date().toISOString();
+    const checks = [];
+
+    // 1. Laravel bridge
+    try {
+      const bridge = services.bridgeStatus();
+      checks.push({
+        id: 'bridge',
+        label: 'جسر Laravel (alalamia.shop)',
+        ok: Boolean(bridge?.configured && bridge?.connected),
+        status: !bridge?.configured ? 'off' : bridge?.connected ? 'ok' : 'warn',
+        detail: !bridge?.configured
+          ? 'غير مهيأ (سر الجسر غير مضبوط)'
+          : bridge?.connected
+            ? `متصل · Laravel ${bridge.versions?.laravel || '—'} · PHP ${bridge.versions?.php || '—'}`
+            : (bridge.lastError || 'غير متصل')
+      });
+    } catch (error) {
+      checks.push({ id: 'bridge', label: 'جسر Laravel (alalamia.shop)', ok: false, status: 'off', detail: error.message });
+    }
+
+    // 2. Local AI / Ollama
+    try {
+      const providers = services.admin?.listAiProviders?.(true) || [];
+      const ollama = providers.find((p) => p.type === 'ollama');
+      if (ollama) {
+        const base = String(ollama.baseUrl || ollama.base_url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+        const res = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(3000) });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          const models = (data.models || []).map((m) => m.name);
+          const hasModel = !ollama.model || models.includes(ollama.model);
+          checks.push({
+            id: 'ollama',
+            label: 'الذكاء المحلي (Ollama)',
+            ok: hasModel,
+            status: hasModel ? 'ok' : 'warn',
+            detail: hasModel ? `متصل · ${ollama.model || models[0] || 'جاهز'}` : `متصل لكن النموذج ${ollama.model} غير موجود`
+          });
+        } else {
+          checks.push({ id: 'ollama', label: 'الذكاء المحلي (Ollama)', ok: false, status: 'warn', detail: `HTTP ${res.status}` });
+        }
+      } else {
+        checks.push({
+          id: 'ai',
+          label: 'مزود الذكاء الاصطناعي',
+          ok: providers.length > 0,
+          status: providers.length > 0 ? 'ok' : 'off',
+          detail: providers.length > 0 ? `${providers.length} مزود مفعّل` : 'لا يوجد مزود مفعّل'
+        });
+      }
+    } catch (error) {
+      checks.push({ id: 'ollama', label: 'الذكاء المحلي (Ollama)', ok: false, status: 'off', detail: 'غير متصل (تأكد من تشغيل Ollama)' });
+    }
+
+    // 3. Android device + WebSocket
+    try {
+      const devices = services.db.all("SELECT id, device_name, status, approval_status, last_seen_at FROM android_devices WHERE status='active' AND approval_status='approved' ORDER BY id ASC");
+      const freshCutoff = Date.now() - 5 * 60 * 1000;
+      const connectedCount = devices.filter((d) => d.last_seen_at && Date.parse(d.last_seen_at) >= freshCutoff).length;
+      const wsIds = [...deviceClients].filter((ws) => ws.readyState === ws.OPEN).map((ws) => ws.deviceId);
+      const lastCmd = services.db.get('SELECT status, capability, error, finished_at FROM android_commands ORDER BY created_at DESC LIMIT 1');
+      checks.push({
+        id: 'android',
+        label: 'هاتف Android والأوامر',
+        ok: devices.length > 0 && (connectedCount > 0 || wsIds.length > 0),
+        status: !devices.length ? 'off' : (wsIds.length > 0 || connectedCount > 0) ? 'ok' : 'warn',
+        detail: !devices.length
+          ? 'لا يوجد هاتف معتمد'
+          : `${devices.length} معتمد · ${wsIds.length} WebSocket · ${connectedCount} نبضة حديثة${lastCmd?.error ? ` · آخر خطأ: ${String(lastCmd.error).slice(0, 60)}` : ''}`
+      });
+    } catch (error) {
+      checks.push({ id: 'android', label: 'هاتف Android والأوامر', ok: false, status: 'off', detail: error.message });
+    }
+
+    // 4. FCM live config
+    try {
+      const fcm = services.channelAdapters.get('firebase').status();
+      checks.push({
+        id: 'fcm',
+        label: 'إشعارات Firebase (FCM)',
+        ok: Boolean(fcm?.liveEnabled),
+        status: fcm?.liveEnabled ? 'ok' : 'warn',
+        detail: fcm?.liveEnabled ? 'Live مفعّل وجاهز (يتطلب موافقة الخطة)' : `وضع ${fcm?.mode || 'mock'} (معاينة فقط)`
+      });
+    } catch (error) {
+      checks.push({ id: 'fcm', label: 'إشعارات Firebase (FCM)', ok: false, status: 'off', detail: error.message });
+    }
+
+    // 5. WhatsApp channel
+    try {
+      const wa = services.channelAdapters.get('whatsapp').status();
+      checks.push({
+        id: 'whatsapp',
+        label: 'قناة WhatsApp',
+        ok: Boolean(wa?.configured),
+        status: wa?.configured ? 'ok' : 'off',
+        detail: wa?.detail || (wa?.configured ? 'جاهز' : 'غير مهيأ')
+      });
+    } catch (error) {
+      checks.push({ id: 'whatsapp', label: 'قناة WhatsApp', ok: false, status: 'off', detail: error.message });
+    }
+
+    // 6. SSH connections
+    try {
+      const rows = services.ssh?.list?.() || [];
+      const ready = rows.filter((r) => r.enabled && r.fingerprintTrusted).length;
+      checks.push({
+        id: 'ssh',
+        label: 'اتصالات SSH',
+        ok: ready > 0,
+        status: ready > 0 ? 'ok' : rows.length > 0 ? 'warn' : 'off',
+        detail: !rows.length ? 'لا توجد اتصالات مضافة' : `${rows.length} اتصال · ${ready} موثوق وجاهز`
+      });
+    } catch (error) {
+      checks.push({ id: 'ssh', label: 'اتصالات SSH', ok: false, status: 'off', detail: error.message });
+    }
+
+    // 7. Windows CMD
+    const isWin = process.platform === 'win32';
+    checks.push({
+      id: 'windows_cmd',
+      label: 'Windows CMD',
+      ok: isWin,
+      status: isWin ? 'ok' : 'off',
+      detail: isWin ? 'متاح عبر قدرة windows.exec (بموافقة صريحة)' : 'غير متاح خارج Windows'
+    });
+
+    // 8. MCP selector
+    checks.push({
+      id: 'mcp',
+      label: 'خدمة MCP',
+      ok: Boolean(services.mcp && !services.mcp.unavailable),
+      status: services.mcp && !services.mcp.unavailable ? 'ok' : 'warn',
+      detail: services.mcp && !services.mcp.unavailable ? `${(services.mcp.tools || []).length} أداة قراءة فقط جاهزة` : 'غير متاح'
+    });
+
+    return {
+      checkedAt,
+      okCount: checks.filter((c) => c.status === 'ok').length,
+      total: checks.length,
+      checks
+    };
+  });
 
   route('GET', /^\/api\/conversations$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => {
     return services.messaging.listConversations({
@@ -203,6 +373,8 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/conversations\/(\d+)\/status$/, PERMISSIONS.CONVERSATIONS_CLOSE, ({ params, body }) => services.messaging.setStatus(Number(params[0]), body.status));
   route('POST', /^\/api\/conversations\/(\d+)\/ai$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.messaging.setAiEnabled(Number(params[0]), !!body.enabled));
   route('POST', /^\/api\/conversations\/(\d+)\/handoff$/, PERMISSIONS.CONVERSATIONS_ASSIGN, ({ params, body }) => services.messaging.handoff(Number(params[0]), body.reason || 'طلب من الموظف'));
+  route('POST', /^\/api\/conversations\/(\d+)\/suggestions\/(\d+)\/send$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, employee }) => services.channelManager.sendSuggestion(Number(params[0]), Number(params[1]), employee));
+  route('POST', /^\/api\/conversations\/(\d+)\/suggestions\/(\d+)\/reject$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.channelManager.rejectSuggestion(Number(params[0]), Number(params[1]), employee, body?.reason));
 
   route('POST', /^\/api\/customer-chat\/sessions$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ body }) => services.messaging.createSimulatorConversation({ name: body.name }));
   route('GET', /^\/api\/customer-chat\/sessions$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => services.messaging.listSimulatorConversations(Number(query.limit) || 20));
@@ -233,6 +405,29 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => query.segment
     ? services.messaging.segmentCustomers({ segment: query.segment, days: query.days, limit: query.limit })
     : services.messaging.listCustomers({ q: query.q, limit: query.limit || 100, offset: query.offset || 0 }));
+  route('POST', /^\/api\/customers\/sync-store$/, PERMISSIONS.CUSTOMERS_EDIT, async ({ body }) => {
+    const refreshResult = await services.purchaseSegments.refresh({ limit: Math.min(5000, Math.max(1, Number(body?.limit) || 5000)) });
+    const rows = services.db.all('SELECT customer_id, name, phone, orders_count, total_spent, last_order_at FROM store_customer_insights ORDER BY customer_id ASC');
+    const ts = new Date().toISOString();
+    let inserted = 0;
+    let updated = 0;
+    for (const row of rows) {
+      const phone = String(row.phone || '').trim() || `laravel-${row.customer_id}`;
+      const name = String(row.name || '').trim() || `عميل #${row.customer_id}`;
+      const marker = `laravel_id:${row.customer_id}`;
+      const notes = `${marker} · الطلبات: ${Number(row.orders_count) || 0} · الإجمالي: ${Number(row.total_spent) || 0}`;
+      const existing = services.db.get('SELECT id FROM customers WHERE phone = ? OR notes LIKE ? LIMIT 1', [phone, `%${marker}%`]);
+      if (existing) {
+        services.db.run('UPDATE customers SET name = ?, phone = ?, notes = ?, updated_at = ? WHERE id = ?', [name, phone, notes, ts, existing.id]);
+        updated += 1;
+      } else {
+        services.db.run('INSERT INTO customers (name, phone, channel_id, notes, created_at, updated_at) VALUES (?,?,?,?,?,?)', [name, phone, null, notes, ts, ts]);
+        inserted += 1;
+      }
+    }
+    const total = Number(services.db.get('SELECT COUNT(*) AS count FROM customers')?.count || 0);
+    return { synced: rows.length, inserted, updated, total, source: refreshResult.source || 'Laravel', refreshedAt: refreshResult.refreshedAt || ts };
+  });
   route('POST', /^\/api\/campaigns\/preview$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.messaging.previewCampaign(body || {}));
   route('POST', /^\/api\/campaigns\/plan$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.messaging.planCampaign(body?.preview, body?.schedule || {}));
   route('POST', /^\/api\/campaigns\/approve$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body, employee }) => services.messaging.approveCampaignPlanLocal(body?.plan, { employeeId: employee?.id }));
@@ -358,11 +553,11 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/employees\/(\d+)\/reset-password$/, PERMISSIONS.EMPLOYEES_MANAGE, ({ params, employee }) => services.admin.resetPassword(Number(params[0]), employee));
   route('GET', /^\/api\/roles$/, PERMISSIONS.EMPLOYEES_VIEW, () => ({ items: services.admin.roles() }));
 
-  route('GET', /^\/api\/channels$/, PERMISSIONS.CHANNELS_VIEW, () => ({ items: services.channels.listChannels() }));
-  route('POST', /^\/api\/channels$/, PERMISSIONS.CHANNELS_MANAGE, ({ body }) => services.channels.createChannel(body));
+  route('GET', /^\/api\/channels$/, PERMISSIONS.CHANNELS_VIEW, () => ({ items: services.channels.listChannels().map(maskChannelSecrets) }));
+  route('POST', /^\/api\/channels$/, PERMISSIONS.CHANNELS_MANAGE, ({ body }) => maskChannelSecrets(services.channels.createChannel(body)));
   route('PATCH', /^\/api\/channels\/accounts\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.updateAccount(Number(params[0]), body));
   route('DELETE', /^\/api\/channels\/accounts\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteAccount(Number(params[0])); return { ok: true }; });
-  route('PATCH', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.updateChannel(Number(params[0]), body));
+  route('PATCH', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => maskChannelSecrets(services.channels.updateChannel(Number(params[0]), body)));
   route('DELETE', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteChannel(Number(params[0])); return { ok: true }; });
   route('POST', /^\/api\/channels\/(\d+)\/test$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => services.channels.testChannel(Number(params[0])));
   route('POST', /^\/api\/channels\/(\d+)\/accounts$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.addAccount(Number(params[0]), body));
@@ -487,6 +682,10 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/store\/orders\/(\d+)$/, PERMISSIONS.STORE_VIEW, ({ params }) => services.storeOrders.getDetails(Number(params[0])));
   route('PUT', /^\/api\/store\/orders\/(\d+)\/status$/, PERMISSIONS.STORE_MANAGE, ({ params, body, employee }) => services.storeOrders.updateStatus(Number(params[0]), body?.status, employee?.id));
   route('POST', /^\/api\/store\/orders\/(\d+)\/read$/, PERMISSIONS.STORE_VIEW, ({ params }) => services.storeOrders.markRead(Number(params[0])));
+  route('GET', /^\/api\/order-drafts$/, PERMISSIONS.STORE_VIEW, ({ query }) => ({ items: services.orderDrafts.list({ status: query.status || null, limit: query.limit }) }));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/approve$/, PERMISSIONS.STORE_MANAGE, ({ params, employee }) => services.orderDrafts.approve(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/cancel$/, PERMISSIONS.STORE_MANAGE, ({ params, body, employee }) => services.orderDrafts.cancel(Number(params[0]), employee?.id, body?.reason));
+  route('GET', /^\/api\/bot\/insights$/, PERMISSIONS.DASHBOARD_VIEW, ({ query }) => services.orderDrafts.getInsights(query.days));
   route('GET', /^\/api\/store\/products\/search$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.store.searchProducts({
     query: query.q || query.query || '', category: query.category, brand: query.brand, store: query.store,
     limit: Number(query.limit) || 10, max_price: query.max_price ? Number(query.max_price) : undefined,
@@ -550,6 +749,48 @@ function createApiServer({ config, db, services, logs, events }) {
 
   route('GET', /^\/api\/tasks$/, PERMISSIONS.LOGS_VIEW, ({ query }) => ({ items: services.tasks.list(Number(query.limit) || 50) }));
 
+  const webhookNonces = new Map();
+  function verifyBridgeWebhook(req, rawBody) {
+    const secret = services.admin?.getStoreSecret?.();
+    if (!secret) throw new AppError(ERROR_CODES.BRIDGE_CONFIG, 'سر الجسر غير مضبوط', 503);
+    const timestamp = String(req.headers['x-alalamia-timestamp'] || '');
+    const nonce = String(req.headers['x-alalamia-nonce'] || '');
+    const signature = String(req.headers['x-alalamia-signature'] || '');
+    const tsNum = Number(timestamp);
+    if (!timestamp || !nonce || !signature || !Number.isFinite(tsNum) || Math.abs(Date.now() - tsNum * 1000) > 300_000) {
+      throw new AppError(ERROR_CODES.FORBIDDEN, 'توقيع Webhook منتهي أو ناقص', 403);
+    }
+    const nowMs = Date.now();
+    for (const [k, exp] of webhookNonces) {
+      if (exp <= nowMs) webhookNonces.delete(k);
+    }
+    if (webhookNonces.has(nonce)) {
+      throw new AppError(ERROR_CODES.FORBIDDEN, 'تكرار nonce مرفوض', 403);
+    }
+    const crypto = require('crypto');
+    const bodyHash = crypto.createHash('sha256').update(rawBody || '').digest('hex');
+    const canonical = ['ALAMIA1', 'POST', req.url.split('?')[0], 'v1', timestamp, nonce, bodyHash].join('\n');
+    const expected = crypto.createHmac('sha256', secret).update(canonical).digest('hex');
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(signature, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      throw new AppError(ERROR_CODES.FORBIDDEN, 'توقيع HMAC غير صالح', 403);
+    }
+    webhookNonces.set(nonce, nowMs + 300_000);
+  }
+
+  route('POST', /^\/webhooks\/cart-abandoned$/, null, ({ req, rawBody }) => {
+    verifyBridgeWebhook(req, rawBody);
+    const payload = JSON.parse(rawBody || '{}');
+    return services.cartRecovery.ingestWebhook(payload);
+  });
+
+  route('POST', /^\/webhooks\/order-placed$/, null, ({ req, rawBody }) => {
+    verifyBridgeWebhook(req, rawBody);
+    const payload = JSON.parse(rawBody || '{}');
+    return services.cartRecovery.onOrderPlaced(payload);
+  });
+
   route('GET', /^\/webhooks\/whatsapp$/, null, ({ query, res }) => {
     const channel = findWhatsAppChannel(query.get('phone_number_id'));
     const challenge = query.get('hub.challenge') || '';
@@ -566,9 +807,68 @@ function createApiServer({ config, db, services, logs, events }) {
     const channel = findWhatsAppChannel(phoneNumberId);
     if (!channel) throw notFound('القناة غير معروفة');
     const signature = req.headers['x-hub-signature-256'];
-    if (channel.config?.appSecret && !services.channels.verifyWebhookSignature(rawBody, signature, channel.config.appSecret)) {
-      throw new AppError(ERROR_CODES.FORBIDDEN, 'توقيع Webhook غير صالح', 403);
+    const waEngine = services.whatsapp;
+    const requireSig = waEngine ? waEngine.settings.get().security.requireWebhookSignature !== false : true;
+    if (channel.config?.appSecret) {
+      if (!services.channels.verifyWebhookSignature(rawBody, signature, channel.config.appSecret)) {
+        throw new AppError(ERROR_CODES.FORBIDDEN, 'توقيع Webhook غير صالح', 403);
+      }
+    } else if (requireSig) {
+      throw new AppError(ERROR_CODES.FORBIDDEN, 'يجب ضبط appSecret للتحقق من توقيع Webhook', 403);
     }
+
+    if (waEngine) {
+      const parsed = waEngine.parseWebhook(payload);
+      for (const st of parsed.statuses) {
+        await waEngine.handleWebhookStatus(st);
+      }
+      for (const msg of parsed.messages) {
+        const inboundResult = services.messaging.inbound({
+          channelId: channel.id,
+          phone: msg.from,
+          name: msg.name,
+          text: msg.text || `[${msg.type}]`,
+          meta: {
+            providerMessageId: msg.providerMessageId,
+            source: 'whatsapp_cloud',
+            type: msg.type,
+            interactiveId: msg.interactiveId || null,
+            mediaId: msg.mediaId || null
+          }
+        });
+        if (inboundResult.duplicate) continue;
+        const pre = await waEngine.preProcessInbound({
+          channel,
+          message: msg,
+          conversation: inboundResult.conversation,
+          savedMessage: inboundResult.message
+        });
+        if (pre.intercepted) {
+          if (pre.replyText) {
+            const saved = services.messaging.addMessage(inboundResult.conversation.id, 'assistant', pre.replyText, { provider: 'whatsapp_engine' });
+            waEngine.recordAssistantResponse(inboundResult.conversation.id);
+            try { await waEngine.sender.sendText(channel, msg.from, pre.replyText, { conversationId: inboundResult.conversation.id }); } catch { /* logged */ }
+            events.emit('message.created', { conversationId: inboundResult.conversation.id, id: saved.id, role: 'assistant' });
+          }
+          continue;
+        }
+        const effectiveText = pre.overrideText || msg.text;
+        const fresh = services.messaging.getConversation(inboundResult.conversation.id);
+        if (fresh.aiEnabled && fresh.status !== 'pending' && fresh.status !== 'assigned') {
+          try {
+            const reply = await services.agent.generateReply(fresh.id, effectiveText);
+            const saved = services.messaging.addMessage(fresh.id, 'assistant', reply.text, { provider: reply.provider, products: reply.products || [] });
+            waEngine.recordAssistantResponse(fresh.id);
+            try { await waEngine.sender.sendText(channel, msg.from, reply.text, { conversationId: fresh.id }); } catch { /* logged */ }
+            events.emit('message.created', { conversationId: fresh.id, id: saved.id, role: 'assistant' });
+          } catch (err) {
+            logs.error('whatsapp', 'فشل توليد رد الذكاء الاصطناعي', { error: err.message });
+          }
+        }
+      }
+      return { received: parsed.messages.length, statuses: parsed.statuses.length };
+    }
+
     const messages = services.channels.parseWhatsAppWebhook(payload);
     for (const message of messages) {
       await services.channelManager.handleInbound({
@@ -577,6 +877,58 @@ function createApiServer({ config, db, services, logs, events }) {
       });
     }
     return { received: messages.length };
+  });
+
+  // ---------------------------------------------------------------------------
+  // WhatsApp Engine Management & Analytics APIs
+  // ---------------------------------------------------------------------------
+  route('GET', /^\/api\/whatsapp\/settings$/, PERMISSIONS.CHANNELS_VIEW, () => services.whatsapp.settings.get());
+  route('PUT', /^\/api\/whatsapp\/settings$/, PERMISSIONS.CHANNELS_MANAGE, ({ body }) => services.whatsapp.settings.update(body || {}));
+  route('GET', /^\/api\/whatsapp\/bundles$/, PERMISSIONS.CHANNELS_VIEW, ({ query }) => ({ items: services.whatsapp.sales.listBundles(query.active === '1') }));
+  route('POST', /^\/api\/whatsapp\/bundles$/, PERMISSIONS.CHANNELS_MANAGE, ({ body }) => services.whatsapp.sales.saveBundle(body || {}));
+  route('DELETE', /^\/api\/whatsapp\/bundles\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => services.whatsapp.sales.deleteBundle(Number(params[0])));
+  route('GET', /^\/api\/whatsapp\/flash-sales$/, PERMISSIONS.CHANNELS_VIEW, () => ({ items: services.whatsapp.sales.listFlashSales() }));
+  route('POST', /^\/api\/whatsapp\/flash-sales$/, PERMISSIONS.CHANNELS_MANAGE, ({ body }) => services.whatsapp.sales.saveFlashSale(body || {}));
+  route('POST', /^\/api\/whatsapp\/flash-sales\/sweep$/, PERMISSIONS.CHANNELS_MANAGE, () => services.whatsapp.sales.sweepFlashSales());
+  route('GET', /^\/api\/whatsapp\/cod$/, PERMISSIONS.STORE_VIEW, ({ query }) => ({ items: services.whatsapp.sales.listCodConfirmations(query.limit) }));
+  route('POST', /^\/api\/whatsapp\/cod$/, PERMISSIONS.STORE_MANAGE, ({ body }) => services.whatsapp.sales.initiateCodConfirmation({ ...(body || {}), channel: services.whatsapp.getActiveCloudChannel() }));
+  route('POST', /^\/api\/whatsapp\/cod\/(\d+)\/(confirm|cancel)$/, PERMISSIONS.STORE_MANAGE, ({ params, body }) => services.whatsapp.sales.handleCodResponse({ orderId: Number(params[0]), action: params[1], reason: body?.reason }));
+  route('GET', /^\/api\/whatsapp\/loyalty\/([+\d]+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.whatsapp.sales.listLoyaltyHistory(params[0]));
+  route('POST', /^\/api\/whatsapp\/loyalty\/award$/, PERMISSIONS.CUSTOMERS_EDIT, ({ body }) => services.whatsapp.sales.awardLoyaltyPoints(body || {}));
+  route('POST', /^\/api\/whatsapp\/loyalty\/redeem$/, PERMISSIONS.CUSTOMERS_EDIT, ({ body }) => services.whatsapp.sales.redeemLoyaltyPoints(body || {}));
+  route('GET', /^\/api\/whatsapp\/referrals$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => ({ items: services.whatsapp.sales.listReferrals(query.limit) }));
+  route('POST', /^\/api\/whatsapp\/referrals\/code$/, PERMISSIONS.CUSTOMERS_EDIT, ({ body }) => ({ code: services.whatsapp.sales.getOrCreateReferralCode(body?.phone) }));
+  route('GET', /^\/api\/whatsapp\/faq-candidates$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.whatsapp.experience.listFaqCandidates(query.status || 'pending', query.limit) }));
+  route('POST', /^\/api\/whatsapp\/faq-candidates\/(\d+)\/approve$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.whatsapp.experience.approveFaqCandidate(Number(params[0]), body || {}));
+  route('POST', /^\/api\/whatsapp\/faq-candidates\/(\d+)\/reject$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.whatsapp.experience.rejectFaqCandidate(Number(params[0])));
+  route('GET', /^\/api\/whatsapp\/preferences\/([+\d]+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.whatsapp.experience.getCustomerPreferences(params[0]));
+  route('POST', /^\/api\/whatsapp\/preferences\/([+\d]+)\/rebuild$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params }) => services.whatsapp.experience.rebuildCustomerPreferences(params[0]));
+  route('GET', /^\/api\/whatsapp\/segments$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.whatsapp.operations.listSegmentsSummary() }));
+  route('POST', /^\/api\/whatsapp\/segments\/recompute$/, PERMISSIONS.CUSTOMERS_EDIT, () => services.whatsapp.operations.recomputeSegments());
+  route('GET', /^\/api\/whatsapp\/segments\/([a-z0-9_]+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, query }) => ({ items: services.whatsapp.operations.getSegmentMembers(params[0], query.limit) }));
+  route('GET', /^\/api\/whatsapp\/agents$/, PERMISSIONS.CONVERSATIONS_VIEW, () => ({ items: services.whatsapp.operations.listAgents() }));
+  route('POST', /^\/api\/whatsapp\/agents\/sync$/, PERMISSIONS.CONVERSATIONS_ASSIGN, () => ({ items: services.whatsapp.operations.syncAgentsFromEmployees() }));
+  route('GET', /^\/api\/whatsapp\/waiting-alerts$/, PERMISSIONS.CONVERSATIONS_VIEW, () => services.whatsapp.operations.getWaitingAlerts());
+  route('GET', /^\/api\/whatsapp\/experiments$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.whatsapp.operations.listExperiments() }));
+  route('POST', /^\/api\/whatsapp\/experiments$/, PERMISSIONS.CHANNELS_MANAGE, ({ body }) => services.whatsapp.operations.createExperiment(body || {}));
+  route('GET', /^\/api\/whatsapp\/receipts$/, PERMISSIONS.STORE_VIEW, ({ query }) => ({ items: services.whatsapp.localization.listPaymentReceipts({ status: query.status || null, limit: query.limit }) }));
+  route('POST', /^\/api\/whatsapp\/receipts\/(\d+)\/review$/, PERMISSIONS.STORE_MANAGE, ({ params, body, employee }) => services.whatsapp.localization.reviewPaymentReceipt(Number(params[0]), { status: body?.status, reviewedBy: employee?.id, reason: body?.reason }));
+  route('POST', /^\/api\/whatsapp\/receipts\/(\d+)\/reocr$/, PERMISSIONS.STORE_MANAGE, ({ params }) => services.whatsapp.localization.rerunReceiptOcr(Number(params[0]), { channel: services.whatsapp.getActiveCloudChannel() }));
+  route('GET', /^\/api\/whatsapp\/dialects$/, PERMISSIONS.AI_VIEW, ({ query }) => ({ items: services.whatsapp.localization.listDialects(query.active === '1') }));
+  route('POST', /^\/api\/whatsapp\/dialects$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.whatsapp.localization.saveDialect(body || {}));
+  route('GET', /^\/api\/whatsapp\/payment-methods$/, PERMISSIONS.STORE_VIEW, ({ query }) => ({ items: services.whatsapp.localization.listPaymentMethods(query.enabled === '1') }));
+  route('POST', /^\/api\/whatsapp\/payment-methods$/, PERMISSIONS.STORE_MANAGE, ({ body }) => services.whatsapp.localization.savePaymentMethod(body || {}));
+  route('GET', /^\/api\/whatsapp\/calls$/, PERMISSIONS.STORE_VIEW, ({ query }) => ({ items: services.whatsapp.localization.listCallVerifications(query.limit) }));
+  route('GET', /^\/api\/whatsapp\/analytics$/, PERMISSIONS.DASHBOARD_VIEW, ({ query }) => services.whatsapp.operations.getAnalytics(query.days));
+  route('GET', /^\/api\/whatsapp\/analytics\.csv$/, PERMISSIONS.REPORTS_VIEW, ({ query, res }) => {
+    const csv = services.whatsapp.operations.exportAnalyticsCsv(query.days);
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="whatsapp-analytics.csv"',
+      'Cache-Control': 'no-store'
+    });
+    res.end(csv);
+    return undefined;
   });
 
   function findWhatsAppChannel(phoneNumberId) {
@@ -666,17 +1018,30 @@ function createApiServer({ config, db, services, logs, events }) {
     return sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: 'المسار غير موجود' } });
   }
 
+  function redactUrl(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl || '/'), 'http://127.0.0.1');
+      for (const key of ['hub.verify_token', 'verify_token', 'access_token', 'token', 'secret']) {
+        if (parsed.searchParams.has(key)) parsed.searchParams.set(key, '[REDACTED]');
+      }
+      return `${parsed.pathname}${parsed.search}`;
+    } catch {
+      return String(rawUrl || '/').split('?')[0];
+    }
+  }
+
   function handleError(error, req, res, meta = {}) {
     const status = error instanceof AppError ? error.status : 500;
     const code = error instanceof AppError ? error.code : 'INTERNAL_ERROR';
     const message = error instanceof AppError ? error.message : 'خطأ داخلي في الخادم';
+    const safePath = redactUrl(req.url);
     if (status >= 500) {
-      logs.error('server', 'خطأ في الطلب', { path: req.url, error: error.message, stack: error.stack?.split('\n').slice(0, 4) });
+      logs.error('server', 'خطأ في الطلب', { path: safePath, error: error.message, stack: error.stack?.split('\n').slice(0, 4) });
     } else {
-      logs.warn('server', 'طلب مرفوض', { path: req.url, code, message });
+      logs.warn('server', 'طلب مرفوض', { path: safePath, code, message });
     }
     if (res.headersSent) return;
-    return sendJson(res, status, { ok: false, error: { code, message, details: error.details || null }, path: req.url });
+    return sendJson(res, status, { ok: false, error: { code, message, details: error.details || null }, path: safePath });
   }
 
   function sendJson(res, status, payload) {
@@ -793,6 +1158,15 @@ function createApiServer({ config, db, services, logs, events }) {
     if (!event.startsWith('android.') || !data?.deviceId) return;
     for (const ws of deviceClients) {
       if (ws.readyState === ws.OPEN && ws.deviceId === data.deviceId) ws.send(JSON.stringify({ event, data }));
+    }
+  });
+
+  events.on('android.command.queued', (data) => {
+    if (!data?.deviceId) return;
+    for (const ws of deviceClients) {
+      if (ws.readyState === ws.OPEN && Number(ws.deviceId) === Number(data.deviceId)) {
+        ws.send(JSON.stringify({ event: 'android.command.queued', data }));
+      }
     }
   });
 

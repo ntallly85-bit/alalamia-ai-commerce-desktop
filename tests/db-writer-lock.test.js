@@ -12,15 +12,18 @@ function temp(t) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-w
 test('independent process cannot become a second SQL.js writer', async (t) => {
   const dir = temp(t);
   const db = await new Database(dir).init();
-  t.after(() => db.close());
-  db.setSetting('owner-value', 'preserve');
-  db.flush();
-  const before = fs.readFileSync(db.file);
-  const script = `const {Database}=require(${JSON.stringify(require.resolve('../src/backend/db'))}); new Database(process.argv[1]).init().then(db=>{db.setSetting('owner-value','overwritten');db.close();process.exit(10)}).catch(e=>{console.log(e.code);process.exit(e.code==='ELOCKED'?0:11)});`;
-  const child = spawnSync(process.execPath, ['-e', script, dir], { encoding: 'utf8', timeout: 10000 });
-  assert.equal(child.status, 0, child.stderr);
-  assert.match(child.stdout, /ELOCKED/);
-  assert.deepEqual(fs.readFileSync(db.file), before);
+  try {
+    db.setSetting('owner-value', 'preserve');
+    db.flush();
+    const before = fs.readFileSync(db.file);
+    const script = `const {Database}=require(${JSON.stringify(require.resolve('../src/backend/db'))}); new Database(process.argv[1]).init().then(db=>{db.setSetting('owner-value','overwritten');db.close();process.exit(10)}).catch(e=>{console.log(e.code);process.exit(e.code==='ELOCKED'?0:11)});`;
+    const child = spawnSync(process.execPath, ['-e', script, dir], { encoding: 'utf8', timeout: 10000 });
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stdout, /ELOCKED/);
+    assert.deepEqual(fs.readFileSync(db.file), before);
+  } finally {
+    db.close();
+  }
 });
 
 test('writer lock is released on graceful close and restart retains persisted data', async (t) => {

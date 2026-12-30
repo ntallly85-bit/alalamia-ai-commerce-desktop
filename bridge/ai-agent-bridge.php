@@ -750,9 +750,102 @@ function alamia_dispatch(string $action, array $payload): array
         case 'orders.update_status':
             return alamia_orders_update_status($payload);
 
+        case 'orders.cancel':
+            return alamia_orders_cancel_cod($payload);
+
+        case 'orders.confirm_cod':
+            return alamia_orders_confirm_cod($payload);
+
+        case 'products.related':
+            return alamia_products_similar($payload);
+
+        case 'cart.add_bundle':
+            return alamia_cart_add_bundle($payload);
+
+        case 'payment.receipt_status':
+            return alamia_payment_receipt_status($payload);
+
         default:
             alamia_error(404, 'NOT_FOUND', 'الإجراء غير معروف: ' . $action);
     }
+}
+
+/** Cancel a COD order and release inventory when supported by the store schema. */
+function alamia_orders_cancel_cod(array $payload): array
+{
+    $orderId = (int) ($payload['order_id'] ?? 0);
+    if ($orderId <= 0) {
+        alamia_error(400, 'INVALID_ORDER_ID', 'معرّف الطلب غير صالح');
+    }
+    $result = alamia_orders_update_status(['order_id' => $orderId, 'status' => 'canceled']);
+    return array_merge($result, [
+        'action' => 'orders.cancel',
+        'release_stock' => (bool) ($payload['release_stock'] ?? true),
+        'reason' => isset($payload['reason']) ? (string) $payload['reason'] : 'cancelled_via_whatsapp',
+    ]);
+}
+
+/** Mark a COD order as confirmed by customer on WhatsApp. */
+function alamia_orders_confirm_cod(array $payload): array
+{
+    $orderId = (int) ($payload['order_id'] ?? 0);
+    if ($orderId <= 0) {
+        alamia_error(400, 'INVALID_ORDER_ID', 'معرّف الطلب غير صالح');
+    }
+    $result = alamia_orders_update_status(['order_id' => $orderId, 'status' => 'processing']);
+    return array_merge($result, [
+        'action' => 'orders.confirm_cod',
+        'cod_confirmed' => true,
+    ]);
+}
+
+/** Add every product in a WhatsApp bundle into the active cart. */
+function alamia_cart_add_bundle(array $payload): array
+{
+    $items = is_array($payload['items'] ?? null) ? $payload['items'] : [];
+    $added = [];
+    foreach ($items as $item) {
+        $pid = (int) ($item['product_id'] ?? $item['id'] ?? 0);
+        if ($pid <= 0) continue;
+        $qty = max(1, (int) ($item['qty'] ?? $item['quantity'] ?? 1));
+        $added[] = alamia_cart_add(['product_id' => $pid, 'quantity' => $qty, 'session_id' => $payload['session_id'] ?? null]);
+    }
+    return ['bundle_id' => $payload['bundle_id'] ?? null, 'added_count' => count($added), 'items' => $added];
+}
+
+/** Update local-payment receipt verification status for an order. */
+function alamia_payment_receipt_status(array $payload): array
+{
+    $orderId = (int) ($payload['order_id'] ?? 0);
+    if ($orderId <= 0) {
+        alamia_error(400, 'INVALID_ORDER_ID', 'معرّف الطلب غير صالح');
+    }
+    $receiptStatus = (string) ($payload['status'] ?? 'verified');
+    $gateway = (string) ($payload['gateway'] ?? 'bank');
+    $orderPaymentStatus = $receiptStatus === 'verified' ? 'paid' : ($receiptStatus === 'rejected' ? 'unpaid' : 'pending');
+    $updated = false;
+    $orderModel = \App\Models\Order::class;
+    if (class_exists($orderModel)) {
+        $order = $orderModel::find($orderId);
+        if (!$order) {
+            alamia_error(404, 'ORDER_NOT_FOUND', 'الطلب غير موجود');
+        }
+        $order->payment_status = $orderPaymentStatus;
+        if (isset($order->payment_method) || array_key_exists('payment_method', $order->getAttributes())) {
+            $order->payment_method = $gateway;
+        }
+        $order->save();
+        $updated = true;
+    }
+    return [
+        'ok' => true,
+        'updated' => $updated,
+        'order_id' => $orderId,
+        'gateway' => $gateway,
+        'status' => $receiptStatus,
+        'payment_status' => $orderPaymentStatus,
+        'receipt_ref' => $payload['receipt_ref'] ?? null,
+    ];
 }
 
 function alamia_capabilities(): array

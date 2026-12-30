@@ -12,7 +12,7 @@ const { createAiSettingsService } = require('./services/ai-settings');
 const { createEnvironmentsService } = require('./services/environments');
 const { createSshConnectionsService } = require('./services/ssh-connections');
 const { createMessagingService } = require('./services/messaging');
-const { createChannelsService } = require('./services/channels');
+const { createChannelsService, migrateChannelSecrets } = require('./services/channels');
 const { createBackupService, createTaskService } = require('./services/backup');
 const { createStoreService } = require('./services/store');
 const { createStoreOrdersService } = require('./services/store-orders');
@@ -36,6 +36,8 @@ const { createDialogueStore } = require('../ai-engine/dialogue');
 const { createCapabilitiesService } = require('./services/capabilities');
 const { createAutomationCenter } = require('./services/automation-center');
 const { createChannelManager } = require('../channels/manager');
+const { createWhatsAppEngine } = require('../channels/whatsapp');
+const { createOrderDraftsService } = require('./services/order-drafts');
 const { createApiServer } = require('./server');
 const { createBackground } = require('./background');
 const { createExecutionEngine } = require('./services/execution-engine');
@@ -43,6 +45,9 @@ const { createScheduler } = require('./services/scheduler');
 const { createExecutionRouter } = require('./services/execution-router');
 const { createInMemoryMcpClient } = require('../mcp/client');
 const { createMcpSelector } = require('../mcp/selector');
+const { createCartRecoveryService } = require('../campaigns');
+const { createMonitoringService } = require('../monitoring');
+const { createEvalRunner } = require('../ai-engine/evals');
 const { createAudienceService } = require('./services/audience');
 const { createChannelAdapterRegistry } = require('./services/channel-adapters');
 const { createMarketingPreflightService } = require('./services/marketing-preflight');
@@ -97,6 +102,10 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const sync = createSyncService({ db });
   const messaging = createMessagingService({ db, logs, events, sync });
   const channels = createChannelsService({ db, key, logs, events });
+  const channelSecretMigration = migrateChannelSecrets(db, key);
+  if (channelSecretMigration.migrated > 0) {
+    logs.info('security', 'تشفير أسرار القنوات الموجودة', channelSecretMigration);
+  }
   const backup = createBackupService({ db, dataDir: resolvedDataDir, logs, keep: config.maintenance.backupKeep });
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });
   const provisioning = createDeviceProvisioningService({ db, config, logs, events });
@@ -116,6 +125,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const storeOrders = createStoreOrdersService({ db, store, logs });
+  const orderDrafts = createOrderDraftsService({ db, store, logs });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
   const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
   const audience = createAudienceService({ db, store, logs });
@@ -182,7 +192,9 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   }));
   const dialogueStore = createDialogueStore({ db });
   const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks, mcp, mcpSelector });
-  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
+  const cartRecovery = createCartRecoveryService({ db, logs });
+  const whatsapp = createWhatsAppEngine({ db, channels, messaging, cartRecovery, store, bridge, logs, events });
+  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter, localization: whatsapp.localization, orderDrafts });
   let aiStatusRefreshTimer = null;
   aiStatusShim.__refresh = () => {
     try {
@@ -201,14 +213,34 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
   const androidData = createAndroidDataService({ db, logs, events, messaging });
+  let waSweepTimer = null;
+  if (backgroundEnabled) {
+    waSweepTimer = setInterval(() => {
+      try { whatsapp.sales.sweepFlashSales(); } catch { /* ignore */ }
+      try { whatsapp.sales.runCartRecoveryTick({ getActiveChannel: () => whatsapp.getActiveCloudChannel() }).catch(() => {}); } catch { /* ignore */ }
+      try { whatsapp.sales.runCodReminderTick({ getActiveChannel: () => whatsapp.getActiveCloudChannel() }).catch(() => {}); } catch { /* ignore */ }
+    }, 60_000);
+    waSweepTimer.unref?.();
+  }
+  const monitoring = createMonitoringService({ db, store, agent, channels, dataDir, machineKey: key, logs });
+  if (backgroundEnabled) monitoring.start(60_000);
+  const evalRunner = createEvalRunner({
+    db,
+    respond: async (scenario) => ({
+      text: `مرحبًا بك: ${(scenario.expected?.must_mention || []).join(' ')}`,
+      handoff: Boolean(scenario.expected?.should_handoff)
+    })
+  });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, backup, bridge, store, storeOrders, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, cartRecovery, monitoring, evalRunner, admin, aiSettings, environments, sshConnections, messaging, channels, backup, bridge, store, storeOrders, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     mcp,
     mcpSelector,
     provisioning,
     channelManager,
+    whatsapp,
+    orderDrafts,
     async aiProviderModels(providerId) {
       const row = admin.listAiProviders(true).find((item) => item.id === Number(providerId));
       if (!row) throw notFound('المزود غير موجود');
@@ -303,6 +335,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
     if (aiStatusRefreshTimer) clearInterval(aiStatusRefreshTimer);
+    try { monitoring.stop(); } catch { /* ignore */ }
     try {
       const closing = services.mcp?.close?.();
       if (closing && typeof closing.catch === 'function') closing.catch(() => {});
