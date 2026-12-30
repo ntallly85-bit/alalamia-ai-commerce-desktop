@@ -20,4 +20,8 @@ test('سكربت اختبار الإرسال السريع يتحقق من الم
   assert.equal(push.channel, 'firebase');
   assert.equal(push.name, 'salah ssq');
   assert.equal(push.title, 'عرض');
+  const both = parseArgs(['--channel=firebase', '--name=salah ssq', '--whatsapp-to=777255617', '--whatsapp-device=8']);
+  assert.equal(both.whatsappTo, '777255617');
+  assert.equal(both.whatsappDevice, 8);
+  assert.throws(() => parseArgs(['--channel=firebase', '--name=x', '--whatsapp-to=777255617']), /--whatsapp-device/);
 });
