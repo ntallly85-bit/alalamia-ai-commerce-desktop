@@ -288,6 +288,87 @@ function createChannelsService({ db, key, logs, events }) {
   }
 
   // رفض أي طلب webhook بلا appSecret أو بتوقيع غير صحيح (403).
+  function requireCloudChannel(id) {
+    const channel = getChannel(id, { includeSecrets: true });
+    if (!channel) throw notFound('القناة غير موجودة');
+    if (channel.type !== 'whatsapp_cloud') throw badRequest('هذه القناة لا تدعم قوالب واتساب');
+    return channel;
+  }
+
+  // قوالب واتساب المعتمدة من ميتا (تُقرأ من WABA، لا تُنشأ من التطبيق).
+  async function listTemplates(id, { status, limit = 100 } = {}) {
+    const channel = requireCloudChannel(id);
+    const cfg = normalizeMetaConfig(channel.config || {});
+    if (!cfg.whatsappBusinessAccountId) throw badRequest('WABA ID مطلوب لعرض القوالب');
+    if (!cfg.accessToken) throw badRequest('Access Token مطلوب لعرض القوالب');
+    const params = new URLSearchParams({
+      fields: 'id,name,status,language,category,components,quality_score',
+      limit: String(Math.min(200, Math.max(1, Number(limit) || 100)))
+    });
+    if (status) params.set('status', String(status));
+    const res = await fetch(`https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(cfg.whatsappBusinessAccountId)}/message_templates?${params}`, {
+      headers: { Authorization: `Bearer ${cfg.accessToken}` },
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      logs.error('channels', 'فشل جلب قوالب واتساب', { status: res.status, error: data?.error?.message });
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, data?.error?.message || 'تعذر جلب قوالب واتساب', 502);
+    }
+    const items = (data.data || []).map((template) => ({
+      id: template.id,
+      name: template.name,
+      status: template.status,
+      language: template.language,
+      category: template.category,
+      quality: template.quality_score?.score || null,
+      approved: template.status === 'APPROVED',
+      variables: (template.components || [])
+        .flatMap((component) => component.example?.body_text?.[0] || [])
+        .length
+    }));
+    return { items, total: items.length, approved: items.filter((item) => item.approved).length };
+  }
+
+  // إرسال قالب معتمد فقط: لا يُسمح بنص حر في الرسائل التسويقية.
+  async function sendTemplate(id, phone, { name, language = 'ar', components = [] } = {}) {
+    const channel = requireCloudChannel(id);
+    const cfg = normalizeMetaConfig(channel.config || {});
+    const templateName = String(name || '').trim();
+    const recipient = String(phone || '').replace(/[^\d]/g, '');
+    if (!templateName) throw badRequest('اسم القالب مطلوب');
+    if (!/^\d{6,20}$/.test(recipient)) throw badRequest('رقم المستلم غير صالح');
+    if (!cfg.phoneNumberId || !cfg.accessToken) throw badRequest('بيانات WhatsApp Cloud غير مكتملة');
+    if (components.length && !Array.isArray(components)) throw badRequest('مكوّنات القالب غير صالحة');
+    const res = await fetch(`https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.accessToken}` },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: recipient,
+        type: 'template',
+        template: {
+          name: templateName,
+          language: { code: String(language || 'ar') },
+          ...(components.length ? { components } : {})
+        }
+      }),
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      logs.error('channels', 'فشل إرسال قالب واتساب', { status: res.status, error: data?.error?.message });
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, data?.error?.message || 'فشل إرسال القالب', 502);
+    }
+    return {
+      sent: true,
+      provider: 'whatsapp_cloud',
+      messageId: data?.messages?.[0]?.id || null,
+      template: { name: templateName, language: String(language || 'ar') },
+      recipient
+    };
+  }
+
   function verifyWebhookRequest({ rawBody, signature, channel }) {
     const secret = channel?.config?.appSecret;
     if (!secret) throw new AppError(ERROR_CODES.FORBIDDEN, 'قناة WhatsApp غير مهيأة بمفتاح appSecret؛ رُفض الطلب', 403);
@@ -330,7 +411,7 @@ function createChannelsService({ db, key, logs, events }) {
 
   return {
     listChannels, getChannel, createChannel, updateChannel, deleteChannel,
-    addAccount, updateAccount, deleteAccount, testChannel, sendText,
+    addAccount, updateAccount, deleteAccount, testChannel, sendText, listTemplates, sendTemplate,
     verifyWebhookSignature, verifyWebhookRequest, parseWhatsAppWebhook
   };
 }

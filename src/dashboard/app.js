@@ -1077,6 +1077,68 @@ async function renderChannels() {
       btn.disabled = false;
     };
   });
+  renderWhatsappTemplates(data.items.filter((c) => c.type === 'whatsapp_cloud'));
+}
+
+// قوالب واتساب المعتمدة من ميتا: قراءة من WABA وإرسال قالب فقط (لا نص حر).
+function renderWhatsappTemplates(cloudChannels) {
+  if (!cloudChannels.length) return;
+  const holder = document.createElement('div');
+  holder.className = 'card';
+  holder.style.marginTop = '14px';
+  holder.innerHTML = `<div class="toolbar"><h3>قوالب واتساب التسويقية</h3>
+    <select id="tpl-channel">${cloudChannels.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+    <button class="btn" id="tpl-load">جلب القوالب من ميتا</button></div>
+    <div class="note">تُنشأ القوالب وتُعتمد في Meta for Developers ← WhatsApp ← Message templates. التطبيق يقرأها ويرسلها فقط، ولا يرسل نصًا حرًا في الحملات.</div>
+    <div id="tpl-list" class="table-wrap"></div>
+    <div class="form-grid" style="margin-top:12px">
+      <label class="field">قالب معتمد<select id="tpl-send-name"></select></label>
+      <label class="field">رقم المستلم<input id="tpl-send-phone" dir="ltr" placeholder="9677xxxxxxxx"></label>
+      <label class="field">المعاملات (سطر لكل متغيّر)<textarea id="tpl-send-vars" rows="3" placeholder="اسم العميل&#10;رقم الطلب"></textarea></label>
+    </div>
+    <button class="btn primary" id="tpl-send" style="margin-top:8px">إرسال تجريبي</button>`;
+  $('#content').appendChild(holder);
+
+  let loaded = [];
+  const load = async () => {
+    const channelId = $('#tpl-channel').value;
+    $('#tpl-list').innerHTML = '<div class="note">جارٍ الجلب…</div>';
+    try {
+      const data = await api(`/api/channels/${channelId}/templates`);
+      loaded = data.items || [];
+      const approved = loaded.filter((item) => item.approved);
+      $('#tpl-list').innerHTML = `<table><thead><tr><th>الاسم</th><th>الحالة</th><th>اللغة</th><th>التصنيف</th><th>الجودة</th></tr></thead><tbody>
+        ${loaded.map((item) => `<tr><td dir="ltr">${esc(item.name)}</td><td><span class="badge ${item.approved ? 'active' : 'inactive'}">${esc(item.status)}</span></td><td dir="ltr">${esc(item.language)}</td><td>${esc(item.category || '—')}</td><td>${esc(item.quality || '—')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا قوالب في هذا الحساب</td></tr>'}
+        </tbody></table>`;
+      $('#tpl-send-name').innerHTML = approved.map((item) => `<option value="${esc(item.name)}|${esc(item.language)}">${esc(item.name)} (${esc(item.language)})</option>`).join('') || '<option value="">لا قوالب معتمدة</option>';
+      if (!approved.length) toast('لا يوجد قالب معتمد؛ اعتمد قالبًا في ميتا أولًا', 'error');
+    } catch (error) {
+      loaded = [];
+      $('#tpl-list').innerHTML = `<div class="note">⚠ ${esc(error.message)}</div>`;
+    }
+  };
+
+  $('#tpl-load').onclick = load;
+  $('#tpl-channel').onchange = load;
+  $('#tpl-send').onclick = async () => {
+    const selected = $('#tpl-send-name').value;
+    const phone = $('#tpl-send-phone').value.trim();
+    if (!selected) return toast('اختر قالبًا معتمدًا', 'error');
+    if (!phone) return toast('رقم المستلم مطلوب', 'error');
+    const [name, language] = selected.split('|');
+    const vars = $('#tpl-send-vars').value.split('\n').map((line) => line.trim()).filter(Boolean);
+    const components = vars.length
+      ? [{ type: 'body', parameters: vars.map((value) => ({ type: 'text', text: value })) }]
+      : [];
+    const btn = $('#tpl-send');
+    btn.disabled = true;
+    try {
+      const result = await api(`/api/channels/${$('#tpl-channel').value}/templates/send`, { method: 'POST', body: { phone, name, language, components } });
+      toast(result.messageId ? `تم الإرسال — ${result.messageId}` : 'تم الإرسال', 'ok');
+    } catch (error) { toast(error.message, 'error'); }
+    btn.disabled = false;
+  };
+  load();
 }
 
 function channelStatus(status) {

@@ -414,6 +414,11 @@ function createApiServer({ config, db, services, logs, events }) {
   }));
   route('DELETE', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteChannel(Number(params[0])); return { ok: true }; });
   route('POST', /^\/api\/channels\/(\d+)\/test$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => services.channels.testChannel(Number(params[0])));
+  // قوالب واتساب المعتمدة من ميتا: قراءة وإرسال قالب فقط.
+  route('GET', /^\/api\/channels\/(\d+)\/templates$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, query }) => services.channels.listTemplates(Number(params[0]), { status: query.status, limit: query.limit }));
+  route('POST', /^\/api\/channels\/(\d+)\/templates\/send$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => {
+    return services.channels.sendTemplate(Number(params[0]), body.phone, { name: body.name, language: body.language, components: body.components });
+  });
   route('POST', /^\/api\/channels\/(\d+)\/accounts$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.addAccount(Number(params[0]), body));
 
   route('GET', /^\/api\/ai\/providers$/, PERMISSIONS.AI_VIEW, () => ({ items: services.admin.listAiProviders() }));

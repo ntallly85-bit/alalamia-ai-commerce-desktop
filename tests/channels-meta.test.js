@@ -162,3 +162,76 @@ test('تعديل القناة بأسرار فارغة يبقي القيم الم
     /Phone Number ID/
   );
 });
+
+test('جلب قوالب ميتا يقرأ من WABA ويصنّف المعتمد', async () => {
+  const { channels } = service();
+  const created = channels.createChannel({
+    name: 'WA', type: 'whatsapp_cloud', status: 'active',
+    config: { whatsappBusinessAccountId: 'waba-5', phoneNumberId: 'pn-5', accessToken: 'tok', verifyToken: 'v' }
+  });
+
+  await withFetch(() => ({
+    ok: true,
+    json: async () => ({
+      data: [
+        { id: '1', name: 'order_update', status: 'APPROVED', language: 'ar', category: 'UTILITY', quality_score: { score: 'GREEN' }, components: [{ type: 'BODY', example: { body_text: [['أحمد', '#12']] } }] },
+        { id: '2', name: 'promo', status: 'PENDING', language: 'ar', category: 'MARKETING' }
+      ]
+    })
+  }), async (calls) => {
+    const result = await channels.listTemplates(created.id);
+    assert.strictEqual(result.total, 2);
+    assert.strictEqual(result.approved, 1);
+    assert.strictEqual(result.items[0].approved, true);
+    assert.strictEqual(result.items[0].quality, 'GREEN');
+    assert.strictEqual(result.items[1].approved, false);
+    assert.match(calls[0].url, /graph\.facebook\.com\/v20\.0\/waba-5\/message_templates\?/);
+    assert.match(calls[0].url, /fields=id%2Cname%2Cstatus/);
+  });
+});
+
+test('جلب القوالب بدون WABA ID يُرفض قبل الاتصال', async () => {
+  const { channels } = service();
+  const created = channels.createChannel({
+    name: 'WA', type: 'whatsapp_cloud', status: 'active',
+    config: { phoneNumberId: 'pn-6', accessToken: 'tok' }
+  });
+  await assert.rejects(() => channels.listTemplates(created.id), /WABA ID مطلوب/);
+});
+
+test('إرسال قالب يرسل نوع template مع معاملات النص', async () => {
+  const { channels } = service();
+  const created = channels.createChannel({
+    name: 'WA', type: 'whatsapp_cloud', status: 'active',
+    config: { phoneNumberId: 'pn-8', accessToken: 'tok', verifyToken: 'v' }
+  });
+
+  await withFetch(() => ({ ok: true, json: async () => ({ messages: [{ id: 'wamid.tpl' }] }) }), async (calls) => {
+    const result = await channels.sendTemplate(created.id, '+967 777 000 222', {
+      name: 'order_update', language: 'ar',
+      components: [{ type: 'body', parameters: [{ type: 'text', text: 'أحمد' }] }]
+    });
+    assert.strictEqual(result.sent, true);
+    assert.strictEqual(result.messageId, 'wamid.tpl');
+    assert.strictEqual(result.recipient, '967777000222');
+    const body = JSON.parse(calls[0].options.body);
+    assert.strictEqual(body.type, 'template');
+    assert.strictEqual(body.template.name, 'order_update');
+    assert.strictEqual(body.template.language.code, 'ar');
+    assert.strictEqual(body.template.components[0].parameters[0].text, 'أحمد');
+    assert.match(calls[0].url, /graph\.facebook\.com\/v20\.0\/pn-8\/messages/);
+  });
+});
+
+test('إرسال القالب يرفض الرقم غير الصالح واسم القالب الفارغ والقناة غير السحابية', async () => {
+  const { channels } = service();
+  const created = channels.createChannel({
+    name: 'WA', type: 'whatsapp_cloud', status: 'active',
+    config: { phoneNumberId: 'pn-9', accessToken: 'tok', verifyToken: 'v' }
+  });
+  await assert.rejects(() => channels.sendTemplate(created.id, 'abc', { name: 'x' }), /رقم المستلم غير صالح/);
+  await assert.rejects(() => channels.sendTemplate(created.id, '967777000111', { name: '  ' }), /اسم القالب مطلوب/);
+
+  const sms = channels.createChannel({ name: 'SMS', type: 'sms', config: { deviceId: 1 } });
+  await assert.rejects(() => channels.sendTemplate(sms.id, '967777000111', { name: 'x' }), /لا تدعم قوالب واتساب/);
+});
