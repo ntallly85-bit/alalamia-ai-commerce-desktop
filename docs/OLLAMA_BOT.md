@@ -200,6 +200,14 @@ npm test
 - **في ميتا:** App ← Webhooks ← Page ← اشترك في `leadgen`، وضع نفس Verify Token.
 - **في التطبيق:** صفحة **عملاء ميتا المحتملون** تقرأ `GET /api/meta/leads` (عبر الجسر v1.0.7 `meta.leads.list`)، تعرض الاسم والهاتف والبريد والنموذج والحالة، وتنبّه إذا لم يُنشأ الجدول بعد.
 - **الحالة:** `ready` = جُلب التفاصيل، `pending` = وصل الإشعار لكن Graph لم يُرجع التفاصيل (راجع Page Token وصلاحية `leads_retrieval`).
+- **المتابعة:** أزرار «تواصلت / تم التحويل / تجاهل» تحدّث الحالة في قاعدة المنصة عبر `POST /api/meta/leads/:id/status` (جسر 1.0.8، إجراء `meta.leads.mark`، الحالات المسموحة `new|contacted|converted|ignored`).
+
+## 13. السحب التلقائي لرسائل واتساب (Relay Poller)
+
+- خدمة `relay-poller` تسحب من الجسر دوريًا كل **20 ثانية** (دفعة حتى 5 أحداث) وتتوقف عند أول دورة فارغة.
+- المسارات: `GET /api/whatsapp/relay/poller` (الحالة)، `POST /api/whatsapp/relay/poller/start`، `POST /api/whatsapp/relay/poller/stop` بصلاحية `channels.manage`.
+- أزرار التشغيل/الإيقاف في صفحة واتساب تُظهر عدد الدورات والرسائل المعالَجة وآخر خطأ.
+- يُغلق تلقائيًا عند إيقاف التطبيق (`services.relayPoller.close()`)، ويُرفض التشغيل إن كان الجسر غير مهيأ (baseUrl/keyId/secret).
 
 ## 8. ملاحظات
 

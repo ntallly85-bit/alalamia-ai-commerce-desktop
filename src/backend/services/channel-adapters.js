@@ -118,16 +118,21 @@ class WhatsAppAdapter {
   }
 
   accounts() {
+    // فحص التهيئة يحتاج التوكن داخليًا؛ لا يُعاد في الاستجابة.
+    const secrets = new Map(this.channels.listChannels({ includeSecrets: true }).map((channel) => [channel.id, channel]));
     return this.channels.listChannels()
       .filter((channel) => channel.type === 'whatsapp_cloud')
-      .map((channel) => ({
-        id: channel.id,
-        name: channel.name,
-        phoneNumberId: channel.config?.phoneNumberId || null,
-        configured: Boolean(channel.config?.phoneNumberId && channel.config?.accessToken),
-        allowFreeText: channel.config?.allowFreeText === true,
-        status: channel.status
-      }));
+      .map((channel) => {
+        const internal = secrets.get(channel.id);
+        return {
+          id: channel.id,
+          name: channel.name,
+          phoneNumberId: channel.config?.phoneNumberId || null,
+          configured: Boolean(channel.config?.phoneNumberId && internal?.config?.accessToken),
+          allowFreeText: channel.config?.allowFreeText === true,
+          status: channel.status
+        };
+      });
   }
 
   status(accountId = null) {

@@ -1,5 +1,7 @@
 'use strict';
 
+const { createRelayPoller } = require('./services/relay-poller');
+
 const http = require('http');
 const dgram = require('dgram');
 const os = require('os');
@@ -242,6 +244,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/meta\/ads\/campaigns$/, PERMISSIONS.SETTINGS_VIEW, ({ query }) => services.metaAds.campaigns({ limit: query.limit }));
   // عملاء Meta Lead Ads المقروءون من قاعدة المنصة (يستقبلهم ويب هوك على السيرفر).
   route('GET', /^\/api\/meta\/leads$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.metaLeads.list({ status: query.status, limit: query.limit }));
+  route('POST', /^\/api\/meta\/leads\/(\d+)\/status$/, PERMISSIONS.CUSTOMERS_EDIT, ({ params, body }) => services.metaLeads.mark({ id: Number(params[0]), status: body.status }));
 
   route('GET', /^\/api\/marketing\/platform\/status$/, PERMISSIONS.STORE_VIEW, () => services.store.marketingPlatformStatus());
   route('GET', /^\/api\/marketing\/platform\/([a-z_]+)$/, PERMISSIONS.STORE_VIEW, ({ params, query }) => {
@@ -411,23 +414,33 @@ function createApiServer({ config, db, services, logs, events }) {
 
   // جسر واتساب (relay): Meta يرسل للسيرفر، والديسكتوب يسحب الحدث ويعالجه ثم يؤكده.
   route('GET', /^\/api\/whatsapp\/relay\/status$/, PERMISSIONS.CHANNELS_VIEW, () => services.whatsappRelay.status());
-  route('POST', /^\/api\/whatsapp\/relay\/poll$/, PERMISSIONS.CHANNELS_MANAGE, () => services.whatsappRelay.pollOnce({
-    onEvent: async (event) => {
-      const payload = JSON.parse(event.body || '{}');
-      const phoneNumberId = payload?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
-      const channel = services.channels.listChannels({ includeSecrets: true })
-        .find((item) => item.type === 'whatsapp_cloud' && item.config?.phoneNumberId === String(phoneNumberId));
-      if (!channel) throw notFound('القناة غير معروفة');
-      const messages = services.channels.parseWhatsAppWebhook(payload);
-      for (const message of messages) {
-        await services.channelManager.handleInbound({
-          channelId: channel.id, phone: message.from, name: message.name, text: message.text,
-          meta: { providerMessageId: message.providerMessageId, source: 'whatsapp_relay' }
-        });
-      }
-      return { messages: messages.length };
+  const handleRelayEvent = async (event) => {
+    const payload = JSON.parse(event.body || '{}');
+    const phoneNumberId = payload?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
+    const channel = services.channels.listChannels({ includeSecrets: true })
+      .find((item) => item.type === 'whatsapp_cloud' && item.config?.phoneNumberId === String(phoneNumberId));
+    if (!channel) throw notFound('القناة غير معروفة');
+    const messages = services.channels.parseWhatsAppWebhook(payload);
+    for (const message of messages) {
+      await services.channelManager.handleInbound({
+        channelId: channel.id, phone: message.from, name: message.name, text: message.text,
+        meta: { providerMessageId: message.providerMessageId, source: 'whatsapp_relay' }
+      });
     }
-  }));
+    return { messages: messages.length };
+  };
+  route('POST', /^\/api\/whatsapp\/relay\/poll$/, PERMISSIONS.CHANNELS_MANAGE, () => services.whatsappRelay.pollOnce({ onEvent: handleRelayEvent }));
+
+  // سحب دوري تلقائي لرسائل واتساب الواردة (تشغيل/إيقاف من الواجهة).
+  const relayPoller = createRelayPoller({
+    relay: services.whatsappRelay,
+    pollOnce: () => services.whatsappRelay.pollOnce({ onEvent: handleRelayEvent }),
+    logs
+  });
+  services.relayPoller = relayPoller;
+  route('GET', /^\/api\/whatsapp\/relay\/poller$/, PERMISSIONS.CHANNELS_VIEW, () => relayPoller.status());
+  route('POST', /^\/api\/whatsapp\/relay\/poller\/start$/, PERMISSIONS.CHANNELS_MANAGE, () => relayPoller.start());
+  route('POST', /^\/api\/whatsapp\/relay\/poller\/stop$/, PERMISSIONS.CHANNELS_MANAGE, () => relayPoller.stop());
   route('DELETE', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteChannel(Number(params[0])); return { ok: true }; });
   route('POST', /^\/api\/channels\/(\d+)\/test$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => services.channels.testChannel(Number(params[0])));
   // قوالب واتساب المعتمدة من ميتا: قراءة وإرسال قالب فقط.

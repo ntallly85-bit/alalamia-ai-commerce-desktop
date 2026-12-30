@@ -323,7 +323,7 @@ function createMemoryRepository() {
   };
 }
 
-function createOrderDraftsService({ db, store, logs, config, repository } = {}) {
+function createOrderDraftsService({ db, store, logs, config, repository, conversionsApi } = {}) {
   const repo = repository || createSqlRepository(db);
   const maxOpenPerPhone = Number(config?.orders?.maxOpenDraftsPerPhone) > 0 ? Number(config.orders.maxOpenDraftsPerPhone) : 3;
 
@@ -462,6 +462,17 @@ function createOrderDraftsService({ db, store, logs, config, repository } = {}) 
     if (draft.status !== 'pending_approval') throw invalid('NOT_CONFIRMED', 'لا يمكن اعتماد مسودة لم يؤكدها العميل بعد');
     const updated = repo.update(draft.id, { status: 'approved', approvedBy: employee?.id ?? null, approvedAt: nowIso(), updatedAt: nowIso() });
     recordInsight('draft_approved', { conversationId: draft.conversationId, draftId: draft.id, meta: { employeeId: employee?.id ?? null } });
+    // إرسال حدث الشراء إلى ميتا لا يوقف الاعتماد إن فشل.
+    if (conversionsApi) {
+      Promise.resolve()
+        .then(() => conversionsApi.sendEvent({
+          eventName: 'Purchase',
+          eventId: `draft-${draft.id}`,
+          userData: { phone: draft.phone, externalId: `draft-${draft.id}` },
+          customData: { value: Number(draft.total) || 0, currency: draft.currency || 'SAR', content_type: 'product' }
+        }))
+        .catch((error) => logs?.warn?.('order-drafts', 'تعذر إرسال حدث الشراء إلى ميتا', { draftId: draft.id, error: error.message }));
+    }
     return updated;
   }
 

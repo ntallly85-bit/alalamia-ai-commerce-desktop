@@ -124,7 +124,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const metaLeads = createMetaLeadsService({ bridge });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const storeOrders = createStoreOrdersService({ db, store, logs });
-  const orderDrafts = createOrderDraftsService({ db, store, logs, config });
+  const orderDrafts = createOrderDraftsService({ db, store, logs, config, conversionsApi });
   const whatsappRelay = createRelayClient({ getConfig: () => config.whatsappRelay || {}, logs });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
   const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
@@ -317,6 +317,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
       const closing = services.mcp?.close?.();
       if (closing && typeof closing.catch === 'function') closing.catch(() => {});
     } catch { /* MCP shutdown must not block the rest of the stop path */ }
+    services.relayPoller?.close();
     background.stop();
     api.close();
     db.close();

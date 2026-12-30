@@ -1202,8 +1202,10 @@ async function renderWhatsapp() {
     <div class="table-wrap"><table><thead><tr><th>القناة</th><th>الرقم</th><th>التسمية</th><th>الحالة</th></tr></thead><tbody>
     ${whatsapp.flatMap((c) => c.accounts.map((a) => `<tr><td>${esc(c.name)}</td><td dir="ltr">${esc(a.phone)}</td><td>${esc(a.label || '—')}</td><td><span class="badge ${esc(a.status)}">${channelStatus(a.status)}</span></td></tr>`)).join('') || '<tr><td colspan="4" class="empty">لا حسابات مرتبطة</td></tr>'}
     </tbody></table></div></div>
-    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>جسر واتساب (Relay)</h3><button class="btn" id="relay-poll">سحب رسالة الآن</button></div>
-    <div id="relay-status" class="note">جارٍ فحص الإعداد…</div></div>`;
+    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>جسر واتساب (Relay)</h3><button class="btn" id="relay-poll">سحب رسالة الآن</button>
+      <button class="btn" id="relay-poller-toggle">تشغيل السحب التلقائي</button></div>
+    <div id="relay-status" class="note">جارٍ فحص الإعداد…</div>
+    <div id="relay-poller" class="note"></div></div>`;
   $('#open-whatsapp-web').onclick = openWhatsappWebManually;
   loadRelayStatus();
   $('#relay-poll').onclick = async () => {
@@ -1216,6 +1218,35 @@ async function renderWhatsapp() {
     btn.disabled = false;
     loadRelayStatus();
   };
+  $('#relay-poller-toggle').onclick = async () => {
+    const btn = $('#relay-poller-toggle');
+    btn.disabled = true;
+    try {
+      const current = await api('/api/whatsapp/relay/poller');
+      const result = current.running
+        ? await api('/api/whatsapp/relay/poller/stop', { method: 'POST' })
+        : await api('/api/whatsapp/relay/poller/start', { method: 'POST' });
+      toast(result.running ? 'تم تشغيل السحب التلقائي' : 'تم إيقاف السحب التلقائي', 'ok');
+    } catch (error) { toast(error.message, 'error'); }
+    btn.disabled = false;
+    loadRelayPoller();
+  };
+  loadRelayPoller();
+}
+
+async function loadRelayPoller() {
+  const box = $('#relay-poller');
+  const button = $('#relay-poller-toggle');
+  if (!box || !button) return;
+  try {
+    const status = await api('/api/whatsapp/relay/poller');
+    button.textContent = status.running ? 'إيقاف السحب التلقائي' : 'تشغيل السحب التلقائي';
+    box.innerHTML = status.running
+      ? `السحب التلقائي يعمل كل ${Math.round(status.intervalMs / 1000)} ثانية — دورات: ${status.runs}، رسائل: ${status.processed}${status.lastError ? ` — آخر خطأ: ${esc(status.lastError)}` : ''}`
+      : 'السحب التلقائي متوقف.';
+  } catch (error) {
+    box.textContent = error.message;
+  }
 }
 
 async function loadRelayStatus() {
@@ -4710,14 +4741,25 @@ async function renderMetaLeads() {
       <div class="card stat"><div><div class="num">${data?.total ?? 0}</div><div class="lbl">المعروض</div></div></div>
       ${counts.map((row) => `<div class="card stat"><div><div class="num">${Number(row.n || 0)}</div><div class="lbl">${esc(row.status)}</div></div></div>`).join('')}
     </div>
-    <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>الاسم</th><th>الهاتف</th><th>البريد</th><th>النموذج</th><th>الحالة</th><th>ملاحظة</th><th>الوقت</th></tr></thead><tbody>
-    ${items.map((lead) => `<tr><td>${esc(lead.fullName || '—')}</td><td dir="ltr">${esc(lead.phone || '—')}</td><td dir="ltr">${esc(lead.email || '—')}</td><td dir="ltr">${esc(lead.formId || '—')}</td><td><span class="badge ${lead.status === 'ready' ? 'active' : 'inactive'}">${esc(lead.status)}</span></td><td>${esc(lead.error || '—')}</td><td>${fmt(lead.createdAt)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا عملاء بعد</td></tr>'}
+    <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>الاسم</th><th>الهاتف</th><th>البريد</th><th>النموذج</th><th>الحالة</th><th>ملاحظة</th><th>الوقت</th><th></th></tr></thead><tbody>
+    ${items.map((lead) => `<tr><td>${esc(lead.fullName || '—')}</td><td dir="ltr">${esc(lead.phone || '—')}</td><td dir="ltr">${esc(lead.email || '—')}</td><td dir="ltr">${esc(lead.formId || '—')}</td><td><span class="badge ${['ready', 'contacted', 'converted'].includes(lead.status) ? 'active' : 'inactive'}">${esc(lead.status)}</span></td><td>${esc(lead.error || '—')}</td><td>${fmt(lead.createdAt)}</td>
+      <td class="actions"><button class="btn sm" data-lead-mark="${lead.id}" data-lead-status="contacted">تواصلت</button><button class="btn sm" data-lead-mark="${lead.id}" data-lead-status="converted">تم التحويل</button><button class="btn sm" data-lead-mark="${lead.id}" data-lead-status="ignored">تجاهل</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا عملاء بعد</td></tr>'}
     </tbody></table></div>
     <div class="note" style="margin-top:12px">للتشغيل: املأ <span dir="ltr">~/domains/alalamia.shop/alalamia-leadads-config.php</span> (verify_token، app_secret، page_access_token بصلاحية leads_retrieval)، ثم اضبط في ميتا Webhooks على نفس الرابط مع حدث <b>leadgen</b> للصفحة.</div>
   </div>`;
 
   $('#leads-status').onchange = (event) => { S.leadsStatus = event.target.value; renderMetaLeads(); };
   $('#leads-refresh').onclick = renderMetaLeads;
+  $$('[data-lead-mark]').forEach((button) => {
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const result = await api(`/api/meta/leads/${button.dataset.leadMark}/status`, { method: 'POST', body: { status: button.dataset.leadStatus } });
+        toast(result.tableReady ? `تم تحديث الحالة إلى ${button.dataset.leadStatus}` : 'الجدول لم يُنشأ بعد؛ لا سجل لتحديثه', result.tableReady ? 'ok' : 'error');
+        renderMetaLeads();
+      } catch (error) { toast(error.message, 'error'); button.disabled = false; }
+    };
+  });
 }
 
 const RENDERERS = {

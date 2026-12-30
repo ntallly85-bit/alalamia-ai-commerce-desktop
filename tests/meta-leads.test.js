@@ -60,3 +60,26 @@ test('أخطاء الجسر تُمرَّر للمتصل', async () => {
   const leads = createMetaLeadsService({ bridge });
   await assert.rejects(() => leads.list({}), /تعذر الوصول إلى الجسر/);
 });
+
+test('تحديث حالة المتابعة يمرر المعرّف الرقمي والحالة المسموحة', async () => {
+  const { leads, calls } = service({ id: 12, status: 'converted', updated: 1, table_ready: true });
+  const result = await leads.mark({ id: '12', status: 'converted' });
+  assert.deepStrictEqual(calls[0], { action: 'meta.leads.mark', payload: { id: 12, status: 'converted' } });
+  assert.strictEqual(result.updated, 1);
+  assert.strictEqual(result.tableReady, true);
+});
+
+test('تحديث الحالة يرفض معرّفًا غير صالح أو حالة غير مسموحة قبل الجسر', async () => {
+  const { leads, calls } = service({ updated: 0 });
+  await assert.rejects(() => leads.mark({ id: 0, status: 'contacted' }), /معرّف العميل المحتمل مطلوب/);
+  await assert.rejects(() => leads.mark({ id: 5, status: 'hacked' }), /حالة غير مسموحة/);
+  await assert.rejects(() => leads.mark({ id: 'abc', status: 'new' }), /معرّف العميل المحتمل مطلوب/);
+  assert.strictEqual(calls.length, 0);
+});
+
+test('غياب الجدول عند التحديث يُعلن أن الجدول غير جاهز', async () => {
+  const { leads } = service({ id: 3, status: 'contacted', updated: 0, table_ready: false });
+  const result = await leads.mark({ id: 3, status: 'contacted' });
+  assert.strictEqual(result.updated, 0);
+  assert.strictEqual(result.tableReady, false);
+});

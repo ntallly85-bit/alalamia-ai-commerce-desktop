@@ -1,5 +1,9 @@
 'use strict';
 
+const { badRequest } = require('../../shared/errors');
+
+const LEAD_STATUSES = ['new', 'contacted', 'converted', 'ignored'];
+
 // عملاء Meta Lead Ads: يصلون إلى ويب هوك leadads-webhook.php ثم تُقرأ من قاعدة المنصة.
 function createMetaLeadsService({ bridge }) {
   function mapLead(row) {
@@ -33,7 +37,22 @@ function createMetaLeadsService({ bridge }) {
     };
   }
 
-  return { list };
+  // تحديث حالة المتابعة (تواصل/تحويل/تجاهل) في قاعدة المنصة.
+  async function mark({ id, status } = {}) {
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId) || numericId <= 0) throw badRequest('معرّف العميل المحتمل مطلوب');
+    const next = String(status || '').trim();
+    if (!LEAD_STATUSES.includes(next)) throw badRequest('حالة غير مسموحة');
+    const result = await bridge.request('meta.leads.mark', { id: numericId, status: next });
+    return {
+      id: numericId,
+      status: next,
+      updated: Number(result.data?.updated) || 0,
+      tableReady: result.data?.table_ready !== false
+    };
+  }
+
+  return { list, mark };
 }
 
 module.exports = { createMetaLeadsService };
