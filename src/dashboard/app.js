@@ -157,6 +157,7 @@ const TITLES = {
   campaigns: ['الحملات', 'الرسائل الجماعية تتطلب موافقة صريحة'],
   marketing: ['التسويق الموحد', 'جمهور واحد، رسائل، قنوات، مهام وموافقات من محرك التنفيذ المركزي'],
   'marketing-platform': ['قاعدة منصة التسويق', 'جداول التسويق في قاعدة MySQL المستقلة (قراءة فقط)'],
+  'meta-capi': ['تكامل ميتا CAPI', 'إرسال أحداث المتجر إلى Meta Conversions API لتحسين الإعلانات'],
   'command-center': ['مركز قيادة الذكاء الاصطناعي', 'أرسل أوامر عربية، راجع الخطة، ووافق على العمليات الحساسة'],
   ai: ['إعدادات الذكاء الاصطناعي', 'مزودات النماذج المحلية والتحقق منها'],
   mcp: ['MCP والأدوات', 'حالة طبقة MCP والأدوات القراءة فقط المسجلة في النظام'],
@@ -4520,6 +4521,99 @@ async function renderMarketingPlatform() {
   $('#platform-refresh').onclick = renderMarketingPlatform;
 }
 
+async function renderMetaCapi() {
+  let settings = null;
+  let events = [];
+  let failure = null;
+  try {
+    const [settingsData, eventsData] = await Promise.all([
+      api('/api/meta/capi/settings'),
+      api('/api/meta/capi/events?limit=30')
+    ]);
+    settings = settingsData;
+    events = Array.isArray(eventsData.items) ? eventsData.items : [];
+  } catch (error) { failure = error.message; }
+
+  const badge = settings?.enabled ? 'active' : 'inactive';
+  $('#content').innerHTML = `<div class="card"><h3>Meta Conversions API</h3>
+    <div class="note">تُرسل الأحداث من السيرفر المحلي مباشرة إلى ميتا مع تجزئة البريد والهاتف (SHA-256)، ولا يُرسل أي توكن إلى الواجهة. ${settings?.configured ? 'الإعداد مكتمل.' : 'الإعداد غير مكتمل.'}</div>
+    ${failure ? `<div class="note">⚠ ${esc(failure)}</div>` : ''}
+    <div class="form-grid" style="margin-top:12px">
+      <label class="field"><span><input type="checkbox" id="capi-enabled" style="width:auto" ${settings?.enabled ? 'checked' : ''}> مفعّل</span></label>
+      <label class="field">Pixel / Dataset ID<input id="capi-pixel" dir="ltr" value="${esc(settings?.pixelId || '')}" placeholder="1234567890"></label>
+      <label class="field">Access Token<input id="capi-token" type="password" dir="ltr" autocomplete="new-password" value="" placeholder="${settings?.hasAccessToken ? 'محفوظ — اتركه فارغًا للإبقاء' : 'من Events Manager ← Settings'}"></label>
+      <label class="field">Test Event Code<input id="capi-test" dir="ltr" value="${esc(settings?.testEventCode || '')}" placeholder="TEST12345 (اختياري)"></label>
+      <label class="field">إصدار Graph API<select id="capi-version">${['v20.0', 'v21.0', 'v22.0', 'v23.0'].map((v) => `<option value="${v}" ${(settings?.graphVersion || 'v20.0') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    </div>
+    <button class="btn primary" id="capi-save" style="margin-top:10px">حفظ الإعداد</button>
+    <span class="badge ${badge}" style="margin-inline-start:8px">${settings?.enabled ? 'مفعّل' : 'غير مفعّل'}</span>
+  </div>
+
+  <div class="card" style="margin-top:14px"><h3>إرسال حدث تجريبي</h3>
+    <div class="note">للاختبار استخدم Test Event Code حتى لا تختلط الأحداث الحقيقية. لا تُعد الإرسال عند نتيجة غير مؤكدة.</div>
+    <div class="form-grid" style="margin-top:10px">
+      <label class="field">الحدث<select id="capi-event">${['Purchase', 'AddToCart', 'ViewContent', 'InitiateCheckout', 'Lead', 'CompleteRegistration'].map((name) => `<option>${name}</option>`).join('')}</select></label>
+      <label class="field">القيمة<input id="capi-value" dir="ltr" placeholder="15000"></label>
+      <label class="field">العملة<input id="capi-currency" dir="ltr" value="YER"></label>
+      <label class="field">البريد<input id="capi-email" dir="ltr" placeholder="customer@example.com"></label>
+      <label class="field">الهاتف<input id="capi-phone" dir="ltr" placeholder="9677xxxxxxxx"></label>
+      <label class="field">معرّف خارجي<input id="capi-external" dir="ltr" placeholder="order-1024"></label>
+    </div>
+    <button class="btn primary" id="capi-send" style="margin-top:10px">إرسال إلى ميتا</button>
+  </div>
+
+  <div class="card" style="margin-top:14px"><h3>سجل الأحداث</h3>
+    <div class="table-wrap"><table><thead><tr><th>الحدث</th><th>الحالة</th><th>القيمة</th><th>الخطأ</th><th>الوقت</th></tr></thead><tbody>
+    ${events.map((event) => `<tr><td dir="ltr">${esc(event.eventName)}</td><td><span class="badge ${event.status === 'sent' ? 'active' : event.status === 'failed' ? 'error' : 'inactive'}">${esc(event.status)}</span></td><td>${event.value ? `${money(event.value)} ${esc(event.currency || '')}` : '—'}</td><td>${esc(event.error || '—')}</td><td>${fmt(event.createdAt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا أحداث بعد</td></tr>'}
+    </tbody></table></div></div>`;
+
+  $('#capi-save').onclick = async () => {
+    const btn = $('#capi-save');
+    btn.disabled = true;
+    try {
+      await api('/api/meta/capi/settings', {
+        method: 'POST',
+        body: {
+          enabled: $('#capi-enabled').checked,
+          pixelId: $('#capi-pixel').value.trim(),
+          accessToken: $('#capi-token').value.trim(),
+          testEventCode: $('#capi-test').value.trim(),
+          graphVersion: $('#capi-version').value
+        }
+      });
+      toast('تم حفظ إعداد Conversions API', 'ok');
+      renderMetaCapi();
+    } catch (error) { toast(error.message, 'error'); btn.disabled = false; }
+  };
+
+  $('#capi-send').onclick = async () => {
+    const btn = $('#capi-send');
+    const value = Number($('#capi-value').value);
+    const customData = {};
+    if (Number.isFinite(value) && value > 0) {
+      customData.value = value;
+      customData.currency = $('#capi-currency').value.trim() || 'YER';
+    }
+    btn.disabled = true;
+    try {
+      const result = await api('/api/meta/capi/events', {
+        method: 'POST',
+        body: {
+          eventName: $('#capi-event').value,
+          userData: {
+            email: $('#capi-email').value.trim(),
+            phone: $('#capi-phone').value.trim(),
+            externalId: $('#capi-external').value.trim()
+          },
+          customData
+        }
+      });
+      toast(result.duplicate ? 'هذا الحدث أُرسل سابقًا ولم يُعد إرساله' : `تم الإرسال — استُقبل ${result.eventsReceived ?? 0} حدثًا`, 'ok');
+      renderMetaCapi();
+    } catch (error) { toast(error.message, 'error'); btn.disabled = false; }
+  };
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   conversations: renderConversations,
@@ -4538,6 +4632,7 @@ const RENDERERS = {
   campaigns: renderCampaigns,
   marketing: renderMarketing,
   'marketing-platform': renderMarketingPlatform,
+  'meta-capi': renderMetaCapi,
   'command-center': renderCommandCenter,
   ai: renderAI,
   mcp: renderMcp,

@@ -1086,6 +1086,30 @@ const MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_bot_insights_type ON bot_insights_events(type, created_at DESC);
   ` }
+  ,{ version: 32, name: 'meta-conversions-api', sql: `
+    CREATE TABLE IF NOT EXISTS meta_capi_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      pixel_id TEXT,
+      access_token TEXT,
+      test_event_code TEXT,
+      graph_version TEXT NOT NULL DEFAULT 'v20.0',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS meta_capi_events (
+      id INTEGER PRIMARY KEY,
+      event_id TEXT NOT NULL,
+      event_name TEXT NOT NULL,
+      status TEXT NOT NULL,
+      value REAL,
+      currency TEXT,
+      response_json TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_meta_capi_events_status ON meta_capi_events(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_meta_capi_events_event ON meta_capi_events(event_id, status);
+  ` }
 ];
 
 class Database {

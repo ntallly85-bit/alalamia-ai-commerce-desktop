@@ -227,6 +227,12 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/bot\/insights$/, PERMISSIONS.AI_VIEW, ({ query }) => services.orderDrafts.insights({ days: query.days }));
 
   // قاعدة منصة التسويق المستقلة (قراءة فقط).
+  // تكامل ميتا Conversions API (أحداث المتجر لتحسين الإعلانات).
+  route('GET', /^\/api\/meta\/capi\/settings$/, PERMISSIONS.SETTINGS_VIEW, () => services.conversionsApi.getSettings());
+  route('POST', /^\/api\/meta\/capi\/settings$/, PERMISSIONS.SETTINGS_MANAGE, ({ body }) => services.conversionsApi.saveSettings(body));
+  route('POST', /^\/api\/meta\/capi\/events$/, PERMISSIONS.SETTINGS_MANAGE, ({ body }) => services.conversionsApi.sendEvent(body));
+  route('GET', /^\/api\/meta\/capi\/events$/, PERMISSIONS.SETTINGS_VIEW, ({ query }) => services.conversionsApi.listEvents({ limit: query.limit }));
+
   route('GET', /^\/api\/marketing\/platform\/status$/, PERMISSIONS.STORE_VIEW, () => services.store.marketingPlatformStatus());
   route('GET', /^\/api\/marketing\/platform\/([a-z_]+)$/, PERMISSIONS.STORE_VIEW, ({ params, query }) => {
     return services.store.marketingPlatformList(params[0], { status: query.status, limit: query.limit });

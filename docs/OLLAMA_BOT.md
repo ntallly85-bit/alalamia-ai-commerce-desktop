@@ -167,6 +167,18 @@ npm test
 - المسارات: `GET /api/channels/:id/templates` و`POST /api/channels/:id/templates/send` بصلاحية `channels.manage`.
 - الحدود: القوالب التسويقية تخضع لسياسة ميتا وموافقة العميل (opt‑in)، وجودة الرقم تحدد سرعة الإرسال؛ لا يرسل التطبيق حملة نصية حرة على واتساب.
 
+## 10. Conversions API — أحداث المتجر إلى ميتا
+
+- الصفحة: **تكامل ميتا CAPI** في لوحة التحكم (صلاحية `settings.view`).
+- الإعداد: Pixel / Dataset ID + Access Token (يُشفّر بـAES-256-GCM ولا يعود للواجهة) + Test Event Code اختياري + إصدار Graph.
+- الإرسال: `POST /api/meta/capi/events` بجسم `{ eventName, userData:{email,phone,externalId,clientIp}, customData:{value,currency}, eventId }`.
+  - البريد والهاتف والمعرّف الخارجي تُجزّأ SHA-256 قبل الإرسال (شرط ميتا)، والرقم يُطبّع دوليًا بلا `+` أو `00`.
+  - يلزم معرّف مستخدم واحد على الأقل؛ ويُرفض أي حدث بدون تفعيل أو باسم غير صالح.
+  - `event_id` يمنع التكرار: نفس المعرّف المُرسل سابقًا لا يُرسل مرة أخرى.
+- السجل: كل محاولة تُكتب في `meta_capi_events` (sent / failed / unknown) وتظهر في الصفحة، والنتيجة غير المؤكدة لا تُعاد تلقائيًا.
+- للإنتاج: أنشئ System User Token دائمًا، وابدأ بـTest Event Code حتى تتحقق من وصول الأحداث في Events Manager ← Test Events.
+- ترحيل قاعدة البيانات 32 يضيف `meta_capi_settings` و`meta_capi_events`.
+
 ## 8. ملاحظات
 
 - لا يحتاج البوت اتصالًا بالإنترنت إلا للمتجر وواتساب؛ النموذج يعمل محليًا.
