@@ -1110,6 +1110,16 @@ const MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_meta_capi_events_status ON meta_capi_events(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_meta_capi_events_event ON meta_capi_events(event_id, status);
   ` }
+  ,{ version: 33, name: 'meta-ads-readonly', sql: `
+    CREATE TABLE IF NOT EXISTS meta_ads_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      ad_account_id TEXT,
+      access_token TEXT,
+      graph_version TEXT NOT NULL DEFAULT 'v20.0',
+      updated_at TEXT NOT NULL
+    );
+  ` }
 ];
 
 class Database {

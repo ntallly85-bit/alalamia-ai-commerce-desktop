@@ -158,6 +158,7 @@ const TITLES = {
   marketing: ['التسويق الموحد', 'جمهور واحد، رسائل، قنوات، مهام وموافقات من محرك التنفيذ المركزي'],
   'marketing-platform': ['قاعدة منصة التسويق', 'جداول التسويق في قاعدة MySQL المستقلة (قراءة فقط)'],
   'meta-capi': ['تكامل ميتا CAPI', 'إرسال أحداث المتجر إلى Meta Conversions API لتحسين الإعلانات'],
+  'meta-ads': ['إعلانات ميتا', 'قراءة أداء الحساب الإعلاني والحملات من Meta Ads (بلا كتابة)'],
   'command-center': ['مركز قيادة الذكاء الاصطناعي', 'أرسل أوامر عربية، راجع الخطة، ووافق على العمليات الحساسة'],
   ai: ['إعدادات الذكاء الاصطناعي', 'مزودات النماذج المحلية والتحقق منها'],
   mcp: ['MCP والأدوات', 'حالة طبقة MCP والأدوات القراءة فقط المسجلة في النظام'],
@@ -4614,6 +4615,80 @@ async function renderMetaCapi() {
   };
 }
 
+async function renderMetaAds() {
+  let settings = null;
+  let insights = null;
+  let campaigns = [];
+  let failure = null;
+  const today = new Date();
+  const iso = (date) => date.toISOString().slice(0, 10);
+  const since = S.adsSince || iso(new Date(today.getTime() - 6 * 86400000));
+  const until = S.adsUntil || iso(today);
+  try {
+    settings = await api('/api/meta/ads/settings');
+    if (settings.configured && settings.enabled) {
+      const [insightData, campaignData] = await Promise.all([
+        api(`/api/meta/ads/insights?since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}&level=campaign`),
+        api('/api/meta/ads/campaigns?limit=50')
+      ]);
+      insights = insightData;
+      campaigns = Array.isArray(campaignData.items) ? campaignData.items : [];
+    }
+  } catch (error) { failure = error.message; }
+
+  const totals = insights?.totals || {};
+  $('#content').innerHTML = `<div class="card"><h3>Meta Ads — قراءة فقط</h3>
+    <div class="note">تُقرأ الأرقام من Graph API مباشرة؛ لا يُنشئ التطبيق حملات ولا يعدّلها ولا يغيّر الميزانيات. التوكن يُحفظ مشفّرًا ولا يعود للواجهة.</div>
+    ${failure ? `<div class="note">⚠ ${esc(failure)}</div>` : ''}
+    <div class="form-grid" style="margin-top:12px">
+      <label class="field"><span><input type="checkbox" id="ads-enabled" style="width:auto" ${settings?.enabled ? 'checked' : ''}> مفعّل</span></label>
+      <label class="field">معرّف الحساب الإعلاني<input id="ads-account" dir="ltr" value="${esc(settings?.adAccountId || '')}" placeholder="act_1234567890"></label>
+      <label class="field">Access Token<input id="ads-token" type="password" dir="ltr" autocomplete="new-password" value="" placeholder="${settings?.hasAccessToken ? 'محفوظ — اتركه فارغًا للإبقاء' : 'System User Token بصلاحية ads_read'}"></label>
+      <label class="field">إصدار Graph API<select id="ads-version">${['v20.0', 'v21.0', 'v22.0', 'v23.0'].map((v) => `<option value="${v}" ${(settings?.graphVersion || 'v20.0') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    </div>
+    <button class="btn" id="ads-save" style="margin-top:10px">حفظ الإعداد</button>
+  </div>
+
+  <div class="card" style="margin-top:14px"><div class="toolbar"><h3>ملخص الأداء</h3>
+    <input type="date" id="ads-since" value="${esc(since)}"> <input type="date" id="ads-until" value="${esc(until)}">
+    <button class="btn" id="ads-refresh">تحديث</button></div>
+    <div class="stats-grid" style="margin-top:12px">
+      ${[['الإنفاق', money(totals.spend || 0)], ['الظهور', money(totals.impressions || 0)], ['النقرات', money(totals.clicks || 0)], ['الشراء', money(totals.purchases || 0)]].map(([label, value]) => `<div class="card stat"><div><div class="num">${value}</div><div class="lbl">${label}</div></div></div>`).join('')}
+    </div>
+    <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>الحملة</th><th>الإنفاق</th><th>الظهور</th><th>النقرات</th><th>CTR</th><th>CPC</th><th>الشراء</th></tr></thead><tbody>
+    ${(insights?.items || []).map((row) => `<tr><td>${esc(row.campaignName || row.campaignId || '—')}</td><td>${money(row.spend)}</td><td>${money(row.impressions)}</td><td>${money(row.clicks)}</td><td>${row.ctr.toFixed(2)}%</td><td>${money(row.cpc)}</td><td>${money(row.purchases)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا بيانات أداء للفترة المحددة</td></tr>'}
+    </tbody></table></div>
+  </div>
+
+  <div class="card" style="margin-top:14px"><h3>الحملات</h3>
+    <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>الحالة</th><th>الهدف</th><th>الميزانية اليومية</th><th>الإنشاء</th></tr></thead><tbody>
+    ${campaigns.map((row) => `<tr><td>${esc(row.name)}</td><td><span class="badge ${row.status === 'ACTIVE' ? 'active' : 'inactive'}">${esc(row.status)}</span></td><td dir="ltr">${esc(row.objective || '—')}</td><td>${row.dailyBudget === null ? '—' : money(row.dailyBudget)}</td><td>${fmt(row.createdAt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا حملات مقروءة</td></tr>'}
+    </tbody></table></div></div>`;
+
+  $('#ads-save').onclick = async () => {
+    const btn = $('#ads-save');
+    btn.disabled = true;
+    try {
+      await api('/api/meta/ads/settings', {
+        method: 'POST',
+        body: {
+          enabled: $('#ads-enabled').checked,
+          adAccountId: $('#ads-account').value.trim(),
+          accessToken: $('#ads-token').value.trim(),
+          graphVersion: $('#ads-version').value
+        }
+      });
+      toast('تم حفظ إعداد إعلانات ميتا', 'ok');
+      renderMetaAds();
+    } catch (error) { toast(error.message, 'error'); btn.disabled = false; }
+  };
+  $('#ads-refresh').onclick = () => {
+    S.adsSince = $('#ads-since').value;
+    S.adsUntil = $('#ads-until').value;
+    renderMetaAds();
+  };
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   conversations: renderConversations,
@@ -4633,6 +4708,7 @@ const RENDERERS = {
   marketing: renderMarketing,
   'marketing-platform': renderMarketingPlatform,
   'meta-capi': renderMetaCapi,
+  'meta-ads': renderMetaAds,
   'command-center': renderCommandCenter,
   ai: renderAI,
   mcp: renderMcp,
