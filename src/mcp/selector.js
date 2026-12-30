@@ -79,6 +79,7 @@ const KEYWORD_HINTS = [
   { words: ['منتج', 'منتجات', 'مخزون', 'نفاد', 'كميه', 'product', 'stock'], match: ['products', 'low_stock'] },
   { words: ['عميل', 'عملاء', 'زبون', 'شريحه', 'جمهور', 'customer', 'crm', 'segment', 'audience'], match: ['crm', 'customers', 'audience'] },
   { words: ['حمله', 'حملات', 'تسويق', 'قالب', 'قوالب', 'مناسبه', 'تذكير', 'campaign', 'marketing', 'template', 'reminder', 'event'], match: ['marketing'] },
+  { words: ['واتساب', 'ميتا', 'whatsapp', 'meta'], match: ['whatsapp', 'meta'] },
   { words: ['جهاز', 'اجهزه', 'هاتف', 'اندرويد', 'android', 'device', 'phone'], match: ['device', 'android'] },
   { words: ['مهمه', 'مهام', 'فشل', 'task', 'tasks', 'failed'], match: ['tasks'] },
   { words: ['صحه', 'حاله', 'نظام', 'سجل', 'تدقيق', 'تقرير', 'health', 'audit', 'report', 'mcp'], match: ['health', 'audit', 'mcp', 'report'] }

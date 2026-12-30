@@ -2,8 +2,7 @@
 
 const { now } = require('../../backend/db');
 const { AppError, ERROR_CODES } = require('../../shared/errors');
-
-const GRAPH_VERSION = 'v20.0';
+const { GRAPH_VERSION } = require('./constants');
 
 function createWhatsAppSender({ db, compliance, logs, fetchImpl = global.fetch }) {
   function recordEvent({ providerMessageId, conversationId = null, phone, eventType, templateName = null, payload = {} }) {

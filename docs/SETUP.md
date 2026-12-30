@@ -75,7 +75,7 @@ ollama serve
 ### 5. القنوات
 
 - **يدوي:** جاهز فورًا لاختبار المحادثات.
-- **WhatsApp Cloud:** أدخل Phone Number ID، WABA ID، Token، App Secret، Verify Token. عنوان Webhook:
+- **WhatsApp Cloud:** أدخل Phone Number ID، WABA ID، Access Token، App Secret، Verify Token. يستخدم MCP بيانات WABA لقراءة القوالب وحالة الرقم فقط؛ لا يرسل رسائل. عنوان Webhook:
   `https://<نطاقك>/webhooks/whatsapp` — يتطلب وصولًا عامًا للتطبيق، وهو غير مفعّل افتراضيًا.
 
 ### 6. الموظفون

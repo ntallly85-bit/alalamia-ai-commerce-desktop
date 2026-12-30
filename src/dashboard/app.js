@@ -1224,6 +1224,7 @@ function channelModal(channel) {
     <h4 style="margin-top:16px">WhatsApp Cloud (إن اختير)</h4>
     <div class="form-grid">
       <label class="field">Phone Number ID<input name="phoneNumberId" value="${esc(cfg.phoneNumberId || '')}"></label>
+      <label class="field">WhatsApp Business Account ID (WABA ID)<input name="businessAccountId" value="${esc(cfg.businessAccountId || '')}"></label>
       <label class="field">Access Token<input name="accessToken" type="password" value="${esc(cfg.accessToken || '')}"></label>
       <label class="field">Verify Token<input name="verifyToken" value="${esc(cfg.verifyToken || '')}"></label>
       <label class="field">App Secret<input name="appSecret" type="password" value="${esc(cfg.appSecret || '')}"></label>
@@ -1235,7 +1236,7 @@ function channelModal(channel) {
       <label class="field">رقم جهاز Android (اختياري)<input name="smsDeviceId" type="number" min="1" value="${esc(cfg.deviceId || '')}" placeholder="اتركه فارغًا للتوزيع التلقائي"></label>
       <label class="field">مهلة انتظار نتيجة الهاتف (ثانية)<input name="smsWaitSeconds" type="number" min="3" max="60" value="${esc(cfg.waitSeconds || 5)}"></label>
     </div>`, async (data) => {
-    const config = data.type === 'sms' ? { deviceId: Number(data.smsDeviceId) || null, waitSeconds: Math.min(60, Math.max(3, Number(data.smsWaitSeconds) || 5)) } : { phoneNumberId: data.phoneNumberId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '', allowFreeText: data.allowFreeText === 'on' };
+    const config = data.type === 'sms' ? { deviceId: Number(data.smsDeviceId) || null, waitSeconds: Math.min(60, Math.max(3, Number(data.smsWaitSeconds) || 5)) } : { phoneNumberId: data.phoneNumberId || '', businessAccountId: data.businessAccountId || '', accessToken: data.accessToken || '', verifyToken: data.verifyToken || '', appSecret: data.appSecret || '', allowFreeText: data.allowFreeText === 'on' };
     const payload = { name: data.name, type: data.type, status: data.status, config };
     if (channel) await api(`/api/channels/${channel.id}`, { method: 'PATCH', body: payload });
     else await api('/api/channels', { method: 'POST', body: payload });

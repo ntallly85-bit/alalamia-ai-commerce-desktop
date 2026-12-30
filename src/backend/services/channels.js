@@ -5,6 +5,7 @@ const { now } = require('../db');
 const security = require('../security');
 const { badRequest, notFound, AppError, ERROR_CODES } = require('../../shared/errors');
 const { CHANNEL_TYPES } = require('../../shared/constants');
+const { GRAPH_VERSION } = require('../../channels/whatsapp/constants');
 
 const CHANNEL_SECRET_FIELDS = ['accessToken', 'appSecret', 'verifyToken'];
 const ENC_PREFIX = 'enc:';
@@ -75,7 +76,7 @@ function migrateChannelSecrets(db, key) {
   return { scanned: rows.length, migrated };
 }
 
-function createChannelsService({ db, key, logs, events }) {
+function createChannelsService({ db, key, logs, events, fetchImpl = global.fetch }) {
   function listChannels() {
     const channels = db.all('SELECT * FROM channels ORDER BY id ASC').map((row) => ({
       id: row.id,
@@ -176,6 +177,122 @@ function createChannelsService({ db, key, logs, events }) {
     db.run('DELETE FROM whatsapp_accounts WHERE id = ?', [id]);
   }
 
+  function requireWhatsAppCloudChannel(id) {
+    const channel = getChannel(id);
+    if (!channel) throw notFound('القناة غير موجودة');
+    if (channel.type !== 'whatsapp_cloud') throw badRequest('القناة ليست WhatsApp Cloud');
+    return channel;
+  }
+
+  function requireGraphConfig(channel, { requireBusinessAccount = false } = {}) {
+    const cfg = channel.config || {};
+    if (!cfg.phoneNumberId || !cfg.accessToken || (requireBusinessAccount && !cfg.businessAccountId)) {
+      throw new AppError(ERROR_CODES.BRIDGE_CONFIG, requireBusinessAccount
+        ? 'أدخل Phone Number ID وWABA ID وAccess Token لقناة WhatsApp Cloud'
+        : 'بيانات WhatsApp Cloud غير مكتملة', 503);
+    }
+    return cfg;
+  }
+
+  async function getWhatsAppCloudStatus(id) {
+    const channel = requireWhatsAppCloudChannel(id);
+    const cfg = requireGraphConfig(channel);
+    const fields = 'id,verified_name,display_phone_number,quality_rating,platform_type,code_verification_status';
+    const url = `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(cfg.phoneNumberId)}?fields=${fields}`;
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        headers: { Authorization: `Bearer ${cfg.accessToken}` },
+        signal: AbortSignal.timeout(10000)
+      });
+    } catch (error) {
+      logs?.warn?.('channels', 'تعذر الاتصال ببيانات رقم WhatsApp في Meta', { channelId: channel.id, error: error.message });
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'تعذر الاتصال بـ Meta Graph API', 502);
+    }
+    let data;
+    try { data = await response.json(); } catch {
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'استجابة Meta Graph API غير صالحة', 502);
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'استجابة Meta Graph API غير صالحة', 502);
+    }
+    if (!response.ok) {
+      logs?.warn?.('channels', 'رفض Meta Graph API قراءة حالة رقم WhatsApp', { channelId: channel.id, status: response.status, providerCode: data.error?.code || null });
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, `رفض Meta Graph API قراءة حالة WhatsApp (HTTP ${response.status})`, 502);
+    }
+    if (String(data.id || '') !== String(cfg.phoneNumberId)) {
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'لم تؤكد Meta هوية رقم WhatsApp المطلوب', 502);
+    }
+    return {
+      channelId: channel.id,
+      channelName: channel.name,
+      channelStatus: channel.status,
+      connected: true,
+      phoneNumberId: cfg.phoneNumberId,
+      verifiedName: data.verified_name || null,
+      displayPhoneNumber: data.display_phone_number || null,
+      qualityRating: data.quality_rating || null,
+      platformType: data.platform_type || null,
+      codeVerificationStatus: data.code_verification_status || null,
+      source: 'Meta Graph API'
+    };
+  }
+
+  async function listWhatsAppTemplates(id, { limit = 20, after = null } = {}) {
+    const channel = requireWhatsAppCloudChannel(id);
+    const cfg = requireGraphConfig(channel, { requireBusinessAccount: true });
+    if (!/^\d{1,40}$/.test(String(cfg.businessAccountId))) throw badRequest('WABA ID غير صالح');
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+    const cursor = after == null ? '' : String(after).trim();
+    if (cursor.length > 256) throw badRequest('مؤشر صفحات قوالب Meta أطول من المسموح');
+
+    const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(cfg.businessAccountId)}/message_templates`);
+    url.searchParams.set('fields', 'id,name,status,category,language');
+    url.searchParams.set('limit', String(safeLimit));
+    if (cursor) url.searchParams.set('after', cursor);
+
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        headers: { Authorization: `Bearer ${cfg.accessToken}` },
+        signal: AbortSignal.timeout(10000)
+      });
+    } catch (error) {
+      logs?.warn?.('channels', 'تعذر قراءة قوالب WhatsApp من Meta', { channelId: channel.id, error: error.message });
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'تعذر الاتصال بـ Meta Graph API', 502);
+    }
+    let data;
+    try { data = await response.json(); } catch {
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'استجابة Meta Graph API غير صالحة', 502);
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'استجابة Meta Graph API غير صالحة', 502);
+    }
+    if (!response.ok) {
+      logs?.warn?.('channels', 'رفض Meta Graph API قراءة قوالب WhatsApp', { channelId: channel.id, status: response.status, providerCode: data.error?.code || null });
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, `رفض Meta Graph API قراءة قوالب WhatsApp (HTTP ${response.status})`, 502);
+    }
+    if (!Array.isArray(data.data)) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'استجابة قوالب Meta Graph API غير مكتملة', 502);
+    const items = (Array.isArray(data.data) ? data.data : []).map((item) => ({
+      id: item.id || null,
+      name: item.name || null,
+      status: item.status || null,
+      category: item.category || null,
+      language: item.language || null
+    }));
+    return {
+      channelId: channel.id,
+      businessAccountId: cfg.businessAccountId,
+      total: items.length,
+      items,
+      paging: {
+        after: typeof data.paging?.cursors?.after === 'string' ? data.paging.cursors.after : null,
+        hasMore: Boolean(data.paging?.next)
+      },
+      source: 'Meta Graph API'
+    };
+  }
+
   async function testChannel(id) {
     const channel = getChannel(id);
     if (!channel) throw notFound('القناة غير موجودة');
@@ -186,14 +303,8 @@ function createChannelsService({ db, key, logs, events }) {
         return { ok: false, message: 'بيانات WhatsApp Cloud غير مكتملة (phoneNumberId / accessToken / verifyToken)' };
       }
       try {
-        const res = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(cfg.phoneNumberId)}?fields=verified_name,display_phone_number`, {
-          headers: { Authorization: `Bearer ${cfg.accessToken}` },
-          signal: AbortSignal.timeout(10000)
-        });
-        const data = await res.json().catch(() => ({}));
-        return res.ok
-          ? { ok: true, message: `متصل: ${data.verified_name || data.display_phone_number || 'رقم WhatsApp'}` }
-          : { ok: false, message: data?.error?.message || `فشل الاتصال (${res.status})` };
+        const status = await getWhatsAppCloudStatus(id);
+        return { ok: true, message: `متصل: ${status.verifiedName || status.displayPhoneNumber || 'رقم WhatsApp'}` };
       } catch (error) {
         return { ok: false, message: `تعذر الاتصال: ${error.message}` };
       }
@@ -228,7 +339,7 @@ function createChannelsService({ db, key, logs, events }) {
     if (!cfg.phoneNumberId || !cfg.accessToken) {
       throw new AppError(ERROR_CODES.BRIDGE_CONFIG, 'بيانات WhatsApp Cloud غير مكتملة', 503);
     }
-    const res = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
+    const res = await fetchImpl(`https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.accessToken}` },
       body: JSON.stringify({
@@ -281,6 +392,7 @@ function createChannelsService({ db, key, logs, events }) {
   return {
     listChannels, getChannel, createChannel, updateChannel, deleteChannel,
     addAccount, updateAccount, deleteAccount, testChannel, sendText,
+    getWhatsAppCloudStatus, listWhatsAppTemplates,
     verifyWebhookSignature, parseWhatsAppWebhook
   };
 }

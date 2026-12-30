@@ -559,6 +559,77 @@ const CAPABILITIES = [
     }
   },
   {
+    id: 'meta.whatsapp.phone_status',
+    scope: 'desktop',
+    name: 'حالة رقم WhatsApp في Meta',
+    description: 'قراءة بيانات رقم WhatsApp وجودة الحساب من Meta Graph API؛ لا ترسل رسائل ولا تعرض الرموز السرية.',
+    risk: 'low',
+    approval: false,
+    inputs: { channelId: { type: 'integer', required: true, min: 1 } },
+    plan: ['التحقق من قناة WhatsApp Cloud المحددة', 'قراءة بيانات الرقم من Meta Graph API', 'إرجاع الحالة دون كشف Access Token'],
+    verify: (result) => Boolean(result && result.connected === true && Number.isInteger(result.channelId)),
+    async execute({ params, services }) {
+      if (!services.channels?.getWhatsAppCloudStatus) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'تكامل Meta غير مهيأ في هذا التشغيل', 503);
+      return services.channels.getWhatsAppCloudStatus(params.channelId);
+    }
+  },
+  {
+    id: 'meta.whatsapp.templates.list',
+    scope: 'desktop',
+    name: 'قوالب WhatsApp المعتمدة في Meta',
+    description: 'قراءة أسماء القوالب وحالاتها من WABA المحدد دون إنشاء قوالب أو إرسال رسائل.',
+    risk: 'low',
+    approval: false,
+    inputs: {
+      channelId: { type: 'integer', required: true, min: 1 },
+      limit: { type: 'integer', min: 1, max: 100, default: 20 },
+      after: { type: 'string', max: 256 }
+    },
+    plan: ['التحقق من قناة WhatsApp Cloud وWABA ID', 'قراءة صفحة قوالب من Meta Graph API', 'إرجاع بيانات وصفية ومؤشر الصفحة دون أسرار'],
+    verify: (result) => Boolean(result && Array.isArray(result.items) && result.paging),
+    async execute({ params, services }) {
+      if (!services.channels?.listWhatsAppTemplates) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'تكامل قوالب Meta غير مهيأ في هذا التشغيل', 503);
+      return services.channels.listWhatsAppTemplates(params.channelId, { limit: params.limit, after: params.after });
+    }
+  },
+  {
+    id: 'meta.whatsapp.local_event_summary',
+    scope: 'desktop',
+    name: 'ملخص أحداث WhatsApp المحلية',
+    description: 'تجميع حالات الإرسال وأحداث Webhook المحفوظة محليًا؛ لا يمثل سجلًا كاملًا أو تأكيد تسليم من Meta.',
+    risk: 'low',
+    approval: false,
+    inputs: { days: { type: 'integer', min: 1, max: 30, default: 7 } },
+    plan: ['قراءة أنواع أحداث WhatsApp المحلية في الفترة المحددة', 'تجميع العدادات دون أرقام هواتف أو محتوى', 'توضيح أن الملخص محلي وليس تأكيد تسليم'],
+    verify: (result) => Boolean(result && Array.isArray(result.events) && Number.isInteger(result.total)),
+    async execute({ params, services }) {
+      const since = new Date(Date.now() - params.days * 86400000).toISOString();
+      const events = services.db.all(
+        `SELECT event_type AS eventType, COUNT(*) AS count
+         FROM whatsapp_message_events WHERE created_at >= ?
+         GROUP BY event_type ORDER BY event_type ASC`,
+        [since]
+      );
+      const knownEvents = new Set(['sent', 'delivered', 'read', 'failed', 'received', 'cart_button_clicked']);
+      const eventCounts = new Map();
+      for (const item of events) {
+        const eventType = knownEvents.has(item.eventType) || /^blocked_[a-z_]{1,60}$/.test(item.eventType)
+          ? item.eventType
+          : 'other';
+        eventCounts.set(eventType, (eventCounts.get(eventType) || 0) + Number(item.count || 0));
+      }
+      const summary = [...eventCounts].map(([eventType, count]) => ({ eventType, count }));
+      return {
+        days: params.days,
+        since,
+        total: summary.reduce((sum, item) => sum + item.count, 0),
+        events: summary,
+        source: 'سجل WhatsApp المحلي',
+        deliveryConfirmed: false
+      };
+    }
+  },
+  {
     id: 'marketing.segments.list',
     scope: 'desktop',
     name: 'شرائح الجمهور',

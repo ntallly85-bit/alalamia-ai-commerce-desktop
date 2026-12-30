@@ -60,6 +60,17 @@ test('selector chooses a registered product tool and extracts Arabic arguments',
   assert.deepEqual(decision.arguments, { query: 'عسل', limit: 5 });
 });
 
+test('selector recognizes a read-only Meta WhatsApp templates request', async () => {
+  const selector = selectorFor(scripted([{
+    tool: 'meta_whatsapp_templates_list',
+    arguments: { channelId: '2', limit: 10 }
+  }]));
+  const decision = await selector.select('اعرض قوالب واتساب من ميتا');
+  assert.equal(decision.status, 'ready');
+  assert.equal(decision.tool, 'meta_whatsapp_templates_list');
+  assert.deepEqual(decision.arguments, { channelId: 2, limit: 10 });
+});
+
 test('selector refuses a tool that is not registered', async () => {
   const selector = selectorFor(scripted([{ tool: 'store_products_delete', arguments: {} }]));
   const decision = await selector.select('تخلّص من كل شيء في الكتالوج');
