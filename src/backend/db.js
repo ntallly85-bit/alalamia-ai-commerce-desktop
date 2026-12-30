@@ -1144,6 +1144,69 @@ const MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_store_customers_phone ON store_customers(phone);
     CREATE INDEX IF NOT EXISTS idx_store_customers_spent ON store_customers(total_spent DESC);
   ` }
+  ,{ version: 35, name: 'android-data-dedupe', sql: `
+    UPDATE android_notifications
+    SET notification_timestamp = substr(source_id, -13)
+    WHERE (notification_timestamp IS NULL OR trim(notification_timestamp) = '')
+      AND source_id GLOB '*[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]';
+    DELETE FROM android_notifications
+    WHERE id NOT IN (
+      SELECT MIN(id) FROM android_notifications
+      GROUP BY device_id,
+        lower(trim(COALESCE(package_name, ''))),
+        lower(trim(COALESCE(source, ''))),
+        lower(trim(COALESCE(sender, ''))),
+        lower(trim(COALESCE(title, ''))),
+        lower(trim(COALESCE(text, ''))),
+        lower(trim(COALESCE(group_key, ''))),
+        CASE WHEN notification_timestamp IS NOT NULL
+          AND trim(notification_timestamp) <> ''
+          AND trim(notification_timestamp) NOT GLOB '*[^0-9]*'
+        THEN CAST(CAST(notification_timestamp AS INTEGER) / 600000 AS TEXT)
+        ELSE 'na' END
+    );
+    UPDATE android_notifications
+    SET notification_timestamp = created_at
+    WHERE notification_timestamp IS NULL OR trim(notification_timestamp) = '';
+    UPDATE android_notifications
+    SET fingerprint =
+      lower(trim(COALESCE(package_name, ''))) || '|' ||
+      lower(trim(COALESCE(source, ''))) || '|' ||
+      lower(trim(COALESCE(sender, ''))) || '|' ||
+      lower(trim(COALESCE(title, ''))) || '|' ||
+      lower(trim(COALESCE(text, ''))) || '|' ||
+      lower(trim(COALESCE(group_key, ''))) || '|' ||
+      CASE WHEN notification_timestamp IS NOT NULL
+        AND trim(notification_timestamp) <> ''
+        AND trim(notification_timestamp) NOT GLOB '*[^0-9]*'
+      THEN CAST(CAST(notification_timestamp AS INTEGER) / 600000 AS TEXT)
+      ELSE 'na' END;
+    DELETE FROM android_contacts
+    WHERE id NOT IN (
+      SELECT MIN(id) FROM android_contacts
+      GROUP BY device_id,
+        lower(trim(COALESCE(display_name, ''))),
+        COALESCE(NULLIF(trim(normalized_phone), ''), NULLIF(trim(phone_number), ''), '')
+    );
+    DELETE FROM android_messages
+    WHERE id NOT IN (
+      SELECT MIN(id) FROM android_messages
+      GROUP BY device_id,
+        lower(trim(COALESCE(address, ''))),
+        lower(trim(COALESCE(body, ''))),
+        COALESCE(message_timestamp, ''),
+        COALESCE(message_type, '')
+    );
+    DELETE FROM android_calls
+    WHERE id NOT IN (
+      SELECT MIN(id) FROM android_calls
+      GROUP BY device_id,
+        lower(trim(COALESCE(phone_number, ''))),
+        COALESCE(call_timestamp, ''),
+        COALESCE(call_type, ''),
+        COALESCE(duration_seconds, '')
+    );
+  ` }
 ];
 
 class Database {

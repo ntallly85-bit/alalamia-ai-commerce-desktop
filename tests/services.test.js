@@ -188,6 +188,84 @@ test('WhatsApp notification contract accepts both packages, rejects other apps a
   db.close();
 });
 
+test('Android notifications dedupe by content when arrival and source ids change', async () => {
+  const { db, logs, events } = await setup();
+  const androidData = createAndroidDataService({ db, logs, events });
+  const devices = createDeviceService({ db, logs, events, autoApprove: true });
+  const registered = devices.register({ deviceUuid: 'android-dedupe-001', deviceName: 'هاتف التكرار' });
+  const session = { deviceId: registered.device.id };
+  const base = {
+    packageName: 'com.whatsapp', source: 'whatsapp', sender: 'عميل', title: 'عميل', text: 'رسالة مكررة',
+    groupKey: 'g1', isMessage: true, previewAvailable: true
+  };
+  const first = androidData.ingest(session, { whatsappNotifications: [{ ...base, notificationId: 'n1', fingerprint: 'f1', arrivalTime: 1700000000000 }] });
+  assert.equal(first.whatsappNotifications, 1);
+  const sameBucket = androidData.ingest(session, { whatsappNotifications: [{ ...base, notificationId: 'n2', fingerprint: 'f2', arrivalTime: 1700000060000 }] });
+  assert.equal(sameBucket.whatsappNotifications, 0);
+  assert.equal(sameBucket.duplicates, 1);
+  const later = androidData.ingest(session, { whatsappNotifications: [{ ...base, notificationId: 'n3', fingerprint: 'f3', arrivalTime: 1700000700000 }] });
+  assert.equal(later.whatsappNotifications, 1);
+  const rows = androidData.list('whatsappNotifications').items;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((row) => row.timestamp).sort(), ['1700000060000', '1700000700000']);
+  db.close();
+});
+
+test('migration 35 removes duplicate Android notifications and recovers arrival time', async () => {
+  const { db } = await setup();
+  const createdAt = '2026-12-30T19:00:00.000Z';
+  db.run(
+    'INSERT INTO android_devices (device_uuid, device_name, platform, status, approval_status, registered_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    ['android-dedupe-migration', 'هاتف الترحيل', 'android', 'active', 'approved', createdAt, createdAt, createdAt]
+  );
+  const deviceId = db.get('SELECT id FROM android_devices WHERE device_uuid = ?', ['android-dedupe-migration']).id;
+  const insert = (sourceId, text, fingerprint) => db.run(
+    `INSERT INTO android_notifications
+      (device_id, source_id, package_name, source, sender, title, text, group_key, notification_timestamp, created_at, updated_at, fingerprint)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [deviceId, sourceId, 'com.whatsapp', 'whatsapp', 'عميل', 'عميل', text, 'g1', null, createdAt, createdAt, fingerprint]
+  );
+  insert('com.whatsapp:1:tag:1700000000000', 'نص مكرر', 'fp-1');
+  insert('com.whatsapp:1:tag:1700000060000', 'نص مكرر', 'fp-2');
+  insert('com.whatsapp:1:tag:1700000700000', 'نص مكرر', 'fp-3');
+  insert('manual-1', 'نص يدوي', 'fp-4');
+  for (const sourceId of ['contact-1', 'contact-2']) {
+    db.run(
+      'INSERT INTO android_contacts (device_id, source_id, display_name, phone_number, normalized_phone, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
+      [deviceId, sourceId, 'اسم', '0500000000', '0500000000', createdAt, createdAt]
+    );
+  }
+  for (const sourceId of ['message-1', 'message-2']) {
+    db.run(
+      'INSERT INTO android_messages (device_id, source_id, address, body, message_type, message_timestamp, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+      [deviceId, sourceId, '+966500000000', 'نص', '1', '1700000000000', createdAt, createdAt]
+    );
+  }
+  for (const sourceId of ['call-1', 'call-2']) {
+    db.run(
+      'INSERT INTO android_calls (device_id, source_id, phone_number, call_type, duration_seconds, call_timestamp, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+      [deviceId, sourceId, '+966500000000', '1', '10', '1700000000000', createdAt, createdAt]
+    );
+  }
+  db.run('DELETE FROM schema_migrations WHERE version = 35');
+  db.applyMigrations();
+  const rows = db.all('SELECT * FROM android_notifications ORDER BY id');
+  assert.equal(rows.length, 3);
+  const repeated = rows.filter((row) => row.text === 'نص مكرر');
+  assert.deepEqual(repeated.map((row) => row.notification_timestamp).sort(), ['1700000000000', '1700000700000']);
+  assert.deepEqual(repeated.map((row) => row.fingerprint).sort(), [
+    'com.whatsapp|whatsapp|عميل|عميل|نص مكرر|g1|2833333',
+    'com.whatsapp|whatsapp|عميل|عميل|نص مكرر|g1|2833334'
+  ]);
+  const manual = rows.find((row) => row.text === 'نص يدوي');
+  assert.equal(manual.notification_timestamp, createdAt);
+  assert.equal(manual.fingerprint, 'com.whatsapp|whatsapp|عميل|عميل|نص يدوي|g1|na');
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM android_contacts').n, 1);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM android_messages').n, 1);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM android_calls').n, 1);
+  db.close();
+});
+
 test('Android device authentication is isolated, short-lived and rotates credentials', async () => {
   const { db, logs, events } = await setup();
   const deviceAuth = createDeviceAuthService({ db, config, logs, events });

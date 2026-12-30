@@ -136,7 +136,13 @@ const safeHttpUrl = (value) => {
   const text = String(value ?? '').trim();
   return /^https?:\/\//i.test(text) ? text : null;
 };
-const fmt = (value) => value ? new Date(value).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+const fmt = (value) => {
+  if (!value) return '—';
+  const raw = String(value).trim();
+  const numeric = /^\d{10,13}$/.test(raw) ? Number(raw) : null;
+  const date = new Date(numeric === null ? value : (numeric < 1e12 ? numeric * 1000 : numeric));
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+};
 const money = (value) => Number(value || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
 
 const TITLES = {

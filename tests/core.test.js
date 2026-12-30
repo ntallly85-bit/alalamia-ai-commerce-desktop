@@ -62,7 +62,7 @@ test('database flushes a mutation at the end of the event loop', async () => {
 test('database applies numbered migrations once', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alalamia-migrations-'));
   const db = await new Database(dir).init();
-  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 34);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 35);
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 1').name, 'baseline-and-message-meta-index');
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 2').name, 'employee-totp-fields');
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 3').name, 'android-device-management');
@@ -94,10 +94,11 @@ test('database applies numbered migrations once', async () => {
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 30').name, 'local-store-orders-inbox');
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 31').name, 'assistant-order-drafts-and-bot-insights');
   assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 34').name, 'store-customers-cache');
+  assert.equal(db.get('SELECT name FROM schema_migrations WHERE version = 35').name, 'android-data-dedupe');
   assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='store_orders'"));
   db.close();
   const db2 = await new Database(dir).init();
-  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 34);
+  assert.equal(db2.get('SELECT COUNT(*) AS n FROM schema_migrations').n, 35);
   db2.close();
 });
 

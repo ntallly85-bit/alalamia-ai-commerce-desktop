@@ -7,7 +7,7 @@ const KINDS = Object.freeze({
   contacts: { table: 'android_contacts', id: 'contactId', columns: ['display_name', 'phone_number', 'normalized_phone', 'contact_updated_at'] },
   messages: { table: 'android_messages', id: 'messageId', columns: ['thread_id', 'address', 'person_name', 'body', 'message_type', 'message_timestamp', 'read_state'] },
   calls: { table: 'android_calls', id: 'callId', columns: ['phone_number', 'person_name', 'call_type', 'duration_seconds', 'call_timestamp'] },
-  notifications: { table: 'android_notifications', id: 'notificationId', columns: ['package_name', 'app_name', 'title', 'text', 'notification_timestamp'] },
+  notifications: { table: 'android_notifications', id: 'notificationId', columns: ['package_name', 'app_name', 'title', 'text', 'notification_timestamp', 'group_key', 'fingerprint'] },
   whatsappNotifications: { table: 'android_notifications', id: 'notificationId', columns: ['package_name', 'source', 'sender', 'title', 'text', 'notification_timestamp', 'group_key', 'is_message', 'preview_available', 'fingerprint'], whatsappOnly: true }
 });
 
@@ -36,17 +36,34 @@ function createAndroidDataService({ db, logs, events }) {
     const timestamp = now();
 
     for (const [kind, spec] of Object.entries(KINDS)) {
+      const isNotification = spec.table === 'android_notifications';
       for (const item of listInput(payload[kind], kind)) {
         const sourceId = clean(item?.[spec.id], 180)?.trim();
         if (!sourceId) throw badRequest(`معرّف مصدر مطلوب في ${kind}`);
         if (spec.whatsappOnly && !['com.whatsapp', 'com.whatsapp.w4b'].includes(String(item?.packageName || item?.package_name || ''))) {
           throw badRequest('إشعار WhatsApp يجب أن يأتي من حزمة WhatsApp المسموح بها');
         }
-        const values = spec.columns.map((column) => {
-          const value = item?.[camel(column)] ?? item?.[column];
-          return ['is_message', 'preview_available'].includes(column) ? (value ? 1 : 0) : clean(value);
-        });
-        const exists = db.get(`SELECT id FROM ${spec.table} WHERE device_id = ? AND source_id = ?`, [current.id, sourceId]);
+        const record = {};
+        for (const column of spec.columns) {
+          let value = item?.[camel(column)] ?? item?.[column];
+          if (column === 'notification_timestamp') value = value ?? item?.arrivalTime ?? item?.arrival_time ?? null;
+          record[column] = ['is_message', 'preview_available'].includes(column) ? (value ? 1 : 0) : clean(value);
+        }
+        if (isNotification) {
+          record.fingerprint = notificationFingerprint({
+            packageName: record.package_name,
+            source: record.source,
+            sender: record.sender,
+            title: record.title,
+            text: record.text,
+            groupKey: record.group_key,
+            timestamp: record.notification_timestamp
+          });
+        }
+        const values = spec.columns.map((column) => record[column]);
+        const exists = isNotification
+          ? db.get(`SELECT id FROM ${spec.table} WHERE device_id = ? AND (fingerprint = ? OR source_id = ?)`, [current.id, record.fingerprint, sourceId])
+          : db.get(`SELECT id FROM ${spec.table} WHERE device_id = ? AND source_id = ?`, [current.id, sourceId]);
         if (exists) {
           const assignments = spec.columns.map((column) => `${column} = ?`).join(', ');
           db.run(`UPDATE ${spec.table} SET ${assignments}, updated_at = ? WHERE id = ?`, [...values, timestamp, exists.id]);
@@ -104,6 +121,24 @@ function createAndroidDataService({ db, logs, events }) {
 
 function camel(value) {
   return String(value).replace(/_([a-z])/g, (_, char) => char.toUpperCase());
+}
+
+function epochMs(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && numeric > 0) return numeric < 1e12 ? numeric * 1000 : numeric;
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+// Android re-posts the same notification with a new arrival time, so arrival is
+// excluded from identity. A 10-minute bucket keeps genuinely repeated messages.
+function notificationFingerprint({ packageName, source, sender, title, text, groupKey, timestamp }) {
+  const content = [packageName, source, sender, title, text, groupKey]
+    .map((value) => String(value ?? '').trim().toLowerCase())
+    .join('|');
+  const ms = epochMs(timestamp);
+  return `${content}|${ms === null ? 'na' : Math.floor(ms / 600000)}`;
 }
 
 module.exports = { createAndroidDataService };
