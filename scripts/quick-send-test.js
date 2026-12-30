@@ -6,7 +6,7 @@ const DEFAULT_BASE = process.env.ALALAMIA_BASE_URL || 'http://127.0.0.1:4711';
 
 function parseArgs(argv) {
   const options = {
-    base: DEFAULT_BASE, channel: 'sms', device: null, phone: '', name: '', title: 'العالمية', whatsappTo: '', whatsappDevice: null, diagnose: false,
+    base: DEFAULT_BASE, channel: 'sms', device: null, phone: '', name: '', title: 'العالمية', whatsappTo: '', whatsappDevice: null, diagnose: false, enableFcmLive: false,
     message: 'رسالة اختبار من العالمية', mode: 'live', token: '', user: 'admin', password: '', timeoutSeconds: 90, json: false
   };
   for (const arg of argv) {
@@ -19,6 +19,7 @@ function parseArgs(argv) {
     else if (flag === '--whatsapp-to') options.whatsappTo = String(value || '').replace(/\D/g, '');
     else if (flag === '--whatsapp-device') options.whatsappDevice = Number(value);
     else if (flag === '--diagnose') options.diagnose = true;
+    else if (flag === '--enable-fcm-live') options.enableFcmLive = true;
     else if (flag === '--title') options.title = value || options.title;
     else if (flag === '--device') options.device = Number(value);
     else if (flag === '--phone') options.phone = String(value || '').replace(/\D/g, '');
@@ -52,6 +53,7 @@ function usage() {
   --whatsapp-to=<digits>   إرسال واتساب من الهاتف لنفس التشغيل (مثال: 777255617)
   --whatsapp-device=<id>   جهاز الأندرويد المستخدم لواتساب
   --diagnose           فحص جاهزية النسخة المشغّلة (لا يرسل شيئًا)
+  --enable-fcm-live    تفعيل إشعارات Firebase (live + allowLive) قبل الإرسال
   --message=<text>     نص الرسالة (افتراضي: رسالة اختبار من العالمية)
   --mode=live|dry_run  إرسال حقيقي أو تجربة بلا إرسال (افتراضي live)
   --base=<url>         عنوان الخادم المحلي (افتراضي http://127.0.0.1:4711)
@@ -151,6 +153,11 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
       : 'النسخة المشغّلة قديمة — أغلق التطبيق بالكامل وأعد تشغيله بعد git pull';
     log(JSON.stringify(report, null, 2));
     return report;
+  }
+
+  if (options.enableFcmLive) {
+    const updated = await request(base, '/api/notifications/fcm/settings', { method: 'PUT', token, body: { mode: 'live', allowLive: true } });
+    log(`فُعّلت إشعارات Firebase: ${updated.mode}${updated.liveActive ? ' (إرسال حقيقي)' : ''}`);
   }
 
   const primary = await findCustomer(options.phone || options.name);
