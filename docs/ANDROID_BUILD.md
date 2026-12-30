@@ -21,6 +21,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 ```
 
 - الناتج: `app/build/outputs/apk/debug/app-debug.apk` (≈871 KB، SHA-256 في سجل البناء).
+- داخل مستودع أندرويد يوجد الآن سكربت واحد: `scripts/build-apk.sh --base-url http://<LAN_IP>:4711 [--version-code N] [--version-name X.Y.Z] [--release]` يشغّل الاختبارات وlint والبناء ويطبع SHA-256، ويستدعيه الـworkflow نفسه، والتوثيق في `docs/BUILD_APK.md` هناك.
 - النتيجة: `BUILD SUCCESSFUL` في 1m32s، واختبارات الوحدة **51 ناجحة، 0 فاشلة**.
 - `127.0.0.1` غير صالح للهاتف؛ استخدم عنوان جهاز Windows على الشبكة، أو اتركه فارغًا ليعتمد التطبيق على الاكتشاف اليدوي/UDP.
 
