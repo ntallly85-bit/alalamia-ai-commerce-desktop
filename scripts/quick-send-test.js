@@ -6,7 +6,7 @@ const DEFAULT_BASE = process.env.ALALAMIA_BASE_URL || 'http://127.0.0.1:4711';
 
 function parseArgs(argv) {
   const options = {
-    base: DEFAULT_BASE, channel: 'sms', device: null, phone: '', name: '', title: 'العالمية', whatsappTo: '', whatsappDevice: null,
+    base: DEFAULT_BASE, channel: 'sms', device: null, phone: '', name: '', title: 'العالمية', whatsappTo: '', whatsappDevice: null, diagnose: false,
     message: 'رسالة اختبار من العالمية', mode: 'live', token: '', user: 'admin', password: '', timeoutSeconds: 90, json: false
   };
   for (const arg of argv) {
@@ -18,6 +18,7 @@ function parseArgs(argv) {
     else if (flag === '--name') options.name = value || '';
     else if (flag === '--whatsapp-to') options.whatsappTo = String(value || '').replace(/\D/g, '');
     else if (flag === '--whatsapp-device') options.whatsappDevice = Number(value);
+    else if (flag === '--diagnose') options.diagnose = true;
     else if (flag === '--title') options.title = value || options.title;
     else if (flag === '--device') options.device = Number(value);
     else if (flag === '--phone') options.phone = String(value || '').replace(/\D/g, '');
@@ -31,8 +32,8 @@ function parseArgs(argv) {
   }
   if (options.help) return options;
   if (!['sms', 'whatsapp_device', 'firebase'].includes(options.channel)) throw new Error('--channel يجب أن يكون sms أو whatsapp_device أو firebase');
-  if (!options.phone && !options.name) throw new Error('حدد المستلم بـ --phone أو --name');
-  if (options.channel !== 'firebase' && (!Number.isSafeInteger(options.device) || options.device <= 0)) throw new Error('--device مطلوب لقنوات الهاتف (مثال: --device=8)');
+  if (!options.diagnose && !options.phone && !options.name) throw new Error('حدد المستلم بـ --phone أو --name');
+  if (!options.diagnose && options.channel !== 'firebase' && (!Number.isSafeInteger(options.device) || options.device <= 0)) throw new Error('--device مطلوب لقنوات الهاتف (مثال: --device=8)');
   if (options.phone && !/^\d{7,15}$/.test(options.phone)) throw new Error('--phone بأرقام فقط (مثال: --phone=777255617)');
   if (options.whatsappTo && !/^\d{7,15}$/.test(options.whatsappTo)) throw new Error('--whatsapp-to بأرقام فقط');
   if (options.whatsappTo && (!Number.isSafeInteger(options.whatsappDevice) || options.whatsappDevice <= 0)) throw new Error('--whatsapp-device مطلوب مع --whatsapp-to');
@@ -50,6 +51,7 @@ function usage() {
   --title=<text>       عنوان الإشعار (قناة firebase فقط)
   --whatsapp-to=<digits>   إرسال واتساب من الهاتف لنفس التشغيل (مثال: 777255617)
   --whatsapp-device=<id>   جهاز الأندرويد المستخدم لواتساب
+  --diagnose           فحص جاهزية النسخة المشغّلة (لا يرسل شيئًا)
   --message=<text>     نص الرسالة (افتراضي: رسالة اختبار من العالمية)
   --mode=live|dry_run  إرسال حقيقي أو تجربة بلا إرسال (افتراضي live)
   --base=<url>         عنوان الخادم المحلي (افتراضي http://127.0.0.1:4711)
@@ -127,6 +129,28 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
     const result = await request(base, '/api/marketing/quick-send', { method: 'POST', token, body: { ...payload, confirm: true, approvalMode: 'direct' } });
     log(`  أُنشئت العملية #${result.send.id} بحالة ${result.send.status}`);
     return { preview, send: await follow(result.send.id) };
+  }
+
+  if (options.diagnose) {
+    // فحص النسخة المشغّلة: هل تعرف القناة الجديدة ومسار إعدادات FCM؟
+    const report = {};
+    try {
+      const channels = await request(base, '/api/marketing/channels', { token });
+      const codes = (channels.items || []).map((item) => item.code);
+      report.channels = codes;
+      report.whatsappDeviceChannel = codes.includes('whatsapp_device');
+      report.firebaseChannel = codes.includes('firebase');
+    } catch (error) { report.channelsError = error.message; }
+    try {
+      const settings = await request(base, '/api/notifications/fcm/settings', { token });
+      report.fcmSettings = settings;
+      report.fcmSettingsRoute = true;
+    } catch (error) { report.fcmSettingsRoute = false; report.fcmSettingsError = error.message; }
+    report.verdict = report.whatsappDeviceChannel && report.fcmSettingsRoute
+      ? 'النسخة المشغّلة محدّثة'
+      : 'النسخة المشغّلة قديمة — أغلق التطبيق بالكامل وأعد تشغيله بعد git pull';
+    log(JSON.stringify(report, null, 2));
+    return report;
   }
 
   const primary = await findCustomer(options.phone || options.name);
