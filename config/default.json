@@ -27,7 +27,10 @@
       "enabled": true,
       "mode": "auto-lan",
       "trustProxy": false,
-      "trustedProxies": ["127.0.0.1", "::1"],
+      "trustedProxies": [
+        "127.0.0.1",
+        "::1"
+      ],
       "maxDevicesPerIp": 5,
       "registrationsPerHourPerIp": 20,
       "accessTokenMinutes": 60,
@@ -42,7 +45,10 @@
     "keyId": "windows-1",
     "timeoutMs": 20000,
     "connectTimeoutMs": 8000,
-    "retry": { "attempts": 3, "baseDelayMs": 500 },
+    "retry": {
+      "attempts": 3,
+      "baseDelayMs": 500
+    },
     "healthIntervalSec": 120,
     "healthMaxBackoffSec": 600
   },
@@ -64,7 +70,10 @@
     "maxContextMessages": 24,
     "temperature": 0.3,
     "grounding": true,
-    "verifyPrices": true
+    "verifyPrices": true,
+    "replyMode": "auto",
+    "messageDebounceMs": 4000,
+    "messageDebounceMaxMs": 10000
   },
   "maintenance": {
     "backupIntervalHours": 24,

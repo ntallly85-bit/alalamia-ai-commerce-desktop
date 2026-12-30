@@ -198,7 +198,7 @@ class WhatsAppAdapter {
   // `body` is the message rendered for one recipient by quick send; template
   // messages do not carry it (variables are filled by the approved template).
   async sendOne({ phone, message, accountId, body = null, components = null }) {
-    const channel = this.channels.listChannels().find((item) => item.type === 'whatsapp_cloud' && (!accountId || Number(item.id) === Number(accountId)));
+    const channel = this.channels.listChannels({ includeSecrets: true }).find((item) => item.type === 'whatsapp_cloud' && (!accountId || Number(item.id) === Number(accountId)));
     if (!channel) throw Object.assign(badRequest('قناة WhatsApp Cloud غير مهيأة'), { retryable: false });
     if (!channel.config?.phoneNumberId || !channel.config?.accessToken) throw Object.assign(badRequest('بيانات WhatsApp Cloud غير مكتملة'), { retryable: false });
     const templateName = String(message?.templateName || '').trim();

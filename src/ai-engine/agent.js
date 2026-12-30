@@ -6,6 +6,7 @@ const { createOfflineEngine } = require('./offline');
 const { createGrounder, looksLikeToolCall, findInventedNumbers } = require('./grounding');
 const { createDialogueStore } = require('./dialogue');
 const { createCustomerDialogue } = require('./customer-dialogue');
+const { createKnowledgeLoader } = require('./knowledge-loader');
 
 const SYSTEM_PROMPT = `أنت مساعد مبيعات وخدمة عملاء لمتجر «العالمية» (alalamia.shop).
 تتكلم العربية الفصحى وتفهم اللهجات الخليجية والمصرية والشامية والأخطاء الإملائية.
@@ -63,8 +64,13 @@ function verifyReplyText({ text, userText = '', facts = '', verifyPrices = true 
   return { ok: true };
 }
 
-function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore }) {
+function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore, orderDrafts }) {
   const customerDialogue = createCustomerDialogue({ store, messaging, logs, dialogueStore: dialogueStore || createDialogueStore({ db }) });
+  // ملفات المعرفة تُقرأ عند كل بناء برومبت وتُكاش حتى يتغيّر الملف.
+  const knowledgeLoader = createKnowledgeLoader({
+    rootDir: config.ai?.knowledgeDir,
+    maxChars: config.ai?.knowledgeMaxChars
+  });
   const memory = new Map();
   const memoryTtlMs = 30 * 60 * 1000;
 
@@ -102,12 +108,14 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     const customerLine = conversation.customer?.name
       ? `\nاسم العميل: ${conversation.customer.name}.`
       : '\nاسم العميل غير معروف.';
+    const fileKnowledge = knowledgeLoader.load();
     return [
       SYSTEM_PROMPT,
       custom ? `\n=== تعليمات إضافية من إدارة المتجر (مكمّلة ولا تلغي القواعد الإلزامية) ===\n${custom}` : '',
       `\nإعدادات الشخصية: اللغة العربية، اللهجة ${persona.dialect || 'fusha'}، الأسلوب ${persona.tone || 'professional'}، مستوى التفصيل ${persona.verbosity || 'concise'}.\nقاعدة العملاء: ${persona.customerRules || 'لا تخترع الأسعار أو المخزون.'}`,
       agentInstruction ? `\nتعليمات وكيل خدمة العملاء:\n${agentInstruction}` : '',
       knowledgeLine,
+      fileKnowledge ? `\n${fileKnowledge}` : '',
       customerLine,
       `\n${ground.facts}`,
       `\n${FINAL_RULES}`
@@ -135,7 +143,7 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     if (messaging.isSimulatorConversation?.(conversation)) {
       return customerDialogue.reply(conversationId, userText, { preview });
     }
-    const baseExecutor = createToolExecutor({ store, messaging, conversationId, readOnly: preview });
+    const baseExecutor = createToolExecutor({ store, messaging, conversationId, readOnly: preview, orderDrafts });
     const executor = async (...args) => {
       if (trace) trace.toolCalls += 1;
       return baseExecutor(...args);

@@ -1044,6 +1044,48 @@ const MIGRATIONS = [
       updated_at TEXT
     );
   ` }
+  ,{ version: 31, name: 'assistant-order-drafts-and-bot-insights', sql: `
+    CREATE TABLE IF NOT EXISTS assistant_order_drafts (
+      id INTEGER PRIMARY KEY,
+      conversation_id INTEGER,
+      customer_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      city TEXT NOT NULL,
+      district TEXT,
+      address TEXT,
+      nearest_landmark TEXT,
+      notes TEXT,
+      items_json TEXT NOT NULL DEFAULT '[]',
+      subtotal REAL NOT NULL DEFAULT 0,
+      total REAL NOT NULL DEFAULT 0,
+      currency TEXT,
+      payment_method TEXT NOT NULL DEFAULT 'cod',
+      status TEXT NOT NULL DEFAULT 'draft',
+      checkout_link TEXT,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      summary_shown_at TEXT,
+      confirmed_at TEXT,
+      approved_by INTEGER,
+      approved_at TEXT,
+      cancelled_at TEXT,
+      cancel_reason TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_drafts_status ON assistant_order_drafts(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_order_drafts_phone ON assistant_order_drafts(phone, status);
+    CREATE TABLE IF NOT EXISTS bot_insights_events (
+      id INTEGER PRIMARY KEY,
+      type TEXT NOT NULL,
+      conversation_id INTEGER,
+      draft_id INTEGER,
+      product_id INTEGER,
+      query TEXT,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_insights_type ON bot_insights_events(type, created_at DESC);
+  ` }
 ];
 
 class Database {

@@ -184,7 +184,8 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/conversations$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ body }) => {
     return services.channelManager.handleInbound({
       channelId: body.channelId || null, phone: body.phone || `local-${Date.now()}`,
-      name: body.name || 'عميل محلي', text: body.text, autoReply: body.autoReply !== false
+      name: body.name || 'عميل محلي', text: body.text, autoReply: body.autoReply !== false,
+      debounce: false
     });
   });
   route('POST', /^\/api\/attachments\/validate$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ body }) => validateAttachment(body));
@@ -196,13 +197,34 @@ function createApiServer({ config, db, services, logs, events }) {
     const conversation = services.messaging.getConversation(Number(params[0]));
     return services.channelManager.handleInbound({
       channelId: conversation.channelId, phone: conversation.customerPhone,
-      name: conversation.customer?.name, text: body.text, autoReply: body.autoReply !== false
+      name: conversation.customer?.name, text: body.text, autoReply: body.autoReply !== false,
+      debounce: false
     });
   });
   route('POST', /^\/api\/conversations\/(\d+)\/assign$/, PERMISSIONS.CONVERSATIONS_ASSIGN, ({ params, body }) => services.messaging.assign(Number(params[0]), body.employeeId ? Number(body.employeeId) : null));
   route('POST', /^\/api\/conversations\/(\d+)\/status$/, PERMISSIONS.CONVERSATIONS_CLOSE, ({ params, body }) => services.messaging.setStatus(Number(params[0]), body.status));
   route('POST', /^\/api\/conversations\/(\d+)\/ai$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.messaging.setAiEnabled(Number(params[0]), !!body.enabled));
   route('POST', /^\/api\/conversations\/(\d+)\/handoff$/, PERMISSIONS.CONVERSATIONS_ASSIGN, ({ params, body }) => services.messaging.handoff(Number(params[0]), body.reason || 'طلب من الموظف'));
+  // وضع copilot: مراجعة ردود المساعد المقترحة قبل إرسالها للعميل.
+  route('GET', /^\/api\/ai\/replies$/, PERMISSIONS.AI_VIEW, ({ query }) => services.channelManager.listSuggestions({ status: query.status }));
+  route('POST', /^\/api\/ai\/replies\/([A-Za-z0-9-]+)\/send$/, PERMISSIONS.CONVERSATIONS_REPLY, async ({ params, employee }) => {
+    return services.channelManager.sendSuggestion(params[0], employee);
+  });
+  route('POST', /^\/api\/ai\/replies\/([A-Za-z0-9-]+)\/reject$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => {
+    return services.channelManager.rejectSuggestion(params[0], employee, body?.reason);
+  });
+
+  // مسودات الطلبات المحادثية وإحصاءات البوت.
+  route('GET', /^\/api\/order-drafts$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => services.orderDrafts.list({
+    status: query.status, phone: query.phone, limit: query.limit
+  }));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/approve$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, employee }) => {
+    return services.orderDrafts.approve(Number(params[0]), employee);
+  });
+  route('POST', /^\/api\/order-drafts\/(\d+)\/cancel$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => {
+    return services.orderDrafts.cancel(Number(params[0]), { employee, reason: body?.reason });
+  });
+  route('GET', /^\/api\/bot\/insights$/, PERMISSIONS.AI_VIEW, ({ query }) => services.orderDrafts.insights({ days: query.days }));
 
   route('POST', /^\/api\/customer-chat\/sessions$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ body }) => services.messaging.createSimulatorConversation({ name: body.name }));
   route('GET', /^\/api\/customer-chat\/sessions$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => services.messaging.listSimulatorConversations(Number(query.limit) || 20));
@@ -216,7 +238,8 @@ function createApiServer({ config, db, services, logs, events }) {
       phone: conversation.customerPhone,
       name: conversation.customer?.name,
       text,
-      autoReply: body.autoReply !== false
+      autoReply: body.autoReply !== false,
+      debounce: false
     });
     return services.messaging.simulatorConversation(conversation.id);
   });
@@ -565,10 +588,12 @@ function createApiServer({ config, db, services, logs, events }) {
     const phoneNumberId = payload?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
     const channel = findWhatsAppChannel(phoneNumberId);
     if (!channel) throw notFound('القناة غير معروفة');
-    const signature = req.headers['x-hub-signature-256'];
-    if (channel.config?.appSecret && !services.channels.verifyWebhookSignature(rawBody, signature, channel.config.appSecret)) {
-      throw new AppError(ERROR_CODES.FORBIDDEN, 'توقيع Webhook غير صالح', 403);
-    }
+    // لا نقبل أي webhook بلا appSecret أو بتوقيع غير صحيح.
+    services.channels.verifyWebhookRequest({
+      rawBody,
+      signature: req.headers['x-hub-signature-256'],
+      channel
+    });
     const messages = services.channels.parseWhatsAppWebhook(payload);
     for (const message of messages) {
       await services.channelManager.handleInbound({
@@ -581,7 +606,9 @@ function createApiServer({ config, db, services, logs, events }) {
 
   function findWhatsAppChannel(phoneNumberId) {
     if (!phoneNumberId) return null;
-    return services.channels.listChannels().find((c) => c.type === 'whatsapp_cloud' && c.config?.phoneNumberId === String(phoneNumberId)) || null;
+    // البحث يحتاج appSecret/verifyToken، لذا تُقرأ الأسرار داخليًا فقط.
+    return services.channels.listChannels({ includeSecrets: true })
+      .find((c) => c.type === 'whatsapp_cloud' && c.config?.phoneNumberId === String(phoneNumberId)) || null;
   }
 
   function authenticate(req) {

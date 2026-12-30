@@ -16,6 +16,7 @@ const { createChannelsService } = require('./services/channels');
 const { createBackupService, createTaskService } = require('./services/backup');
 const { createStoreService } = require('./services/store');
 const { createStoreOrdersService } = require('./services/store-orders');
+const { createOrderDraftsService } = require('./services/order-drafts');
 const { createPurchaseSegmentsService } = require('./services/purchase-segments');
 const { createFcmCampaignsService } = require('./services/fcm-campaigns');
 const { createFcmSender } = require('./services/fcm-sender');
@@ -116,6 +117,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const store = createStoreService({ bridge, admin, db, logs, config });
   const storeOrders = createStoreOrdersService({ db, store, logs });
+  const orderDrafts = createOrderDraftsService({ db, store, logs, config });
   const purchaseSegments = createPurchaseSegmentsService({ db, store, logs });
   const fcmSender = createFcmSender({ logs, store, mode: config.notifications?.fcm?.mode || 'mock', allowLive: config.notifications?.fcm?.allowLive === true });
   const audience = createAudienceService({ db, store, logs });
@@ -182,7 +184,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   }));
   const dialogueStore = createDialogueStore({ db });
   const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks, mcp, mcpSelector });
-  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter });
+  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter, orderDrafts });
   let aiStatusRefreshTimer = null;
   aiStatusShim.__refresh = () => {
     try {
@@ -198,12 +200,12 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   aiStatusRefreshTimer.unref?.();
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
-  const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events });
+  const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events, config });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, backup, bridge, store, storeOrders, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, backup, bridge, store, storeOrders, orderDrafts, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     mcp,
     mcpSelector,

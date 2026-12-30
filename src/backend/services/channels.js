@@ -1,20 +1,65 @@
 'use strict';
 
 const crypto = require('crypto');
-const { now } = require('../db');
+const nowIso = () => new Date().toISOString();
 const security = require('../security');
 const { badRequest, notFound, AppError, ERROR_CODES } = require('../../shared/errors');
 const { CHANNEL_TYPES } = require('../../shared/constants');
 
+const SECRET_CONFIG_FIELDS = ['accessToken', 'verifyToken', 'appSecret'];
+
 function createChannelsService({ db, key, logs, events }) {
-  function listChannels() {
+  // الأسرار تُفكّ عند القراءة الداخلية فقط، وتُشفّر عند الحفظ. القيم القديمة غير المشفرة تُقرأ كما هي.
+  function decryptValue(value) {
+    if (value === undefined || value === null || value === '') return '';
+    if (!String(value).startsWith('v1:')) return String(value);
+    const plain = key ? security.decryptSecret(value, key) : null;
+    return plain === null ? '' : plain;
+  }
+
+  function decodeConfig(raw) {
+    const config = raw ? safeJson(raw) : {};
+    if (!config || typeof config !== 'object') return {};
+    const out = { ...config };
+    for (const field of SECRET_CONFIG_FIELDS) {
+      if (out[field]) out[field] = decryptValue(out[field]);
+    }
+    return out;
+  }
+
+  function encodeConfig(config, previous = {}) {
+    const out = { ...(config || {}) };
+    for (const field of SECRET_CONFIG_FIELDS) {
+      const value = out[field];
+      if (value === undefined || value === null || value === '') {
+        if (previous[field]) out[field] = previous[field];
+        else delete out[field];
+        continue;
+      }
+      if (String(value).startsWith('v1:')) continue;
+      out[field] = key ? security.encryptSecret(String(value), key) : String(value);
+    }
+    return out;
+  }
+
+  function sanitizeConfig(config) {
+    const out = { ...(config || {}) };
+    for (const field of SECRET_CONFIG_FIELDS) {
+      if (!(field in out)) continue;
+      out[`has${field[0].toUpperCase()}${field.slice(1)}`] = Boolean(out[field]);
+      delete out[field];
+    }
+    return out;
+  }
+
+  function listChannels({ includeSecrets = false } = {}) {
     const channels = db.all('SELECT * FROM channels ORDER BY id ASC').map((row) => ({
       id: row.id,
       name: row.name,
       type: row.type,
       typeLabel: CHANNEL_TYPES[row.type] || row.type,
       status: row.status,
-      config: row.config ? safeJson(row.config) : {},
+      config: row.config ? (includeSecrets ? decodeConfig(row.config) : sanitizeConfig(decodeConfig(row.config))) : {},
       createdAt: row.created_at,
       accounts: []
     }));
@@ -34,8 +79,8 @@ function createChannelsService({ db, key, logs, events }) {
     return channels;
   }
 
-  function getChannel(id) {
-    return listChannels().find((c) => c.id === Number(id)) || null;
+  function getChannel(id, options = {}) {
+    return listChannels(options).find((c) => c.id === Number(id)) || null;
   }
 
   function createChannel({ name, type, config, status }) {
@@ -43,7 +88,7 @@ function createChannelsService({ db, key, logs, events }) {
     if (type === 'whatsapp_web') status = status || 'pending_approval';
     if (type === 'android_future') status = status || 'pending_approval';
     db.run('INSERT INTO channels (name, type, status, config, created_at) VALUES (?,?,?,?,?)',
-      [name, type, status || 'inactive', config ? JSON.stringify(config) : null, now()]);
+      [name, type, status || 'inactive', config ? JSON.stringify(encodeConfig(config)) : null, nowIso()]);
     events.emit('channels.changed');
     return getChannel(db.lastId());
   }
@@ -52,10 +97,11 @@ function createChannelsService({ db, key, logs, events }) {
     const channel = db.get('SELECT * FROM channels WHERE id = ?', [id]);
     if (!channel) throw notFound('القناة غير موجودة');
     if (patch.type && !CHANNEL_TYPES[patch.type]) throw badRequest('نوع القناة غير صالح');
+    const previous = decodeConfig(channel.config);
     db.run('UPDATE channels SET name = ?, status = ?, config = ? WHERE id = ?', [
       patch.name ?? channel.name,
       patch.status ?? channel.status,
-      patch.config !== undefined ? JSON.stringify(patch.config) : channel.config,
+      patch.config !== undefined ? JSON.stringify(encodeConfig(patch.config, previous)) : channel.config,
       id
     ]);
     events.emit('channels.changed');
@@ -77,7 +123,7 @@ function createChannelsService({ db, key, logs, events }) {
     if (!channel) throw notFound('القناة غير موجودة');
     if (!phone) throw badRequest('رقم الهاتف مطلوب');
     db.run('INSERT INTO whatsapp_accounts (channel_id, phone, label, status, session_data, created_at) VALUES (?,?,?,?,?,?)',
-      [channelId, phone, label || null, 'inactive', sessionData ? security.encryptSecret(sessionData, key) : null, now()]);
+      [channelId, phone, label || null, 'inactive', sessionData ? security.encryptSecret(sessionData, key) : null, nowIso()]);
     return getChannel(channelId);
   }
 
@@ -96,7 +142,7 @@ function createChannelsService({ db, key, logs, events }) {
   }
 
   async function testChannel(id) {
-    const channel = getChannel(id);
+    const channel = getChannel(id, { includeSecrets: true });
     if (!channel) throw notFound('القناة غير موجودة');
     if (channel.type === 'manual') return { ok: true, message: 'القناة اليدوية تعمل محليًا' };
     if (channel.type === 'whatsapp_cloud') {
@@ -134,7 +180,9 @@ function createChannelsService({ db, key, logs, events }) {
       return { sent: true, provider: 'manual', messageId: `manual-${Date.now()}` };
     }
     if (channel.type === 'whatsapp_cloud') {
-      return sendWhatsAppCloud(channel, toPhone, text);
+      // الإرسال يحتاج الأسرار، فتُقرأ القناة داخليًا مع فك التشفير.
+      const full = (channel.id ? getChannel(channel.id, { includeSecrets: true }) : null) || channel;
+      return sendWhatsAppCloud(full, toPhone, text);
     }
     if (channel.type === 'whatsapp_web') {
       throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'قناة WhatsApp Web غير مفعّلة بعد موافقة المستخدم', 503);
@@ -164,6 +212,16 @@ function createChannelsService({ db, key, logs, events }) {
       throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, data?.error?.message || 'فشل إرسال الرسالة', 502);
     }
     return { sent: true, provider: 'whatsapp_cloud', messageId: data?.messages?.[0]?.id || null };
+  }
+
+  // رفض أي طلب webhook بلا appSecret أو بتوقيع غير صحيح (403).
+  function verifyWebhookRequest({ rawBody, signature, channel }) {
+    const secret = channel?.config?.appSecret;
+    if (!secret) throw new AppError(ERROR_CODES.FORBIDDEN, 'قناة WhatsApp غير مهيأة بمفتاح appSecret؛ رُفض الطلب', 403);
+    if (!verifyWebhookSignature(rawBody, signature, secret)) {
+      throw new AppError(ERROR_CODES.FORBIDDEN, 'توقيع Webhook غير صالح', 403);
+    }
+    return true;
   }
 
   function verifyWebhookSignature(rawBody, signature, appSecret) {
@@ -200,7 +258,7 @@ function createChannelsService({ db, key, logs, events }) {
   return {
     listChannels, getChannel, createChannel, updateChannel, deleteChannel,
     addAccount, updateAccount, deleteAccount, testChannel, sendText,
-    verifyWebhookSignature, parseWhatsAppWebhook
+    verifyWebhookSignature, verifyWebhookRequest, parseWhatsAppWebhook
   };
 }
 

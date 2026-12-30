@@ -1,12 +1,112 @@
 'use strict';
 
-const { now } = require('../backend/db');
+const crypto = require('crypto');
+const { notFound, badRequest } = require('../shared/errors');
+const { createMessageDebouncer } = require('./message-debouncer');
 
-function createChannelManager({ db, channels, messaging, agent, logs, events }) {
-  async function handleInbound({ channelId, phone, name, text, meta, autoReply = true }) {
+const FALLBACK_TEXT = 'تعذر تجهيز رد الآن بسبب مشكلة مؤقتة في المحرك الآلي. تحب أحوّلك لموظف بشري يكمل معك؟';
+const MAX_SUGGESTIONS = 200;
+
+function createChannelManager({ db, channels, messaging, agent, logs, events, config }) {
+  const debouncer = createMessageDebouncer({
+    delayMs: config?.channels?.messageDebounceMs ?? config?.ai?.messageDebounceMs,
+    maxWaitMs: config?.channels?.messageDebounceMaxMs ?? config?.ai?.messageDebounceMaxMs,
+    onError: (error, context) => logs.error('ai', 'فشل الرد بعد تجميع رسائل العميل', { error: error.message, key: context.key })
+  });
+  const suggestions = new Map();
+
+  const replyMode = () => (config?.ai?.replyMode === 'copilot' ? 'copilot' : 'auto');
+
+  function rememberSuggestion({ conversationId, channelId, phone, result }) {
+    const suggestion = {
+      id: crypto.randomUUID(),
+      conversationId,
+      channelId: channelId || null,
+      phone: phone || null,
+      text: result.text,
+      products: result.products || [],
+      provider: result.provider || null,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      decidedAt: null,
+      decidedBy: null,
+      messageId: null
+    };
+    suggestions.set(suggestion.id, suggestion);
+    if (suggestions.size > MAX_SUGGESTIONS) suggestions.delete(suggestions.keys().next().value);
+    return suggestion;
+  }
+
+  function listSuggestions({ status } = {}) {
+    const items = [...suggestions.values()]
+      .filter((item) => !status || item.status === status)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    return { items, pending: items.filter((item) => item.status === 'pending').length };
+  }
+
+  function requireSuggestion(id) {
+    const suggestion = suggestions.get(String(id));
+    if (!suggestion) throw notFound('الرد المقترح غير موجود');
+    return suggestion;
+  }
+
+  async function deliver(channel, phone, text, { simulator }) {
+    if (channel && channel.type !== 'manual') {
+      try {
+        return await channels.sendText(channel, phone, text);
+      } catch (error) {
+        logs.error('channels', 'تعذر إرسال رد المساعد إلى القناة', { error: error.message });
+        return { sent: false, error: error.message };
+      }
+    }
+    return { sent: false, recorded: true, simulated: simulator, provider: simulator ? 'simulator' : 'dashboard' };
+  }
+
+  async function respond({ conversationId, channelId, phone, text }) {
+    const fresh = messaging.getConversation(conversationId);
+    if (!fresh || !fresh.aiEnabled || fresh.status === 'pending' || fresh.status === 'assigned') {
+      return { replied: false, skipped: 'not_replyable' };
+    }
+    const result = await agent.generateReply(conversationId, text);
+    const simulator = messaging.isSimulatorConversation?.(fresh) === true;
+    if (replyMode() === 'copilot') {
+      // وضع copilot: الرد اقتراح للموظف ولا يُرسل للعميل تلقائيًا.
+      const suggestion = rememberSuggestion({ conversationId, channelId, phone, result });
+      events.emit('ai.reply.suggested', { conversationId, suggestionId: suggestion.id });
+      logs.info('ai', 'حُفظ الرد كمقترح بانتظار الموظف', { conversationId, suggestionId: suggestion.id });
+      return { replied: false, suggestion, provider: result.provider };
+    }
+    const saved = messaging.addMessage(conversationId, 'assistant', result.text, {
+      provider: result.provider,
+      products: result.products || [],
+      checkoutUrl: result.checkoutUrl || null,
+      usage: result.usage || null
+    });
+    const channel = !simulator && channelId ? channels.getChannel(channelId) : null;
+    const delivery = await deliver(channel, phone, result.text, { simulator });
+    events.emit('message.created', { conversationId, id: saved.id, role: 'assistant' });
+    return { replied: true, reply: saved, delivery, provider: result.provider };
+  }
+
+  async function safeRespond(params) {
+    try {
+      return await respond(params);
+    } catch (error) {
+      logs.error('ai', 'فشل توليد رد المساعد', { error: error.message, conversationId: params.conversationId });
+      const fresh = messaging.getConversation(params.conversationId);
+      const simulator = messaging.isSimulatorConversation?.(fresh) === true;
+      const saved = messaging.addMessage(params.conversationId, 'assistant', FALLBACK_TEXT, { provider: 'unavailable', error: error.message });
+      const channel = !simulator && params.channelId ? channels.getChannel(params.channelId) : null;
+      const delivery = await deliver(channel, params.phone, FALLBACK_TEXT, { simulator });
+      events.emit('message.created', { conversationId: params.conversationId, id: saved.id, role: 'assistant' });
+      return { replied: true, reply: saved, delivery, provider: 'unavailable', error: error.message };
+    }
+  }
+
+  async function handleInbound({ channelId, phone, name, text, meta, autoReply = true, debounce = true }) {
     const inboundResult = messaging.inbound({ channelId, phone, name, text, meta });
     if (inboundResult.duplicate) return { ...inboundResult, replied: false };
-    const { conversation, message, customer } = inboundResult;
+    const { conversation, message } = inboundResult;
     events.emit('conversation.updated', { conversationId: conversation.id });
 
     const fresh = messaging.getConversation(conversation.id);
@@ -14,41 +114,14 @@ function createChannelManager({ db, channels, messaging, agent, logs, events }) 
       return { conversation, message, replied: false };
     }
 
-    try {
-      const result = await agent.generateReply(conversation.id, text);
-      const saved = messaging.addMessage(conversation.id, 'assistant', result.text, {
-        provider: result.provider,
-        products: result.products || [],
-        checkoutUrl: result.checkoutUrl || null,
-        usage: result.usage || null
-      });
-      const simulator = messaging.isSimulatorConversation?.(fresh) === true;
-      const channel = !simulator && channelId ? channels.getChannel(channelId) : null;
-      let delivery = { sent: false };
-      if (channel && channel.type !== 'manual') {
-        try {
-          delivery = await channels.sendText(channel, phone, result.text);
-        } catch (error) {
-          logs.error('channels', 'تعذر إرسال رد المساعد إلى القناة', { error: error.message, conversationId: conversation.id });
-        }
-      } else {
-        delivery = { sent: false, recorded: true, simulated: simulator, provider: simulator ? 'simulator' : 'dashboard' };
+    const params = { conversationId: conversation.id, channelId, phone, text };
+    if (debounce !== false && debouncer.isEnabled()) {
+      const queued = debouncer.push(String(conversation.id), text, (merged) => safeRespond({ ...params, text: merged }));
+      if (queued.buffered) {
+        return { conversation, message, replied: false, buffered: true, pending: queued.count, waitMs: queued.waitMs };
       }
-      events.emit('message.created', { conversationId: conversation.id, id: saved.id, role: 'assistant' });
-      return { conversation, message, reply: saved, replied: true, delivery, provider: result.provider };
-    } catch (error) {
-      logs.error('ai', 'فشل توليد رد المساعد', { error: error.message, conversationId: conversation.id });
-      const fallbackText = 'تعذر تجهيز رد الآن بسبب مشكلة مؤقتة في المحرك الآلي. تحب أحوّلك لموظف بشري يكمل معك؟';
-      const saved = messaging.addMessage(conversation.id, 'assistant', fallbackText, { provider: 'unavailable', error: error.message });
-      const simulator = messaging.isSimulatorConversation?.(fresh) === true;
-      const channel = !simulator && channelId ? channels.getChannel(channelId) : null;
-      if (channel && channel.type !== 'manual') {
-        try { await channels.sendText(channel, phone, fallbackText); }
-        catch (sendError) { logs.warn('channels', 'تعذر إرسال الرد الاحتياطي', { error: sendError.message }); }
-      }
-      events.emit('message.created', { conversationId: conversation.id, id: saved.id, role: 'assistant' });
-      return { conversation, message, reply: saved, replied: true, provider: 'unavailable', error: error.message };
     }
+    return { conversation, message, ...(await safeRespond(params)) };
   }
 
   async function sendFromEmployee(conversationId, employee, text) {
@@ -70,7 +143,39 @@ function createChannelManager({ db, channels, messaging, agent, logs, events }) 
     return { message: saved, delivery };
   }
 
-  return { handleInbound, sendFromEmployee };
+  async function sendSuggestion(id, employee) {
+    const suggestion = requireSuggestion(id);
+    if (suggestion.status !== 'pending') throw badRequest('تمت معالجة هذا الرد المقترح مسبقًا');
+    const result = await sendFromEmployee(suggestion.conversationId, employee, suggestion.text);
+    suggestion.status = 'sent';
+    suggestion.decidedAt = new Date().toISOString();
+    suggestion.decidedBy = employee?.id ?? null;
+    suggestion.messageId = result.message?.id ?? null;
+    events.emit('ai.reply.decided', { suggestionId: suggestion.id, conversationId: suggestion.conversationId, status: 'sent' });
+    return suggestion;
+  }
+
+  function rejectSuggestion(id, employee, reason = '') {
+    const suggestion = requireSuggestion(id);
+    if (suggestion.status !== 'pending') throw badRequest('تمت معالجة هذا الرد المقترح مسبقًا');
+    suggestion.status = 'rejected';
+    suggestion.reason = String(reason || '').slice(0, 200);
+    suggestion.decidedAt = new Date().toISOString();
+    suggestion.decidedBy = employee?.id ?? null;
+    events.emit('ai.reply.decided', { suggestionId: suggestion.id, conversationId: suggestion.conversationId, status: 'rejected' });
+    return suggestion;
+  }
+
+  return {
+    handleInbound,
+    sendFromEmployee,
+    listSuggestions,
+    sendSuggestion,
+    rejectSuggestion,
+    close() {
+      return debouncer.close();
+    }
+  };
 }
 
 module.exports = { createChannelManager };
