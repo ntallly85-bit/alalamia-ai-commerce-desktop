@@ -538,7 +538,7 @@ async function renderStoreCatalog() {
     <div id="catalog-results" class="table-wrap"><div class="empty">جارٍ تحميل البيانات…</div></div></div>`;
 
   const rowsFor = (type, data) => {
-    const candidates = type === 'products' ? ['products', 'items'] : type === 'categories' ? ['categories', 'items'] : type === 'brands' ? ['brands', 'items'] : type === 'vendors' ? ['vendors', 'items'] : ['offers', 'items'];
+    const candidates = type === 'products' ? ['products', 'items'] : type === 'categories' ? ['categories', 'items'] : type === 'brands' ? ['brands', 'items'] : type === 'vendors' ? ['vendors', 'items'] : ['offers', 'products', 'items'];
     for (const key of candidates) if (Array.isArray(data?.[key])) return data[key];
     return Array.isArray(data) ? data : [];
   };
@@ -884,18 +884,85 @@ function newConversationModal() {
 
 /* ----------------------------- customers ----------------------------- */
 
+let customersTab = 'channels';
+let storeCustomersAutoSyncTried = false;
+
 async function renderCustomers() {
-  const data = await api('/api/customers?limit=200');
-  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>العملاء (${data.total})</h3><input id="cust-search" placeholder="بحث بالاسم أو الرقم" style="max-width:260px"></div>
+  const tabs = [['channels', 'عملاء القنوات'], ['store', 'عملاء المتجر (Laravel)']];
+  $('#content').innerHTML = `<div class="card"><div class="toolbar" style="flex-wrap:wrap;gap:8px"><h3>العملاء</h3>
+    <div class="actions">${tabs.map(([key, label]) => `<button class="btn sm ${customersTab === key ? 'primary' : ''}" data-customers-tab="${key}">${label}</button>`).join('')}</div></div>
+    <div id="customers-panel"><div class="empty">جارٍ التحميل…</div></div></div>`;
+  $$('[data-customers-tab]').forEach((btn) => { btn.onclick = () => { customersTab = btn.dataset.customersTab; renderCustomers(); }; });
+  if (customersTab === 'store') await paintStoreCustomers(); else await paintChannelCustomers();
+}
+
+async function paintChannelCustomers(q = '') {
+  const panel = $('#customers-panel');
+  const data = await api(`/api/customers?limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+  panel.innerHTML = `<div class="toolbar"><h4>عملاء القنوات (${data.total})</h4><input id="cust-search" placeholder="بحث بالاسم أو الرقم" value="${esc(q)}" style="max-width:260px"></div>
+    <p class="small muted">هؤلاء العملاء وصلوا عبر قناة محادثة (WhatsApp/Android/يدوي) ويُحفظون في قاعدة التطبيق.</p>
+    ${!q && data.total === 0 ? '<div class="note">لا يوجد عملاء قنوات محليون. عملاء المتجر الحقيقيون (Laravel) في تبويب «عملاء المتجر». <button class="btn sm" id="goto-store-customers">عرض عملاء المتجر</button></div>' : ''}
     <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>الرقم</th><th>القناة</th><th>محادثات</th><th>آخر نشاط</th><th></th></tr></thead><tbody id="cust-body">
-    ${data.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا يوجد عملاء</td></tr>'}
-    </tbody></table></div></div>`;
+    ${data.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا يوجد عملاء قنوات بعد</td></tr>'}
+    </tbody></table></div>`;
+  const gotoStore = $('#goto-store-customers');
+  if (gotoStore) gotoStore.onclick = () => { customersTab = 'store'; renderCustomers(); };
   $('#cust-search').oninput = debounce(async (event) => {
     const res = await api(`/api/customers?q=${encodeURIComponent(event.target.value)}`);
     $('#cust-body').innerHTML = res.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا نتائج</td></tr>';
     bindCustomerButtons();
   }, 300);
   bindCustomerButtons();
+}
+
+async function paintStoreCustomers(q = '') {
+  const panel = $('#customers-panel');
+  panel.innerHTML = '<div class="empty">جارٍ جلب عملاء المتجر…</div>';
+  let data;
+  try {
+    data = await api(`/api/store/customers?limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+  } catch (error) {
+    panel.innerHTML = `<div class="note danger">تعذر جلب عملاء المتجر: ${esc(error.message)}</div>
+      <div class="toolbar" style="margin-top:8px"><button class="btn primary" id="store-cust-sync">تحديث من المتجر</button></div>`;
+    bindStoreCustomerActions();
+    return;
+  }
+  if (data.total === 0 && !data.lastSync && !storeCustomersAutoSyncTried) {
+    storeCustomersAutoSyncTried = true;
+    await syncStoreCustomersFromStore();
+    return;
+  }
+  const last = data.lastSync;
+  panel.innerHTML = `<div class="toolbar" style="flex-wrap:wrap;gap:8px"><div><h4>عملاء المتجر (${data.total})</h4>
+      <p class="small muted">قراءة فقط من بيانات Laravel الحقيقية (${esc(data.source || 'crm.audience.query')})${last?.at ? ` · آخر مزامنة: ${fmt(last.at)}` : ' · لم تُزامن بعد'}${last && last.complete === false ? ' · مزامنة جزئية' : ''}.</p></div>
+    <div class="actions"><input id="store-cust-search" placeholder="بحث بالاسم أو الرقم" value="${esc(q)}" style="max-width:260px"><button class="btn primary" id="store-cust-sync">تحديث من المتجر</button></div></div>
+    <div class="table-wrap"><table><thead><tr><th>العميل</th><th>الهاتف</th><th>النوع</th><th>الطلبات</th><th>الإنفاق</th><th>آخر طلب</th><th>البيانات</th></tr></thead><tbody id="store-cust-body">
+    ${data.items.map(storeCustomerRow).join('') || '<tr><td colspan="7" class="empty">لا يوجد عملاء متجر مطابقون</td></tr>'}
+    </tbody></table></div>`;
+  $('#store-cust-search').oninput = debounce(async (event) => { await paintStoreCustomers(event.target.value.trim()); }, 350);
+  bindStoreCustomerActions();
+}
+
+function storeCustomerRow(c) {
+  return `<tr><td>${esc(c.name || '—')}</td><td dir="ltr">${esc(c.phone || '—')}</td><td>${c.isGuest ? 'ضيف' : 'مسجل'}</td><td>${esc(c.ordersCount ?? 0)}</td><td>${money(c.totalSpent)}</td><td>${fmt(c.lastOrderAt)}</td><td>${marketingStatusBadge(c.dataStatus || 'unverified')}</td></tr>`;
+}
+
+function bindStoreCustomerActions() {
+  const button = $('#store-cust-sync');
+  if (button) button.onclick = guard(async () => { await syncStoreCustomersFromStore(); });
+}
+
+async function syncStoreCustomersFromStore() {
+  const button = $('#store-cust-sync');
+  if (button) { button.disabled = true; button.textContent = 'جارٍ المزامنة…'; }
+  try {
+    const result = await api('/api/store/customers/sync', { method: 'POST', body: { pageSize: 500, maxPages: 20 } });
+    toast(`تم تحديث ${result.count ?? 0} عميلًا من المتجر${result.complete === false ? ' (مزامنة جزئية)' : ''}`, 'ok');
+    await paintStoreCustomers();
+  } catch (error) {
+    toast(`تعذر مزامنة عملاء المتجر: ${error.message}`, 'error');
+    if (button) { button.disabled = false; button.textContent = 'تحديث من المتجر'; }
+  }
 }
 
 function customerRow(c) {

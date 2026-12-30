@@ -281,6 +281,9 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => query.segment
     ? services.messaging.segmentCustomers({ segment: query.segment, days: query.days, limit: query.limit })
     : services.messaging.listCustomers({ q: query.q, limit: query.limit || 100, offset: query.offset || 0 }));
+  route('GET', /^\/api\/store\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.storeCustomers.list({ q: query.q, limit: query.limit, offset: query.offset }));
+  route('POST', /^\/api\/store\/customers\/sync$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.storeCustomers.sync({ pageSize: body?.pageSize, maxPages: body?.maxPages }));
+  route('GET', /^\/api\/store\/customers\/status$/, PERMISSIONS.CUSTOMERS_VIEW, () => services.storeCustomers.status());
   route('POST', /^\/api\/campaigns\/preview$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.messaging.previewCampaign(body || {}));
   route('POST', /^\/api\/campaigns\/plan$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.messaging.planCampaign(body?.preview, body?.schedule || {}));
   route('POST', /^\/api\/campaigns\/approve$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body, employee }) => services.messaging.approveCampaignPlanLocal(body?.plan, { employeeId: employee?.id }));

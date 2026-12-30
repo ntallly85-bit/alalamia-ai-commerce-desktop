@@ -74,6 +74,19 @@ function createBackground({ config, services, logs }) {
     catch (error) { logs.warn('scheduler', 'فشل دورة Scheduler', { error: error.message }); }
   }
 
+  async function syncStoreCustomers() {
+    if (!running || !services.storeCustomers || !services.admin?.hasStoreSecret?.()) return;
+    let last = null;
+    try { last = JSON.parse(services.db.getSetting('store.customers.last_sync') || 'null'); } catch { last = null; }
+    const intervalHours = 6;
+    if (last?.at && Date.now() - new Date(last.at).getTime() < intervalHours * 3600000) return;
+    try {
+      await services.storeCustomers.sync();
+    } catch (error) {
+      logs.warn('store_customers', 'فشل مزامنة عملاء المتجر', { error: error.message });
+    }
+  }
+
   async function maintenance() {
     if (!running) return;
     services.auth.cleanupSessions();
@@ -90,6 +103,7 @@ function createBackground({ config, services, logs }) {
         logs.warn('background', 'فشل النسخ الاحتياطي المجدول', { error: error.message });
       }
     }
+    await syncStoreCustomers();
   }
 
   function start() {

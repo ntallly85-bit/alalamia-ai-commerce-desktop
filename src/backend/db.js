@@ -1120,6 +1120,30 @@ const MIGRATIONS = [
       updated_at TEXT NOT NULL
     );
   ` }
+  ,{ version: 34, name: 'store-customers-cache', sql: `
+    CREATE TABLE IF NOT EXISTS store_customers (
+      customer_key TEXT PRIMARY KEY,
+      customer_id INTEGER,
+      is_guest INTEGER NOT NULL DEFAULT 0,
+      name TEXT,
+      phone TEXT,
+      email TEXT,
+      orders_count INTEGER NOT NULL DEFAULT 0,
+      total_spent REAL NOT NULL DEFAULT 0,
+      last_order_at TEXT,
+      first_order_at TEXT,
+      avg_order_value REAL NOT NULL DEFAULT 0,
+      abandoned_cart_count INTEGER NOT NULL DEFAULT 0,
+      last_cart_at TEXT,
+      source_system TEXT,
+      source_reference TEXT,
+      data_status TEXT,
+      fetched_at TEXT,
+      refreshed_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_store_customers_phone ON store_customers(phone);
+    CREATE INDEX IF NOT EXISTS idx_store_customers_spent ON store_customers(total_spent DESC);
+  ` }
 ];
 
 class Database {

@@ -198,9 +198,9 @@ npm test
   `verify_token` (نص تختاره وتضعه في ميتا)، `app_secret`، `page_access_token` بصلاحية `leads_retrieval`، و`graph_version`.
   حتى تُملأ تعيد الصفحة `503` برمز واضح (`LEADADS_VERIFY_TOKEN_MISSING` / `LEADADS_APP_SECRET_MISSING`).
 - **في ميتا:** App ← Webhooks ← Page ← اشترك في `leadgen`، وضع نفس Verify Token.
-- **في التطبيق:** صفحة **عملاء ميتا المحتملون** تقرأ `GET /api/meta/leads` (عبر الجسر v1.0.7 `meta.leads.list`)، تعرض الاسم والهاتف والبريد والنموذج والحالة، وتنبّه إذا لم يُنشأ الجدول بعد.
+- **في التطبيق:** صفحة **عملاء ميتا المحتملون** تقرأ `GET /api/meta/leads` (عبر الجسر v1.0.9 `meta.leads.list`)، تعرض الاسم والهاتف والبريد والنموذج والحالة، وتنبّه إذا لم يُنشأ الجدول بعد.
 - **الحالة:** `ready` = جُلب التفاصيل، `pending` = وصل الإشعار لكن Graph لم يُرجع التفاصيل (راجع Page Token وصلاحية `leads_retrieval`).
-- **المتابعة:** أزرار «تواصلت / تم التحويل / تجاهل» تحدّث الحالة في قاعدة المنصة عبر `POST /api/meta/leads/:id/status` (جسر 1.0.8، إجراء `meta.leads.mark`، الحالات المسموحة `new|contacted|converted|ignored`).
+- **المتابعة:** أزرار «تواصلت / تم التحويل / تجاهل» تحدّث الحالة في قاعدة المنصة عبر `POST /api/meta/leads/:id/status` (جسر 1.0.9، إجراء `meta.leads.mark`، الحالات المسموحة `new|contacted|converted|ignored`).
 
 ## 13. السحب التلقائي لرسائل واتساب (Relay Poller)
 

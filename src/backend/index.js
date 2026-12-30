@@ -49,6 +49,7 @@ const { createExecutionRouter } = require('./services/execution-router');
 const { createInMemoryMcpClient } = require('../mcp/client');
 const { createMcpSelector } = require('../mcp/selector');
 const { createAudienceService } = require('./services/audience');
+const { createStoreCustomersService } = require('./services/store-customers');
 const { createChannelAdapterRegistry } = require('./services/channel-adapters');
 const { createMarketingPreflightService } = require('./services/marketing-preflight');
 const { createMarketingTasksService } = require('./services/marketing-tasks');
@@ -123,6 +124,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   });
   const metaLeads = createMetaLeadsService({ bridge });
   const store = createStoreService({ bridge, admin, db, logs, config });
+  const storeCustomers = createStoreCustomersService({ db, store, logs });
   const storeOrders = createStoreOrdersService({ db, store, logs });
   const orderDrafts = createOrderDraftsService({ db, store, logs, config, conversionsApi });
   const whatsappRelay = createRelayClient({ getConfig: () => config.whatsappRelay || {}, logs });
@@ -213,7 +215,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, conversionsApi, metaAds, metaLeads, backup, bridge, store, storeOrders, orderDrafts, whatsappRelay, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, conversionsApi, metaAds, metaLeads, backup, bridge, store, storeCustomers, storeOrders, orderDrafts, whatsappRelay, purchaseSegments, fcmSender, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     mcp,
     mcpSelector,
