@@ -14,6 +14,7 @@
     "test:e2e": "node --test tests/e2e/*.e2e.test.js",
     "test:bridge": "node --test tests/bridge-php.test.js",
     "mcp:server": "node scripts/mcp-server.js",
+    "dedupe:android": "node scripts/dedupe-android-data.js",
     "package:win": "node scripts/package-win.js",
     "build:installer": "bash scripts/build-installer.sh",
     "up": "node scripts/up.js",
