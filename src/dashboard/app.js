@@ -159,6 +159,7 @@ const TITLES = {
   'marketing-platform': ['قاعدة منصة التسويق', 'جداول التسويق في قاعدة MySQL المستقلة (قراءة فقط)'],
   'meta-capi': ['تكامل ميتا CAPI', 'إرسال أحداث المتجر إلى Meta Conversions API لتحسين الإعلانات'],
   'meta-ads': ['إعلانات ميتا', 'قراءة أداء الحساب الإعلاني والحملات من Meta Ads (بلا كتابة)'],
+  'meta-leads': ['عملاء ميتا المحتملون', 'عملاء نماذج Lead Ads الواصلون عبر ويب هوك السيرفر'],
   'command-center': ['مركز قيادة الذكاء الاصطناعي', 'أرسل أوامر عربية، راجع الخطة، ووافق على العمليات الحساسة'],
   ai: ['إعدادات الذكاء الاصطناعي', 'مزودات النماذج المحلية والتحقق منها'],
   mcp: ['MCP والأدوات', 'حالة طبقة MCP والأدوات القراءة فقط المسجلة في النظام'],
@@ -4689,6 +4690,36 @@ async function renderMetaAds() {
   };
 }
 
+async function renderMetaLeads() {
+  S.leadsStatus = S.leadsStatus || '';
+  let data = null;
+  let failure = null;
+  try {
+    data = await api(`/api/meta/leads?limit=100${S.leadsStatus ? `&status=${encodeURIComponent(S.leadsStatus)}` : ''}`);
+  } catch (error) { failure = error.message; }
+
+  const items = data?.items || [];
+  const counts = data?.counts || [];
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>عملاء ميتا المحتملون (Lead Ads)</h3>
+    <select id="leads-status">${[['', 'كل الحالات'], ['ready', 'جاهز'], ['pending', 'بانتظار التفاصيل'], ['new', 'جديد']].map(([value, label]) => `<option value="${value}" ${S.leadsStatus === value ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    <button class="btn" id="leads-refresh">تحديث</button></div>
+    <div class="note">يستقبل السيرفر إشعارات <b>leadgen</b> على <span dir="ltr">https://alalamia.shop/leadads-webhook.php</span> بعد التحقق من توقيع <span dir="ltr">X-Hub-Signature-256</span>، ثم يقرأ التطبيق السجل من قاعدة المنصة (قراءة فقط).</div>
+    ${failure ? `<div class="note">⚠ ${esc(failure)}</div>` : ''}
+    ${data && !data.tableReady ? '<div class="note">الجدول لم يُنشأ بعد: سيُنشأ تلقائيًا عند وصول أول عميل من ميتا.</div>' : ''}
+    <div class="stats-grid" style="margin-top:12px">
+      <div class="card stat"><div><div class="num">${data?.total ?? 0}</div><div class="lbl">المعروض</div></div></div>
+      ${counts.map((row) => `<div class="card stat"><div><div class="num">${Number(row.n || 0)}</div><div class="lbl">${esc(row.status)}</div></div></div>`).join('')}
+    </div>
+    <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>الاسم</th><th>الهاتف</th><th>البريد</th><th>النموذج</th><th>الحالة</th><th>ملاحظة</th><th>الوقت</th></tr></thead><tbody>
+    ${items.map((lead) => `<tr><td>${esc(lead.fullName || '—')}</td><td dir="ltr">${esc(lead.phone || '—')}</td><td dir="ltr">${esc(lead.email || '—')}</td><td dir="ltr">${esc(lead.formId || '—')}</td><td><span class="badge ${lead.status === 'ready' ? 'active' : 'inactive'}">${esc(lead.status)}</span></td><td>${esc(lead.error || '—')}</td><td>${fmt(lead.createdAt)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا عملاء بعد</td></tr>'}
+    </tbody></table></div>
+    <div class="note" style="margin-top:12px">للتشغيل: املأ <span dir="ltr">~/domains/alalamia.shop/alalamia-leadads-config.php</span> (verify_token، app_secret، page_access_token بصلاحية leads_retrieval)، ثم اضبط في ميتا Webhooks على نفس الرابط مع حدث <b>leadgen</b> للصفحة.</div>
+  </div>`;
+
+  $('#leads-status').onchange = (event) => { S.leadsStatus = event.target.value; renderMetaLeads(); };
+  $('#leads-refresh').onclick = renderMetaLeads;
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   conversations: renderConversations,
@@ -4709,6 +4740,7 @@ const RENDERERS = {
   'marketing-platform': renderMarketingPlatform,
   'meta-capi': renderMetaCapi,
   'meta-ads': renderMetaAds,
+  'meta-leads': renderMetaLeads,
   'command-center': renderCommandCenter,
   ai: renderAI,
   mcp: renderMcp,

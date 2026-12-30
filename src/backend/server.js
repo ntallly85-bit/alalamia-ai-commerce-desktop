@@ -240,6 +240,8 @@ function createApiServer({ config, db, services, logs, events }) {
     return services.metaAds.insights({ since: query.since, until: query.until, level: query.level, limit: query.limit });
   });
   route('GET', /^\/api\/meta\/ads\/campaigns$/, PERMISSIONS.SETTINGS_VIEW, ({ query }) => services.metaAds.campaigns({ limit: query.limit }));
+  // عملاء Meta Lead Ads المقروءون من قاعدة المنصة (يستقبلهم ويب هوك على السيرفر).
+  route('GET', /^\/api\/meta\/leads$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.metaLeads.list({ status: query.status, limit: query.limit }));
 
   route('GET', /^\/api\/marketing\/platform\/status$/, PERMISSIONS.STORE_VIEW, () => services.store.marketingPlatformStatus());
   route('GET', /^\/api\/marketing\/platform\/([a-z_]+)$/, PERMISSIONS.STORE_VIEW, ({ params, query }) => {

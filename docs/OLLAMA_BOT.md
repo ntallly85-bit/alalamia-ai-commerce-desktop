@@ -188,6 +188,19 @@ npm test
 - **لا كتابة:** لا إنشاء حملات ولا تعديل ميزانيات ولا تغيير حالات — القراءة فقط حتى تُراجع الأرقام وتقرر التوسّع.
 - ترحيل قاعدة البيانات 33 يضيف `meta_ads_settings`.
 
+## 12. عملاء Meta Lead Ads
+
+- **الاستقبال على السيرفر:** `https://alalamia.shop/leadads-webhook.php`
+  - `GET` يتحقق من `hub.verify_token` ويعيد `hub.challenge`.
+  - `POST` يرفض 403 عند غياب أو خطأ `X-Hub-Signature-256` (HMAC‑SHA256 بـApp Secret)، ويقبل فقط حقول `leadgen`.
+  - يجلب تفاصيل العميل من Graph `/{leadgen_id}` بـPage Access Token، ويخزّنها في جدول `meta_lead_events` بقاعدة المنصة `u581192920_Ai` (منع تكرار بـ`leadgen_id`).
+- **الإعداد:** املأ `~/domains/alalamia.shop/alalamia-leadads-config.php` (صلاحيات 600، خارج `public_html`):
+  `verify_token` (نص تختاره وتضعه في ميتا)، `app_secret`، `page_access_token` بصلاحية `leads_retrieval`، و`graph_version`.
+  حتى تُملأ تعيد الصفحة `503` برمز واضح (`LEADADS_VERIFY_TOKEN_MISSING` / `LEADADS_APP_SECRET_MISSING`).
+- **في ميتا:** App ← Webhooks ← Page ← اشترك في `leadgen`، وضع نفس Verify Token.
+- **في التطبيق:** صفحة **عملاء ميتا المحتملون** تقرأ `GET /api/meta/leads` (عبر الجسر v1.0.7 `meta.leads.list`)، تعرض الاسم والهاتف والبريد والنموذج والحالة، وتنبّه إذا لم يُنشأ الجدول بعد.
+- **الحالة:** `ready` = جُلب التفاصيل، `pending` = وصل الإشعار لكن Graph لم يُرجع التفاصيل (راجع Page Token وصلاحية `leads_retrieval`).
+
 ## 8. ملاحظات
 
 - لا يحتاج البوت اتصالًا بالإنترنت إلا للمتجر وواتساب؛ النموذج يعمل محليًا.
