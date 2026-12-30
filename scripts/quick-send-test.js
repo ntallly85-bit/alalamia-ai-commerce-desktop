@@ -132,29 +132,56 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
   const primary = await findCustomer(options.phone || options.name);
   log(`العميل: ${primary.name || 'بدون اسم'} · ${primary.phone || 'بلا هاتف'} · طلبات ${primary.orders}`);
 
+  const failures = [];
+  let result = null;
+  let whatsapp = null;
+
+  // فحص FCM استرشادي فقط: النسخة القديمة من الديسكتوب لا تعرف هذا المسار.
   if (options.channel === 'firebase') {
-    const settings = await request(base, '/api/notifications/fcm/settings', { token });
-    log(`وضع FCM: ${settings.mode}${settings.liveEnabled ? ' (allowLive)' : ' بلا allowLive'} — ${settings.liveActive ? 'إرسال حقيقي' : 'تجربة فقط'}`);
-    if (options.mode === 'live' && !settings.liveActive) throw new Error('إشعارات Firebase غير مفعّلة للإرسال الحقيقي؛ فعّل live + allowLive من لوحة التحكم أولًا');
+    try {
+      const settings = await request(base, '/api/notifications/fcm/settings', { token });
+      log(`وضع FCM: ${settings.mode}${settings.liveEnabled ? ' (allowLive)' : ' بلا allowLive'} — ${settings.liveActive ? 'إرسال حقيقي' : 'تجربة فقط'}`);
+      if (options.mode === 'live' && !settings.liveActive) throw new Error('إشعارات Firebase غير مفعّلة للإرسال الحقيقي؛ فعّل live + allowLive من لوحة التحكم أولًا');
+    } catch (error) {
+      if (/المسار غير موجود/.test(String(error.message))) {
+        log('تنبيه: النسخة المشغّلة من الديسكتوب قديمة (لا يوجد مسار إعدادات FCM). حدّثها وأعد تشغيلها، أو استخدم --channel=whatsapp_device.');
+      } else {
+        throw error;
+      }
+    }
   }
 
   log(`إرسال عبر ${options.channel}...`);
-  const result = await sendVia({
-    channel: options.channel,
-    customerKey: primary.key,
-    accountId: options.channel === 'firebase' ? null : options.device,
-    title: options.title,
-    body: options.message
-  });
-
-  let whatsapp = null;
-  if (options.whatsappTo) {
-    const target = await findCustomer(options.whatsappTo);
-    log(`واتساب إلى ${target.phone || options.whatsappTo} عبر الجهاز #${options.whatsappDevice}...`);
-    whatsapp = await sendVia({ channel: 'whatsapp_device', customerKey: target.key, accountId: options.whatsappDevice, title: options.title, body: options.message });
+  try {
+    result = await sendVia({
+      channel: options.channel,
+      customerKey: primary.key,
+      accountId: options.channel === 'firebase' ? null : options.device,
+      title: options.title,
+      body: options.message
+    });
+  } catch (error) {
+    failures.push(`${options.channel}: ${error.message}`);
+    log(`فشل ${options.channel}: ${error.message}`);
   }
 
-  if (options.json) log(JSON.stringify({ fcmOrPrimary: result.send, whatsapp: whatsapp?.send || null }, null, 2));
+  if (options.whatsappTo) {
+    try {
+      const target = await findCustomer(options.whatsappTo);
+      log(`واتساب إلى ${target.phone || options.whatsappTo} عبر الجهاز #${options.whatsappDevice}...`);
+      whatsapp = await sendVia({ channel: 'whatsapp_device', customerKey: target.key, accountId: options.whatsappDevice, title: options.title, body: options.message });
+    } catch (error) {
+      failures.push(`whatsapp_device: ${error.message}`);
+      log(`فشل whatsapp_device: ${error.message}`);
+    }
+  }
+
+  if (options.json) log(JSON.stringify({ primary: result?.send || null, whatsapp: whatsapp?.send || null, failures }, null, 2));
+  if (failures.length) {
+    const error = new Error(failures.join(' | '));
+    error.partial = { primary: result?.send || null, whatsapp: whatsapp?.send || null };
+    throw error;
+  }
   return { ...result, whatsapp };
 }
 
