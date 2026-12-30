@@ -151,6 +151,9 @@ const TITLES = {
   'android-data': ['إدارة بيانات الهواتف', 'بيانات يرسلها الهاتف بعد موافقة مالكه والأذونات الرسمية'],
   channels: ['القنوات', 'قنوات التواصل وربط واتساب'],
   whatsapp: ['حسابات واتساب', 'أرقام واتساب المرتبطة بالقنوات'],
+  'ai-replies': ['ردود المساعد المقترحة', 'وضع copilot: راجع الرد قبل إرساله للعميل'],
+  'order-drafts': ['مسودات الطلبات', 'طلبات جُمعت من المحادثة بأسعار المتجر وتحتاج اعتماد الموظف'],
+  'bot-insights': ['إحصاءات البوت', 'الأسئلة المتكررة، النواقص، التحويل البشري، ومسودات الطلبات'],
   campaigns: ['الحملات', 'الرسائل الجماعية تتطلب موافقة صريحة'],
   marketing: ['التسويق الموحد', 'جمهور واحد، رسائل، قنوات، مهام وموافقات من محرك التنفيذ المركزي'],
   'command-center': ['مركز قيادة الذكاء الاصطناعي', 'أرسل أوامر عربية، راجع الخطة، ووافق على العمليات الحساسة'],
@@ -1132,8 +1135,34 @@ async function renderWhatsapp() {
     <div class="card" style="margin-top:14px"><div class="toolbar"><h3>الأرقام والحسابات</h3><button class="btn primary" id="open-whatsapp-web">فتح WhatsApp Web يدويًا</button></div>
     <div class="table-wrap"><table><thead><tr><th>القناة</th><th>الرقم</th><th>التسمية</th><th>الحالة</th></tr></thead><tbody>
     ${whatsapp.flatMap((c) => c.accounts.map((a) => `<tr><td>${esc(c.name)}</td><td dir="ltr">${esc(a.phone)}</td><td>${esc(a.label || '—')}</td><td><span class="badge ${esc(a.status)}">${channelStatus(a.status)}</span></td></tr>`)).join('') || '<tr><td colspan="4" class="empty">لا حسابات مرتبطة</td></tr>'}
-    </tbody></table></div></div>`;
+    </tbody></table></div></div>
+    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>جسر واتساب (Relay)</h3><button class="btn" id="relay-poll">سحب رسالة الآن</button></div>
+    <div id="relay-status" class="note">جارٍ فحص الإعداد…</div></div>`;
   $('#open-whatsapp-web').onclick = openWhatsappWebManually;
+  loadRelayStatus();
+  $('#relay-poll').onclick = async () => {
+    const btn = $('#relay-poll');
+    btn.disabled = true;
+    try {
+      const result = await api('/api/whatsapp/relay/poll', { method: 'POST' });
+      toast(result.claimed ? `تم سحب حدث #${result.id} — ${result.delivered ? 'تمت المعالجة' : 'فشلت المعالجة وسيعاد المحاولة'}` : 'لا توجد رسائل جديدة', result.delivered === false ? 'error' : 'ok');
+    } catch (error) { toast(error.message, 'error'); }
+    btn.disabled = false;
+    loadRelayStatus();
+  };
+}
+
+async function loadRelayStatus() {
+  const box = $('#relay-status');
+  if (!box) return;
+  try {
+    const status = await api('/api/whatsapp/relay/status');
+    box.innerHTML = status.enabled && status.configured
+      ? `مفعّل — <span dir="ltr">${esc(status.baseUrl || '')}</span>`
+      : 'غير مفعّل. فعّل whatsappRelay في config/local.json (enabled/baseUrl/keyId/secret) بعد تهيئة relay على السيرفر.';
+  } catch (error) {
+    box.textContent = error.message;
+  }
 }
 
 function openWhatsappWebManually() {
@@ -4287,6 +4316,108 @@ function debounce(fn, wait) {
   return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), wait); };
 }
 
+/* ------------------- copilot / order drafts / bot insights ------------------- */
+
+async function renderAiReplies() {
+  const data = await api('/api/ai/replies?status=pending');
+  const items = Array.isArray(data.items) ? data.items : [];
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>ردود المساعد المقترحة</h3><button class="btn" id="refresh-replies">تحديث</button></div>
+    <div class="note">في وضع copilot لا يُرسل المساعد أي رد تلقائيًا. راجع النص ثم أرسله أو ارفضه.</div>
+    <div class="table-wrap"><table><thead><tr><th>المحادثة</th><th>الرقم</th><th>الرد المقترح</th><th>المزود</th><th>الوقت</th><th></th></tr></thead><tbody>
+    ${items.map((item) => `<tr>
+      <td>#${esc(item.conversationId)}</td>
+      <td dir="ltr">${esc(item.phone || '—')}</td>
+      <td>${esc(item.text || '')}</td>
+      <td>${esc(item.provider || '—')}</td>
+      <td>${fmt(item.createdAt)}</td>
+      <td class="actions"><button class="btn sm primary" data-send-reply="${esc(item.id)}">إرسال</button><button class="btn sm" data-reject-reply="${esc(item.id)}">رفض</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">لا ردود معلّقة</td></tr>'}
+    </tbody></table></div></div>`;
+  $('#refresh-replies').onclick = renderAiReplies;
+  $$('[data-send-reply]').forEach((btn) => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/ai/replies/${encodeURIComponent(btn.dataset.sendReply)}/send`, { method: 'POST' });
+        toast('تم إرسال الرد', 'ok');
+        renderAiReplies();
+      } catch (error) { toast(error.message, 'error'); btn.disabled = false; }
+    };
+  });
+  $$('[data-reject-reply]').forEach((btn) => {
+    btn.onclick = async () => {
+      const reason = prompt('سبب رفض الرد المقترح (اختياري):') || '';
+      btn.disabled = true;
+      try {
+        await api(`/api/ai/replies/${encodeURIComponent(btn.dataset.rejectReply)}/reject`, { method: 'POST', body: { reason } });
+        toast('تم رفض الرد', 'ok');
+        renderAiReplies();
+      } catch (error) { toast(error.message, 'error'); btn.disabled = false; }
+    };
+  });
+}
+
+const DRAFT_STATUS_LABEL = { draft: 'مسودة', confirmed: 'بانتظار الاعتماد', approved: 'معتمدة', canceled: 'ملغاة' };
+
+async function renderOrderDrafts() {
+  S.orderDraftStatus = S.orderDraftStatus || '';
+  const query = `limit=100${S.orderDraftStatus ? `&status=${encodeURIComponent(S.orderDraftStatus)}` : ''}`;
+  const data = await api(`/api/order-drafts?${query}`);
+  const items = Array.isArray(data.items) ? data.items : [];
+  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>مسودات الطلبات من المحادثة</h3>
+    <select id="draft-filter">${[['', 'كل الحالات'], ['draft', 'مسودة'], ['confirmed', 'بانتظار الاعتماد'], ['approved', 'معتمدة'], ['canceled', 'ملغاة']].map(([value, label]) => `<option value="${value}" ${S.orderDraftStatus === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+    <div class="note">الإجماليات محسوبة برمجيًا من أسعار المتجر وقت الإنشاء. لا تُعتمد أي مسودة قبل تأكيد العميل ومراجعة الموظف، والدفع عند الاستلام فقط.</div>
+    <div class="table-wrap"><table><thead><tr><th>#</th><th>العميل</th><th>الهاتف</th><th>المدينة</th><th>القطع</th><th>الإجمالي</th><th>الدفع</th><th>الحالة</th><th>التاريخ</th><th></th></tr></thead><tbody>
+    ${items.map((item) => `<tr>
+      <td>${item.id}</td>
+      <td>${esc(item.customerName || '—')}</td>
+      <td dir="ltr">${esc(item.phone || '—')}</td>
+      <td>${esc(item.city || '—')}</td>
+      <td title="${esc((item.items || []).map((line) => `${line.name} × ${line.quantity}`).join(' | '))}">${(item.items || []).length}</td>
+      <td>${money(item.total)} ${esc(item.currency || '')}</td>
+      <td>${item.paymentMethod === 'cod' ? 'عند الاستلام' : esc(item.paymentMethod || '—')}</td>
+      <td><span class="badge">${esc(DRAFT_STATUS_LABEL[item.status] || item.status)}</span>${item.checkoutLink ? ` <a href="${esc(safeHttpUrl(item.checkoutLink) || '#')}" target="_blank" rel="noopener noreferrer">سلة المتصفح</a>` : ''}</td>
+      <td>${fmt(item.createdAt)}</td>
+      <td class="actions">${item.status === 'approved' || item.status === 'canceled' ? '' : `<button class="btn sm primary" data-approve-draft="${item.id}">اعتماد</button><button class="btn sm" data-cancel-draft="${item.id}">إلغاء</button>`}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">لا مسودات مطابقة</td></tr>'}
+    </tbody></table></div></div>`;
+
+  $('#draft-filter').onchange = (event) => { S.orderDraftStatus = event.target.value; renderOrderDrafts(); };
+  $$('[data-approve-draft]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!confirm('اعتماد هذه المسودة؟ سيتم تحويلها إلى طلب في المتجر.')) return;
+      btn.disabled = true;
+      try { await api(`/api/order-drafts/${btn.dataset.approveDraft}/approve`, { method: 'POST' }); toast('تم اعتماد المسودة', 'ok'); renderOrderDrafts(); }
+      catch (error) { toast(error.message, 'error'); btn.disabled = false; }
+    };
+  });
+  $$('[data-cancel-draft]').forEach((btn) => {
+    btn.onclick = async () => {
+      const reason = prompt('سبب إلغاء المسودة (اختياري):') || '';
+      btn.disabled = true;
+      try { await api(`/api/order-drafts/${btn.dataset.cancelDraft}/cancel`, { method: 'POST', body: { reason } }); toast('تم إلغاء المسودة', 'ok'); renderOrderDrafts(); }
+      catch (error) { toast(error.message, 'error'); btn.disabled = false; }
+    };
+  });
+}
+
+async function renderBotInsights() {
+  const data = await api('/api/bot/insights?days=7');
+  const counts = data.counts || {};
+  const list = (title, rows, empty) => `<div class="card"><h3>${title}</h3>${(rows || []).map((row) => `<div class="list-item"><span>${esc(row.value)}</span><strong>${row.count}</strong></div>`).join('') || `<div class="empty">${empty}</div>`}</div>`;
+  $('#content').innerHTML = `<div class="card"><h3>إحصاءات البوت — آخر ${esc(data.windowDays || 7)} يوم</h3>
+    <div class="note">تُسجَّل الأسئلة مجهولة الهوية، ونفاد المخزون، والمنتجات غير الموجودة، والتحويل البشري، ودورة حياة مسودات الطلبات.</div>
+    <div class="stats-grid" style="margin-top:12px">
+      ${[['الأسئلة', counts.questions], ['غير موجود', counts.notFound], ['نفاد مخزون', counts.outOfStock], ['تحويل بشري', counts.handoff], ['مسودات منشأة', counts.draftsCreated], ['مؤكدة', counts.draftsConfirmed], ['معتمدة', counts.draftsApproved], ['ملغاة', counts.draftsCancelled]].map(([label, value]) => `<div class="card stat"><div><div class="num">${Number(value || 0)}</div><div class="lbl">${label}</div></div></div>`).join('')}
+    </div></div>
+    <div class="two-col" style="margin-top:14px">
+      ${list('أكثر الأسئلة', data.topQuestions, 'لا أسئلة مسجّلة')}
+      ${list('الأكثر طلبًا وغير موجود', data.topMissing, 'لا نواقص مسجّلة')}
+      ${list('نفاد المخزون', data.topOutOfStock, 'لا نفاد مسجّل')}
+    </div>
+    <div class="card" style="margin-top:14px"><h3>أحدث الأحداث</h3><div class="table-wrap"><table><thead><tr><th>النوع</th><th>السؤال/المنتج</th><th>المحادثة</th><th>الوقت</th></tr></thead><tbody>
+    ${(data.recent || []).map((event) => `<tr><td>${esc(event.type)}</td><td>${esc(event.query || event.meta?.productName || '—')}</td><td>${event.conversationId ? `#${esc(event.conversationId)}` : '—'}</td><td>${fmt(event.createdAt)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا أحداث بعد</td></tr>'}
+    </tbody></table></div></div>`;
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   conversations: renderConversations,
@@ -4299,6 +4430,9 @@ const RENDERERS = {
   'android-data': renderAndroidData,
   channels: renderChannels,
   whatsapp: renderWhatsapp,
+  'ai-replies': renderAiReplies,
+  'order-drafts': renderOrderDrafts,
+  'bot-insights': renderBotInsights,
   campaigns: renderCampaigns,
   marketing: renderMarketing,
   'command-center': renderCommandCenter,
