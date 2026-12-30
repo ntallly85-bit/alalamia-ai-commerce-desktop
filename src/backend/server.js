@@ -564,6 +564,15 @@ function createApiServer({ config, db, services, logs, events }) {
 
   route('GET', /^\/api\/store\/health$/, PERMISSIONS.STORE_VIEW, () => services.store.health());
   route('GET', /^\/api\/store\/capabilities$/, PERMISSIONS.STORE_VIEW, () => services.bridge.capabilities());
+  route('GET', /^\/api\/store\/customers$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.storeCustomers.list({
+    search: query.q || query.search || '',
+    page: Number(query.page) || 1,
+    pageSize: Number(query.pageSize) || 50,
+    registeredOnly: query.registered === 'true' ? true : query.registered === 'false' ? false : null,
+    force: query.refresh === 'true'
+  }));
+  route('GET', /^\/api\/store\/customers\/summary$/, PERMISSIONS.CUSTOMERS_VIEW, ({ query }) => services.storeCustomers.summary({ force: query.refresh === 'true' }));
+  route('GET', /^\/api\/store\/sales\/summary$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.store.salesSummary({ days: Number(query.days) || 30 }));
   route('GET', /^\/api\/store\/orders$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.storeOrders.list({ days: Number(query.days) || 30, limit: Number(query.limit) || 50, offset: Number(query.offset) || 0, unreadOnly: query.unreadOnly === 'true' }));
   route('POST', /^\/api\/store\/orders\/sync$/, PERMISSIONS.STORE_VIEW, ({ body }) => services.storeOrders.sync({ days: Number(body?.days) || 7, limit: Number(body?.limit) || 50, offset: Number(body?.offset) || 0 }));
   route('GET', /^\/api\/store\/orders\/sync-status$/, PERMISSIONS.STORE_VIEW, () => services.storeOrders.status());

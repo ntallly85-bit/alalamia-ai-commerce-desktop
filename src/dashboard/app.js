@@ -680,9 +680,10 @@ async function renderStoreCatalog() {
 /* ----------------------------- dashboard ----------------------------- */
 
 async function renderDashboard() {
-  const [stats, conversations] = await Promise.all([
+  const [stats, conversations, storeData] = await Promise.all([
     api('/api/stats'),
-    api('/api/conversations?limit=6')
+    api('/api/conversations?limit=6'),
+    loadStoreOverview()
   ]);
   const cards = [
     ['المحادثات المفتوحة', stats.conversationsOpen, '💬'],
@@ -722,7 +723,48 @@ async function renderDashboard() {
           <button class="btn sm" onclick="navigate('connection')">الإعدادات</button>
         </div>
       </div>
-    </div>`;
+    </div>
+    ${storeOverviewHtml(storeData)}`;
+}
+
+// بيانات المتجر الحقيقية (Laravel) للوحة: مبيعات وطلبات وعملاء.
+async function loadStoreOverview() {
+  try {
+    const [sales, customers] = await Promise.all([
+      api('/api/store/sales/summary?days=30'),
+      api('/api/store/customers/summary')
+    ]);
+    return { ok: true, sales, customers };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+function storeOverviewHtml(data) {
+  const actions = `<div class="actions"><button class="btn sm" onclick="navigate('customers')">عملاء المتجر</button><button class="btn sm" onclick="navigate('orders')">طلبات المتجر</button><button class="btn sm" onclick="checkBridge()">فحص الجسر</button></div>`;
+  if (!data || !data.ok) {
+    return `<div class="card" style="margin-top:16px"><div class="toolbar"><h3>المتجر (Laravel)</h3></div>
+      <div class="note danger">تعذر جلب بيانات المتجر الحقيقية: ${esc(data?.error || 'خطأ غير معروف')}
+      <div class="small" style="margin-top:6px">هذه البطاقات تقرأ من Laravel عبر الجسر؛ إن كانت فارغة فالمشكلة في مفتاح الجسر أو الشبكة لا في قاعدة البيانات المحلية.</div></div>
+      ${actions}</div>`;
+  }
+  const totals = data.sales?.totals || {};
+  const daily = Array.isArray(data.sales?.daily) ? data.sales.daily : [];
+  const today = daily[daily.length - 1] || {};
+  const customers = data.customers || {};
+  const rows = [
+    ['طلبات 30 يومًا', String(totals.orders ?? 0)],
+    ['مبيعات 30 يومًا', money(totals.revenue ?? 0)],
+    ['طلبات اليوم', String(today.orders ?? 0)],
+    ['مبيعات اليوم', money(today.revenue ?? 0)],
+    ['عملاء المتجر', String(customers.storeTotal ?? customers.customers ?? 0)],
+    ['مسجّل / زائر', `${customers.registered ?? 0} / ${customers.guests ?? 0}`]
+  ];
+  return `<div class="card" style="margin-top:16px">
+    <div class="toolbar"><h3>المتجر (بيانات Laravel الحقيقية)</h3><span class="small muted">العملة ${esc(data.sales?.currency || 'YER')} · تحديث ${fmt(customers.fetchedAt)}</span></div>
+    <div class="kv">${rows.map(([key, value]) => `<dt>${key}</dt><dd>${esc(value)}</dd>`).join('')}</div>
+    ${actions}
+  </div>`;
 }
 
 async function checkBridge() {
@@ -970,17 +1012,95 @@ function newConversationModal() {
 /* ----------------------------- customers ----------------------------- */
 
 async function renderCustomers() {
+  const source = S.customerSource || 'store';
+  $('#content').innerHTML = `<div class="card">
+    <div class="toolbar">
+      <h3>العملاء</h3>
+      <div class="chat-tabs">
+        <button class="btn ${source === 'store' ? 'primary' : ''}" data-cust-src="store">عملاء المتجر (Laravel)</button>
+        <button class="btn ${source === 'local' ? 'primary' : ''}" data-cust-src="local">العملاء المحليون</button>
+      </div>
+    </div>
+    <div id="cust-panel"><div class="empty">جارٍ التحميل…</div></div>
+  </div>`;
+  $$('[data-cust-src]').forEach((btn) => { btn.onclick = () => { S.customerSource = btn.dataset.custSrc; renderCustomers(); }; });
+  if (source === 'store') await renderStoreCustomers();
+  else await renderLocalCustomers();
+}
+
+async function renderLocalCustomers() {
   const data = await api('/api/customers?limit=200');
-  $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>العملاء (${data.total})</h3><input id="cust-search" placeholder="بحث بالاسم أو الرقم" style="max-width:260px"></div>
+  $('#cust-panel').innerHTML = `<p class="small muted">هؤلاء عملاء وردت محادثاتهم على هذا الجهاز فقط. للمبيعات الفعلية استخدم تبويب عملاء المتجر.</p>
+    <div class="toolbar"><input id="cust-search" placeholder="بحث بالاسم أو الرقم" style="max-width:260px"></div>
     <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>الرقم</th><th>القناة</th><th>محادثات</th><th>آخر نشاط</th><th></th></tr></thead><tbody id="cust-body">
     ${data.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا يوجد عملاء</td></tr>'}
-    </tbody></table></div></div>`;
+    </tbody></table></div>`;
   $('#cust-search').oninput = debounce(async (event) => {
     const res = await api(`/api/customers?q=${encodeURIComponent(event.target.value)}`);
     $('#cust-body').innerHTML = res.items.map(customerRow).join('') || '<tr><td colspan="6" class="empty">لا نتائج</td></tr>';
     bindCustomerButtons();
   }, 300);
   bindCustomerButtons();
+}
+
+async function renderStoreCustomers(page = 1, search = '') {
+  const panel = $('#cust-panel');
+  panel.innerHTML = '<div class="empty">جارٍ جلب عملاء المتجر من Laravel…</div>';
+  let data;
+  try {
+    data = await api(`/api/store/customers?page=${page}&pageSize=50&q=${encodeURIComponent(search)}`);
+  } catch (error) {
+    panel.innerHTML = `<div class="note danger">تعذر جلب عملاء المتجر: ${esc(error.message)}
+      <div class="small" style="margin-top:6px">تأكد من ضبط مفتاح الجسر في «الاتصال والجسر»، ومن أن المتجر يسمح بـ crm.audience.query.</div>
+      <button class="btn sm" id="cust-retry" style="margin-top:8px">إعادة المحاولة</button></div>`;
+    const retry = $('#cust-retry');
+    if (retry) retry.onclick = () => renderStoreCustomers(page, search);
+    return;
+  }
+  const summary = data.summary || {};
+  const pages = Math.max(1, Math.ceil(data.total / (data.pageSize || 50)));
+  panel.innerHTML = `
+    <div class="grid cards" style="margin-bottom:12px">
+      <div class="card stat"><div><div class="num">${esc(String(summary.storeTotal ?? data.total))}</div><div class="lbl">عملاء المتجر</div></div><div class="ico">👥</div></div>
+      <div class="card stat"><div><div class="num">${esc(String(summary.registered ?? 0))}</div><div class="lbl">مسجّل</div></div><div class="ico">✅</div></div>
+      <div class="card stat"><div><div class="num">${esc(String(summary.guests ?? 0))}</div><div class="lbl">زائر</div></div><div class="ico">🕶️</div></div>
+      <div class="card stat"><div><div class="num">${esc(String(summary.orders ?? 0))}</div><div class="lbl">إجمالي الطلبات</div></div><div class="ico">🧾</div></div>
+      <div class="card stat"><div><div class="num">${money(summary.revenue ?? 0)}</div><div class="lbl">إجمالي الشراء</div></div><div class="ico">💰</div></div>
+    </div>
+    <div class="toolbar">
+      <input id="store-cust-search" placeholder="بحث بالاسم أو رقم الهاتف" value="${esc(search)}" style="max-width:280px">
+      <span class="small muted">${data.total} نتيجة · صفحة ${data.page} من ${pages} · تحديث ${fmt(data.fetchedAt)}</span>
+      <button class="btn sm" id="store-cust-refresh">تحديث من المتجر</button>
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>الهاتف</th><th>النوع</th><th>الطلبات</th><th>إجمالي الشراء</th><th>متوسط الطلب</th><th>آخر طلب</th><th>المنتجات</th></tr></thead><tbody>
+    ${data.items.map(storeCustomerRow).join('') || '<tr><td colspan="8" class="empty">لا نتائج</td></tr>'}
+    </tbody></table></div>
+    <div class="actions" style="margin-top:12px">
+      <button class="btn sm" id="store-cust-prev" ${data.page <= 1 ? 'disabled' : ''}>السابق</button>
+      <button class="btn sm" id="store-cust-next" ${data.page >= pages ? 'disabled' : ''}>التالي</button>
+    </div>`;
+  const searchInput = $('#store-cust-search');
+  if (searchInput) searchInput.oninput = debounce((event) => renderStoreCustomers(1, event.target.value), 400);
+  if ($('#store-cust-prev')) $('#store-cust-prev').onclick = () => renderStoreCustomers(data.page - 1, search);
+  if ($('#store-cust-next')) $('#store-cust-next').onclick = () => renderStoreCustomers(data.page + 1, search);
+  if ($('#store-cust-refresh')) $('#store-cust-refresh').onclick = async () => {
+    await api('/api/store/customers?refresh=true&pageSize=1').catch(() => null);
+    renderStoreCustomers(page, search);
+  };
+}
+
+function storeCustomerRow(c) {
+  const badge = c.isGuest ? '<span class="badge">زائر</span>' : '<span class="badge ok">مسجّل</span>';
+  return `<tr>
+    <td>${esc(c.name || '—')}</td>
+    <td dir="ltr">${esc(c.phone || '—')}</td>
+    <td>${badge}</td>
+    <td>${c.orders}</td>
+    <td>${money(c.totalSpent)}</td>
+    <td>${money(c.avgOrder)}</td>
+    <td>${fmt(c.lastOrderAt)}</td>
+    <td class="small muted">${esc((c.products || []).join('، ') || '—')}</td>
+  </tr>`;
 }
 
 function customerRow(c) {
