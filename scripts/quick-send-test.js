@@ -5,12 +5,18 @@
 const DEFAULT_BASE = process.env.ALALAMIA_BASE_URL || 'http://127.0.0.1:4711';
 
 function parseArgs(argv) {
-  const options = { base: DEFAULT_BASE, device: null, phone: '', message: 'رسالة اختبار من العالمية', mode: 'live', token: '', user: 'admin', password: '', timeoutSeconds: 90, json: false };
+  const options = {
+    base: DEFAULT_BASE, channel: 'sms', device: null, phone: '', name: '', title: 'العالمية',
+    message: 'رسالة اختبار من العالمية', mode: 'live', token: '', user: 'admin', password: '', timeoutSeconds: 90, json: false
+  };
   for (const arg of argv) {
     const [flag, value] = arg.split('=');
     if (flag === '--help' || flag === '-h') options.help = true;
     else if (flag === '--json') options.json = true;
     else if (flag === '--base') options.base = value || options.base;
+    else if (flag === '--channel') options.channel = value || options.channel;
+    else if (flag === '--name') options.name = value || '';
+    else if (flag === '--title') options.title = value || options.title;
     else if (flag === '--device') options.device = Number(value);
     else if (flag === '--phone') options.phone = String(value || '').replace(/\D/g, '');
     else if (flag === '--message') options.message = value || options.message;
@@ -22,8 +28,10 @@ function parseArgs(argv) {
     else throw new Error(`خيار غير معروف: ${arg}`);
   }
   if (options.help) return options;
-  if (!Number.isSafeInteger(options.device) || options.device <= 0) throw new Error('--device مطلوب (مثال: --device=8)');
-  if (!/^\d{7,15}$/.test(options.phone)) throw new Error('--phone مطلوب بأرقام فقط (مثال: --phone=777255617)');
+  if (!['sms', 'whatsapp_device', 'firebase'].includes(options.channel)) throw new Error('--channel يجب أن يكون sms أو whatsapp_device أو firebase');
+  if (!options.phone && !options.name) throw new Error('حدد المستلم بـ --phone أو --name');
+  if (options.channel !== 'firebase' && (!Number.isSafeInteger(options.device) || options.device <= 0)) throw new Error('--device مطلوب لقنوات الهاتف (مثال: --device=8)');
+  if (options.phone && !/^\d{7,15}$/.test(options.phone)) throw new Error('--phone بأرقام فقط (مثال: --phone=777255617)');
   if (!['live', 'dry_run'].includes(options.mode)) throw new Error('--mode يجب أن يكون live أو dry_run');
   return options;
 }
@@ -31,8 +39,11 @@ function parseArgs(argv) {
 function usage() {
   console.log(`الاستخدام: node scripts/quick-send-test.js --device=8 --phone=777255617 [خيارات]
 
-  --device=<id>        معرّف جهاز Android (من صفحة الأجهزة)
+  --channel=<name>     sms | whatsapp_device | firebase (افتراضي sms)
+  --device=<id>        معرّف جهاز Android (مطلوب لقنوات الهاتف)
   --phone=<digits>     رقم المستلم (مثال: 777255617)
+  --name=<text>        اسم العميل في المتجر (مثال: salah ssq)
+  --title=<text>       عنوان الإشعار (قناة firebase فقط)
   --message=<text>     نص الرسالة (افتراضي: رسالة اختبار من العالمية)
   --mode=live|dry_run  إرسال حقيقي أو تجربة بلا إرسال (افتراضي live)
   --base=<url>         عنوان الخادم المحلي (افتراضي http://127.0.0.1:4711)
@@ -70,17 +81,27 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
     token = login.token;
   }
 
-  const customers = await request(base, `/api/store/customers?q=${options.phone}&pageSize=5`, { token });
-  const match = (customers.items || []).find((item) => String(item.phone || '').replace(/\D/g, '').endsWith(options.phone));
-  if (!match) throw new Error(`الرقم ${options.phone} غير موجود بين عملاء المتجر؛ أرسل إلى رقم مسجّل أو أضف العميل أولًا`);
-  log(`العميل: ${match.name || 'بدون اسم'} · ${match.phone} · طلبات ${match.orders}`);
+  const term = options.phone || options.name;
+  const customers = await request(base, `/api/store/customers?q=${encodeURIComponent(term)}&pageSize=25`, { token });
+  const items = customers.items || [];
+  const digits = options.phone ? options.phone.replace(/\D/g, '') : '';
+  const match = options.phone
+    ? items.find((item) => String(item.phone || '').replace(/\D/g, '').endsWith(digits))
+    : items.find((item) => String(item.name || '').trim().toLowerCase().includes(options.name.trim().toLowerCase()));
+  if (!match) throw new Error(`لم أجد العميل «${term}» بين عملاء المتجر؛ تحقق من الاسم أو الرقم`);
+  log(`العميل: ${match.name || 'بدون اسم'} · ${match.phone || 'بلا هاتف'} · طلبات ${match.orders}`);
+  if (options.channel === 'firebase') {
+    const settings = await request(base, '/api/notifications/fcm/settings', { token });
+    log(`وضع FCM: ${settings.mode}${settings.liveEnabled ? ' (allowLive)' : ' بلا allowLive'} — ${settings.liveActive ? 'إرسال حقيقي' : 'تجربة فقط'}`);
+    if (options.mode === 'live' && !settings.liveActive) throw new Error('إشعارات Firebase غير مفعّلة للإرسال الحقيقي؛ فعّل live + allowLive من لوحة التحكم أولًا');
+  }
 
   const payload = {
     mode: options.mode,
-    channel: 'sms',
-    accountId: options.device,
+    channel: options.channel,
+    ...(options.channel === 'firebase' ? {} : { accountId: options.device }),
     audience: { mode: 'single', customerKeys: [match.key] },
-    message: { body: options.message }
+    message: options.channel === 'firebase' ? { title: options.title, body: options.message } : { body: options.message }
   };
   const preview = await request(base, '/api/marketing/quick-send/preview', { method: 'POST', token, body: payload });
   log(`المعاينة: مقبول ${preview.eligibleCount} · مستبعد ${preview.excludedCount} · جاهز ${preview.readiness?.ready ? 'نعم' : 'لا'}`);
