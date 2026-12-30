@@ -104,12 +104,21 @@ function createAndroidDataService({ db, logs, events }) {
       fields.forEach(() => params.push(q));
     }
     const rows = db.all(`SELECT t.*, d.device_name FROM ${spec.table} t JOIN android_devices d ON d.id = t.device_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY t.${kind === 'contacts' ? 'display_name' : kind === 'messages' || kind === 'calls' || kind === 'notifications' ? 'id' : 'id'} DESC LIMIT ?`, [...params, limit]);
-    return { items: rows.map((row) => ({ ...mapRow(row, kind), deviceName: row.device_name })), total: rows.length };
+    const items = rows.map((row) => ({ ...mapRow(row, kind), deviceName: row.device_name }));
+    const unique = options.deviceId ? items : dedupeItems(kind, items);
+    return { items: unique, total: unique.length };
+  }
+
+  function uniqueCount(kind) {
+    if (kind === 'contacts') return db.get(`SELECT COUNT(DISTINCT lower(trim(COALESCE(display_name,''))) || '|' || COALESCE(NULLIF(trim(normalized_phone),''), NULLIF(trim(phone_number),''), '')) AS n FROM android_contacts`)?.n || 0;
+    if (kind === 'messages') return db.get(`SELECT COUNT(DISTINCT lower(trim(COALESCE(address,''))) || '|' || lower(trim(COALESCE(body,''))) || '|' || COALESCE(message_timestamp,'') || '|' || COALESCE(message_type,'')) AS n FROM android_messages`)?.n || 0;
+    if (kind === 'calls') return db.get(`SELECT COUNT(DISTINCT lower(trim(COALESCE(phone_number,''))) || '|' || COALESCE(call_timestamp,'') || '|' || COALESCE(call_type,'') || '|' || COALESCE(duration_seconds,'')) AS n FROM android_calls`)?.n || 0;
+    return db.get(`SELECT COUNT(DISTINCT COALESCE(NULLIF(fingerprint,''), lower(trim(COALESCE(package_name,''))) || '|' || lower(trim(COALESCE(source,''))) || '|' || lower(trim(COALESCE(sender,''))) || '|' || lower(trim(COALESCE(title,''))) || '|' || lower(trim(COALESCE(text,''))) || '|' || lower(trim(COALESCE(group_key,''))))) AS n FROM android_notifications`)?.n || 0;
   }
 
   function summary() {
     const devices = db.all('SELECT id, device_name AS deviceName, status, approval_status AS approvalStatus, last_seen_at AS lastSeenAt, last_sync_at AS lastSyncAt FROM android_devices ORDER BY id DESC');
-    return { devices: devices.map((item) => ({ ...item, contacts: count('android_contacts', item.id), messages: count('android_messages', item.id), calls: count('android_calls', item.id), notifications: count('android_notifications', item.id) })), totals: Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, count(KINDS[kind].table)])) };
+    return { devices: devices.map((item) => ({ ...item, contacts: count('android_contacts', item.id), messages: count('android_messages', item.id), calls: count('android_calls', item.id), notifications: count('android_notifications', item.id) })), totals: Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, uniqueCount(kind)])) };
   }
 
   function count(table, deviceId = null) {
@@ -121,6 +130,26 @@ function createAndroidDataService({ db, logs, events }) {
 
 function camel(value) {
   return String(value).replace(/_([a-z])/g, (_, char) => char.toUpperCase());
+}
+
+function contentKey(kind, item) {
+  const norm = (value) => String(value ?? '').trim().toLowerCase();
+  if (kind === 'contacts') return `${norm(item.name)}|${norm(item.normalizedPhone || item.phone)}`;
+  if (kind === 'messages') return `${norm(item.address)}|${norm(item.body)}|${norm(item.timestamp)}|${norm(item.type)}`;
+  if (kind === 'calls') return `${norm(item.phone)}|${norm(item.timestamp)}|${norm(item.type)}|${norm(item.durationSeconds)}`;
+  return item.fingerprint || `${norm(item.packageName)}|${norm(item.source)}|${norm(item.sender)}|${norm(item.title)}|${norm(item.text)}|${norm(item.groupKey)}`;
+}
+
+function dedupeItems(kind, items) {
+  const seen = new Set();
+  const unique = [];
+  for (const item of items) {
+    const key = contentKey(kind, item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
 }
 
 function epochMs(value) {

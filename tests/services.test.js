@@ -146,8 +146,8 @@ test('Android data ingest rejects oversized batches and upserts chunked uploads'
   const devices = createDeviceService({ db, logs, events, autoApprove: true });
   const registered = devices.register({ deviceUuid: 'android-data-001', deviceName: 'هاتف البيانات' });
   const session = { deviceId: registered.device.id };
-  const messages = (n, prefix) => Array.from({ length: n }, (_, i) => ({
-    messageId: `${prefix}-${i}`, address: '+966500000000', body: `نص ${i}`, messageType: '1', messageTimestamp: '1700000000000', readState: '1'
+  const messages = (n, prefix, offset = 0) => Array.from({ length: n }, (_, i) => ({
+    messageId: `${prefix}-${i}`, address: '+966500000000', body: `نص ${offset + i}`, messageType: '1', messageTimestamp: '1700000000000', readState: '1'
   }));
 
   // A single oversized array is rejected as a whole; the phone must chunk to <=500.
@@ -156,7 +156,7 @@ test('Android data ingest rejects oversized batches and upserts chunked uploads'
   const first = androidData.ingest(session, { messages: messages(200, 'b'), contacts: [{ contactId: 'c1', displayName: 'اسم', phoneNumber: '0500000000' }] });
   assert.equal(first.messages, 200);
   assert.equal(first.contacts, 1);
-  assert.equal(androidData.ingest(session, { messages: messages(200, 'c') }).messages, 200);
+  assert.equal(androidData.ingest(session, { messages: messages(200, 'c', 1000) }).messages, 200);
 
   // Re-sending an identical chunk upserts instead of duplicating.
   const again = androidData.ingest(session, { messages: messages(200, 'b') });
@@ -263,6 +263,35 @@ test('migration 35 removes duplicate Android notifications and recovers arrival 
   assert.equal(db.get('SELECT COUNT(*) AS n FROM android_contacts').n, 1);
   assert.equal(db.get('SELECT COUNT(*) AS n FROM android_messages').n, 1);
   assert.equal(db.get('SELECT COUNT(*) AS n FROM android_calls').n, 1);
+  db.close();
+});
+
+test('Android data list and summary collapse duplicates across devices', async () => {
+  const { db, logs, events } = await setup();
+  const androidData = createAndroidDataService({ db, logs, events });
+  const devices = createDeviceService({ db, logs, events, autoApprove: true });
+  const first = devices.register({ deviceUuid: 'android-cross-a', deviceName: 'هاتف أ' });
+  const second = devices.register({ deviceUuid: 'android-cross-b', deviceName: 'هاتف ب' });
+  const contact = { contactId: 'c1', displayName: 'اسم', phoneNumber: '0500000000', normalizedPhone: '0500000000' };
+  const message = { messageId: 'm1', address: '+966500000000', body: 'نص', messageType: '1', messageTimestamp: '1700000000000' };
+  const call = { callId: 'k1', phoneNumber: '+966500000000', callType: '1', durationSeconds: '10', callTimestamp: '1700000000000' };
+  const notification = {
+    notificationId: 'n1', packageName: 'com.whatsapp', source: 'whatsapp', sender: 'عميل', title: 'عميل',
+    text: 'نص', groupKey: 'g1', isMessage: true, previewAvailable: true, arrivalTime: 1700000000000
+  };
+  androidData.ingest({ deviceId: first.device.id }, { contacts: [contact], messages: [message], calls: [call], whatsappNotifications: [notification] });
+  androidData.ingest({ deviceId: second.device.id }, { contacts: [contact], messages: [message], calls: [call], whatsappNotifications: [{ ...notification, notificationId: 'n2' }] });
+  const summary = androidData.summary();
+  assert.equal(summary.totals.contacts, 1);
+  assert.equal(summary.totals.messages, 1);
+  assert.equal(summary.totals.calls, 1);
+  assert.equal(summary.totals.notifications, 1);
+  assert.equal(androidData.list('contacts').items.length, 1);
+  assert.equal(androidData.list('messages').items.length, 1);
+  assert.equal(androidData.list('calls').items.length, 1);
+  assert.equal(androidData.list('notifications').items.length, 1);
+  assert.equal(androidData.list('contacts', { deviceId: first.device.id }).items.length, 1);
+  assert.equal(androidData.list('contacts', { deviceId: second.device.id }).items.length, 1);
   db.close();
 });
 
