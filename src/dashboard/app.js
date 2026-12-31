@@ -455,6 +455,7 @@ async function navigate(view) {
   S.view = view;
   if (S.statusTimer) { clearInterval(S.statusTimer); S.statusTimer = null; }
   if (S.ordersPollTimer) { clearInterval(S.ordersPollTimer); S.ordersPollTimer = null; }
+  if (S.wahaTimer) { clearInterval(S.wahaTimer); S.wahaTimer = null; }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   revealNavGroup(view);
   const [title, subtitle] = TITLES[view] || ['', ''];
@@ -1545,8 +1546,20 @@ async function renderWhatsapp() {
     <div class="card" style="margin-top:14px"><div class="toolbar"><h3>جسر واتساب (Relay)</h3><button class="btn" id="relay-poll">سحب رسالة الآن</button>
       <button class="btn" id="relay-poller-toggle">تشغيل السحب التلقائي</button></div>
     <div id="relay-status" class="note">جارٍ فحص الإعداد…</div>
-    <div id="relay-poller" class="note"></div></div>`;
+    <div id="relay-poller" class="note"></div></div>
+    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>WhatsApp Web عبر WAHA (رد فقط)</h3><button class="btn" id="waha-ensure">تشغيل/فحص WAHA</button></div>
+    <div class="note">سياسة الرد فقط: يرد WAHA على الرسائل الواردة فقط، ولا يُستخدم للإرسال التسويقي (يبقى على WhatsApp Cloud الرسمي).</div>
+    <div id="waha-status" class="note">جارٍ فحص حالة WAHA…</div>
+    <div id="waha-qr" style="margin-top:10px"></div></div>`;
   $('#open-whatsapp-web').onclick = openWhatsappWebManually;
+  loadWahaStatus();
+  $('#waha-ensure').onclick = async () => {
+    try {
+      if (window.alalamia?.waha?.ensure) await window.alalamia.waha.ensure();
+      toast('تم طلب تشغيل WAHA؛ ستتحدّث الحالة تلقائيًا.', 'ok');
+    } catch (error) { toast(error.message, 'error'); }
+    loadWahaStatus();
+  };
   loadRelayStatus();
   $('#relay-poll').onclick = async () => {
     const btn = $('#relay-poll');
@@ -1609,6 +1622,38 @@ function openWhatsappWebManually() {
   if (opened) toast('تم فتح WhatsApp Web. امسح QR وسجّل الدخول يدويًا؛ لا يتم التحكم في الجلسة من التطبيق.', 'ok');
   else toast('تعذر فتح نافذة WhatsApp Web؛ اسمح بالنوافذ المنبثقة ثم حاول مجددًا.', 'error');
   return Boolean(opened);
+}
+
+// Phase 7.2 — WAHA status/QR card. Prefers Electron IPC (window.alalamia.waha)
+// and falls back to the backend HTTP routes. Polls every 3s while a QR scan
+// is pending; navigate() clears S.wahaTimer.
+async function loadWahaStatus() {
+  const box = $('#waha-status');
+  const qrBox = $('#waha-qr');
+  if (!box) return;
+  let status;
+  try {
+    status = window.alalamia?.waha?.status ? await window.alalamia.waha.status() : await api('/api/waha/status');
+  } catch (error) {
+    box.textContent = `تعذر قراءة حالة WAHA: ${error.message}`;
+    return;
+  }
+  const labels = { WORKING: 'متصلة وتعمل (WORKING)', SCAN_QR_CODE: 'بانتظار مسح QR من الهاتف', STARTING: 'جارٍ بدء التشغيل…', STOPPED: 'متوقفة — عملية WAHA غير مشغّلة', FAILED: 'فشل تشغيل الجلسة (FAILED)', UNKNOWN: 'حالة غير معروفة' };
+  box.innerHTML = status.up
+    ? `الحالة: <strong>${esc(labels[status.status] || status.status)}</strong>${status.me?.pushName ? ` — ${esc(status.me.pushName)}` : ''}`
+    : 'عملية WAHA غير مشغّلة بعد. اضغط «تشغيل/فحص WAHA» — إن لم تكن حزمة WAHA مثبّتة في هذا التثبيت ستبقى معطّلة دون تأثير على بقية النظام.';
+  if (S.wahaTimer) { clearInterval(S.wahaTimer); S.wahaTimer = null; }
+  if (status.needsQr) {
+    try {
+      const qr = window.alalamia?.waha?.qr ? await window.alalamia.waha.qr() : await api('/api/waha/qr');
+      if (qrBox && qr?.data) qrBox.innerHTML = `<div class="note">امسح رمز QR بهاتف الرقم المرتبط بـ WAHA:</div><img alt="WAHA QR" src="data:${esc(qr.mimetype || 'image/png')};base64,${esc(qr.data)}" style="width:260px;height:260px;object-fit:contain;background:#fff;padding:8px;border-radius:8px">`;
+    } catch (error) {
+      if (qrBox) qrBox.innerHTML = `<div class="note danger">تعذر جلب QR: ${esc(error.message)}</div>`;
+    }
+    S.wahaTimer = setInterval(loadWahaStatus, 3000);
+  } else if (qrBox) {
+    qrBox.innerHTML = '';
+  }
 }
 
 /* ----------------------------- campaigns ----------------------------- */
