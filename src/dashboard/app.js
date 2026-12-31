@@ -2159,7 +2159,7 @@ function quickSendHtml() {
     <p class="small muted">إذا احتوى قالب WhatsApp على متغيرات، اختر قالبًا محفوظًا مطابقًا لنصه؛ ستُعرض وتُرسل قيم كل متغير لكل مستلم. اسم القالب واعتماده لدى Meta يحتاجان التحقق من إعدادات WhatsApp الخارجية.</p>
     <label class="field" style="margin-top:8px">نص الرسالة<textarea id="qs-body" rows="4" maxlength="4096" placeholder="مرحبًا {{name}}، {{product_name}}..."></textarea></label>
     <div id="qs-product" style="margin-top:10px;display:none">${productPickerHtml('qs', { label: 'المنتج المرتبط بالرسالة' })}</div>
-    <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="qs-preview-btn">4. معاينة المستلمين والرسالة</button></div>
+    <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="qs-preview-btn">إرسال فوري الآن</button><span class="small muted">نقرة واحدة: يُحلّ المستلمون ويُرسَل مباشرة بلا موافقة منفصلة وبلا خطوة معاينة. النتائج تظهر أدناه وفي السجل.</span></div>
     <div id="qs-preview" style="margin-top:12px">${quickPreviewHtml(state.preview)}</div>
     <div id="qs-result" style="margin-top:12px">${quickResultHtml(state.result)}</div>
   </div>
@@ -2176,7 +2176,7 @@ function quickPreviewHtml(preview) {
   const channel = preview.channel || {};
   const dataStatus = preview.audience?.dataStatus || preview.audience?.provenance?.data_status || 'unverified';
   const dataSource = preview.selection?.source || preview.audience?.provenance?.source_system || 'Laravel';
-  return `<div class="note ${preview.readiness?.ready ? '' : 'danger'}"><strong>${preview.readiness?.ready ? 'جاهزة للإرسال بعد موافقتك' : 'غير جاهزة'}</strong> · القناة: ${esc(marketingChannelLabel(channel))} · ${esc(marketingChannelStatusLabel(channel.status))} · نوع الإرسال: ${preview.sendType === 'product' ? 'مرتبط بمنتج' : 'رسالة عامة'}${preview.product ? ` · المنتج: ${esc(preview.product.name)} (#${esc(preview.product.id)})` : ''}
+  return `<div class="note ${preview.readiness?.ready ? '' : 'danger'}"><strong>${preview.readiness?.ready ? 'جاهزة للإرسال' : 'غير جاهزة'}</strong> · القناة: ${esc(marketingChannelLabel(channel))} · ${esc(marketingChannelStatusLabel(channel.status))} · نوع الإرسال: ${preview.sendType === 'product' ? 'مرتبط بمنتج' : 'رسالة عامة'}${preview.product ? ` · المنتج: ${esc(preview.product.name)} (#${esc(preview.product.id)})` : ''}
     ${preview.template ? ` · القالب: ${esc(preview.template.name)}` : ''}<br>
     المستلمون المقبولون: <strong>${esc(preview.eligibleCount)}</strong> · المستبعدون: <strong>${esc(preview.excludedCount)}</strong> · طريقة الاختيار: ${esc(preview.selection?.label || '')} · المصدر: ${esc(dataSource)} · حالة البيانات: ${marketingDataStatusDetail(dataStatus)}
     ${blockers.length ? `<br><span class="small">الموانع: ${esc(blockers.map(marketingReasonLabel).join('، '))}</span>` : ''}
@@ -2191,7 +2191,7 @@ function quickPreviewHtml(preview) {
     <dt>متغيرات مفقودة</dt><dd>${esc((preview.preview?.missingVariables || []).join('، ') || 'لا يوجد')}</dd></dl>
     ${(preview.preview?.items || []).length ? `<h4>معاينة الرسالة بعد الاستبدال</h4><div class="table-wrap"><table><thead><tr><th>النص</th><th>معاملات القالب</th><th>المستلم</th></tr></thead><tbody>${preview.preview.items.slice(0, 10).map((item) => `<tr><td class="dialogue-copy">${esc(item.content)}</td><td class="small">${esc((item.templateComponents || []).flatMap((component) => (component.parameters || []).map((parameter) => parameter.text)).join(' · ') || '—')}</td><td>${esc(item.name || item.customerKey)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(preview.excludedItems || []).length ? `<h4>المستبعدون وأسبابهم</h4><div class="table-wrap"><table><thead><tr><th>المستلم</th><th>الهاتف</th><th>سبب الاستبعاد</th><th>تفاصيل</th></tr></thead><tbody>${preview.excludedItems.slice(0, 50).map((item) => `<tr><td>${esc(item.name || item.customerKey)}</td><td dir="ltr">${esc(item.phone || '—')}</td><td>${esc(marketingReasonLabel(item.reason))}</td><td>${esc((item.detail || '').split(',').map((reason) => marketingReasonLabel(reason.trim())).join('، ') || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <div class="toolbar" style="margin-top:10px"><button class="btn primary" id="qs-send-btn" ${preview.mode === 'live' && (!preview.readiness?.ready || preview.readiness?.requiresDataAcknowledgement) ? 'disabled' : ''}>إرسال فوري الآن (${esc(preview.eligibleCount)})</button><span class="small muted">الإرسال السريع مباشر بلا خطوة موافقة منفصلة.</span></div>`;
+    <div class="small muted" style="margin-top:10px">للإرسال: اضغط زر «إرسال فوري الآن» أعلاه — يُرسل مباشرة دون موافقة منفصلة.</div>`;
 }
 
 function quickResultHtml(send, deduplicated = false) {
@@ -2345,13 +2345,7 @@ function bindQuickSend() {
     $('#qs-account').innerHTML = marketingAccountOptions(template.channel);
     $('#qs-body').value = template.body || '';
   };
-  $('#qs-preview-btn').onclick = guard(async () => {
-    marketingState.quick.preview = await api('/api/marketing/quick-send/preview', { method: 'POST', body: quickSendPayload() });
-    $('#qs-preview').innerHTML = quickPreviewHtml(marketingState.quick.preview);
-    bindQuickSendApproval();
-    const preview = marketingState.quick.preview;
-    toast(preview.readiness.ready ? `المقبولون ${preview.eligibleCount} والمستبعدون ${preview.excludedCount}؛ لم يُرسل شيء بعد` : `المعاينة غير جاهزة: ${(preview.readiness.blockers || []).map(marketingReasonLabel).join('، ')}`, preview.readiness.ready ? 'ok' : 'error');
-  });
+  $('#qs-preview-btn').onclick = guard(() => quickSendNow());
   bindQuickSendApproval();
   bindCustomerPickers();
   bindProductPickers();
@@ -2359,14 +2353,21 @@ function bindQuickSend() {
   refreshQuickLog();
 }
 
+function refreshQuickPreviewOnly() {
+  guard(async () => {
+    marketingState.quick.preview = await api('/api/marketing/quick-send/preview', { method: 'POST', body: quickSendPayload() });
+    $('#qs-preview').innerHTML = quickPreviewHtml(marketingState.quick.preview);
+    bindQuickSendApproval();
+  })();
+}
+
 function bindQuickSendApproval() {
-  const button = $('#qs-send-btn');
-  if (button) button.onclick = guard(() => quickSendNow());
+  // No second send button: the main action sends directly (single click).
   const ack = $('#qs-data-ack');
   if (ack) ack.onchange = () => {
     marketingState.quick.acknowledgeDataStatus = ack.checked;
     marketingState.quick.preview = null;
-    $('#qs-preview-btn').click();
+    refreshQuickPreviewOnly();
   };
 }
 
