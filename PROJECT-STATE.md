@@ -108,3 +108,21 @@ Detailed dated log: `PHASE2_EXECUTION.md`.
 - External HTTPS backend address (subdomain decision) — LAN only until then.
 - WhatsApp webhook `statuses`/`errors` parsing gap (`parseWhatsAppWebhook`
   handles text messages only) — needed for delivery-status confirmation.
+
+## Phase 3 — MCP (`feat/phase3-mcp`, from merged `develop@97b8e89`)
+
+Binding rollout: READ-ONLY → drafts → approved writes (design only).
+- **Task 1** (`f1ee196`): read-only MCP server — `finance.profit_summary`
+  (revenue only; net profit not computable without cost data), `inventory_check`
+  alias, per-tool rate limit, 4 Resources, 5 Prompts, localhost Streamable HTTP.
+- **Task 2**: `src/mcp/gateway.js` — per-client scopes (read/draft), token
+  check, full audit of every decision. Default backend client is read-only.
+- **Task 3**: `src/mcp/external-client.js` — discovery only, zero servers by
+  default, instant disable; SQLite candidate rejected by design.
+- **Task 4**: draft tier — `orders.create_draft` + `campaigns.create_draft`
+  (dry-run) + `messaging_preview` alias; approval-gated, never sends/approves.
+- **Task 5**: write tier is a design spec only (`docs/mcp/MCP-WRITE-TIER-DESIGN.md`).
+- **Task 6**: `docs/mcp/` (Architecture, Tools Catalog, Security, Deployment,
+  Testing) + `PHASE3_EXECUTION.md`.
+- Docs/tests updated; `payment.receipt_status` remains deferred (independent
+  permission + full audit + human approval). Accepted-risk review: 2027-01-14.

@@ -11,6 +11,7 @@ const EXPOSED_CAPABILITIES = Object.freeze([
   'store.orders.today',
   'store.orders.get',
   'store.sales.summary',
+  'finance.profit_summary',
   'composite.low_stock_report',
   'crm.customers.search',
   'crm.customers.get',
@@ -32,7 +33,15 @@ const EXPOSED_CAPABILITIES = Object.freeze([
   'android.devices.health',
   'command.audit.search',
   'mcp.usage.analytics',
-  'operations.daily_report'
+  'operations.daily_report',
+  // Phase 3 Task 4 (draft tier, owner-approved): approval-gated capabilities that
+  // create local drafts/dry-run tasks only. They are exposed here but the MCP
+  // server refuses to execute them without an independent human approval record
+  // (see server.js APPROVAL_REQUIRED path); execution stays on the audited
+  // commandCenter path. Never any live send from this tier.
+  'orders.create_draft',
+  'campaigns.create_draft',
+  'notifications.fcm.preview'
 ]);
 
 // The STDIO inspection process only wires the store bridge, so it advertises the
@@ -46,11 +55,30 @@ const STANDALONE_EXPOSED_CAPABILITIES = Object.freeze([
   'store.orders.today',
   'store.orders.get',
   'store.sales.summary',
+  'finance.profit_summary',
   'composite.low_stock_report'
 ]);
 
 const TOOL_NAME_PATTERN = /^[a-z0-9_]{1,64}$/;
 const EXPOSABLE_SCOPES = new Set(['desktop']);
+
+// Phase 3 Task 4: draft-tier capabilities are approval-gated (risk medium).
+// They may be *listed* so a human approver can see them, but listing is not
+// execution: the server still requires the approval path for every call.
+const DRAFT_TIER_CAPABILITIES = Object.freeze([
+  'orders.create_draft',
+  'campaigns.create_draft'
+]);
+
+// Phase 3 Task 1: prompt-named aliases for capabilities that already exist.
+// inventory_check is the same read-only low-stock check (store.products.low_stock);
+// the alias is only a second registry name, never a second execution path.
+const TOOL_ALIASES = Object.freeze({
+  store_products_low_stock: 'inventory_check',
+  // Task 4 naming from the Phase 3 prompt: messaging.preview is the existing
+  // FCM preview capability (local-only, sendAttempted:false by construction).
+  notifications_fcm_preview: 'messaging_preview'
+});
 
 function capabilityToToolName(id) {
   return String(id || '')
@@ -87,6 +115,8 @@ function ruleToJsonSchema(rule = {}) {
       return { type: 'boolean' };
     case 'object':
       return { type: 'object', additionalProperties: true };
+    case 'array':
+      return { type: 'array', minItems: 1, items: { type: 'object', additionalProperties: true } };
     case 'package':
       return { type: 'string', pattern: '^[a-zA-Z][a-zA-Z0-9._]{2,100}$' };
     default:
@@ -112,19 +142,21 @@ function assertExposable(capability) {
   if (!capability) throw new Error('القدرة غير موجودة في السجل');
   if (capability.available === false) throw new Error(`القدرة ${capability.id} غير متاحة`);
   if (!EXPOSABLE_SCOPES.has(capability.scope)) throw new Error(`لا تُعرض قدرة بنطاق ${capability.scope} عبر MCP في هذه المرحلة`);
+  if (DRAFT_TIER_CAPABILITIES.includes(capability.id)) return capability;
   if (capability.approval === true) throw new Error(`القدرة ${capability.id} تتطلب موافقة ولا تُعرض عبر MCP في هذه المرحلة`);
   if (capability.risk !== 'low') throw new Error(`القدرة ${capability.id} بخطورة ${capability.risk} ولا تُعرض عبر MCP في هذه المرحلة`);
   return capability;
 }
 
 function buildToolDefinition(capability) {
+  const isDraftTier = DRAFT_TIER_CAPABILITIES.includes(capability.id);
   return {
     name: capabilityToToolName(capability.id),
     title: capability.name,
     description: `${capability.description} — capability: ${capability.id}`,
     inputSchema: buildInputSchema(capability.inputs),
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: !isDraftTier,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true
@@ -143,6 +175,10 @@ function buildToolRegistry({ capabilities, exposed = EXPOSED_CAPABILITIES } = {}
     if (!TOOL_NAME_PATTERN.test(definition.name)) throw new Error(`اسم أداة MCP غير صالح: ${definition.name}`);
     if (registry.has(definition.name)) throw new Error(`اسم أداة MCP مكرر: ${definition.name}`);
     registry.set(definition.name, { capability, definition });
+    const alias = TOOL_ALIASES[definition.name];
+    if (alias && !registry.has(alias)) {
+      registry.set(alias, { capability, definition: { ...definition, name: alias }, aliasOf: definition.name });
+    }
   }
   return registry;
 }
@@ -150,6 +186,8 @@ function buildToolRegistry({ capabilities, exposed = EXPOSED_CAPABILITIES } = {}
 module.exports = {
   EXPOSED_CAPABILITIES,
   STANDALONE_EXPOSED_CAPABILITIES,
+  DRAFT_TIER_CAPABILITIES,
+  TOOL_ALIASES,
   capabilityToToolName,
   ruleToJsonSchema,
   buildInputSchema,

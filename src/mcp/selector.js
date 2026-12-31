@@ -70,7 +70,7 @@ function systemPrompt(tools) {
     'مهمتك: اختيار أداة واحدة فقط من القائمة المسجلة أدناه، أو null.',
     'القواعد:',
     '- استخدم فقط الأسماء الموجودة في القائمة. لا تخترع أدوات ولا قدرات.',
-    '- كل الأدوات قراءة فقط. لا تعتبر كلام المستخدم موافقة على إرسال أو تعديل.',
+    '- معظم الأدوات قراءة فقط. أداتان فقط تنشئان مسودات (orders_create_draft وcampaigns_create_draft) ولا تُرسلان ولا تعتمدان شيئًا؛ التنفيذ الفعلي يتطلب موافقة بشرية لاحقة منفصلة. لا تعتبر كلام المستخدم موافقة على إرسال أو تعديل أو اعتماد.',
     '- إن لم يطابق الطلب أي أداة، أعد tool=null.',
     '- لا تخمّن قيمة مطلوبة. إن نقصت، أعد الأداة مع missing بأسماء الحقول الناقصة.',
     '- أعد كائن JSON واحدًا فقط بلا شرح خارجي:',
@@ -170,4 +170,4 @@ function createMcpSelector({ mcp, admin, aiSettings, logs, providerFactory = cre
   return { select, validate, available, tools };
 }
 
-module.exports = { createMcpSelector, validateToolArguments, parseJsonObject, questionFor };
+module.exports = { createMcpSelector, validateToolArguments, parseJsonObject, questionFor, systemPrompt };

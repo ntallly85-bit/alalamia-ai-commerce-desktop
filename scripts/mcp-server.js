@@ -11,11 +11,17 @@
 //   ALALAMIA_BRIDGE_SECRET   the bridge secret
 // Optional:
 //   ALALAMIA_BRIDGE_API_VERSION, ALALAMIA_BRIDGE_TIMEOUT_MS, ALALAMIA_BRIDGE_RETRY_ATTEMPTS
+//   ALALAMIA_MCP_RATE_MAX_CALLS, ALALAMIA_MCP_RATE_WINDOW_MS
+//
+// Transport (Phase 3 Task 1): STDIO is the default. `--http` serves the same
+// read-only server over Streamable HTTP bound to 127.0.0.1 ONLY
+// (ALALAMIA_MCP_HTTP_PORT, default 4712). Never expose it publicly.
 
 const { BridgeClient } = require('../src/store-integration/bridge-client');
 const { createStoreService } = require('../src/backend/services/store');
 const { createCapabilitiesService } = require('../src/backend/services/capabilities');
 const { createMcpServer } = require('../src/mcp/server');
+const { createMcpHttpServer } = require('../src/mcp/http-transport');
 const { STANDALONE_EXPOSED_CAPABILITIES } = require('../src/mcp/tool-map');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 
@@ -92,13 +98,27 @@ async function main() {
     channels: {}
   });
 
-  const bundle = createMcpServer({ capabilities, logs: logger, exposed: STANDALONE_EXPOSED_CAPABILITIES });
-  await bundle.server.connect(new StdioServerTransport());
-  write('info', 'MCP STDIO server ready', { scope: 'mcp-stdio', tools: bundle.toolNames });
+  const makeBundle = () => createMcpServer({ capabilities, logs: logger, exposed: STANDALONE_EXPOSED_CAPABILITIES });
+
+  let bundle;
+  let httpBundle = null;
+  if (process.argv.includes('--http')) {
+    httpBundle = await createMcpHttpServer({
+      createBundle: makeBundle,
+      host: '127.0.0.1',
+      port: Math.max(0, Math.floor(Number(process.env.ALALAMIA_MCP_HTTP_PORT) || 4712)),
+      logs: logger
+    });
+    bundle = httpBundle.bundle;
+  } else {
+    bundle = makeBundle();
+    await bundle.server.connect(new StdioServerTransport());
+    write('info', 'MCP STDIO server ready', { scope: 'mcp-stdio', tools: bundle.toolNames });
+  }
 
   const shutdown = async (signal) => {
     write('info', 'إيقاف MCP STDIO', { scope: 'mcp-stdio', signal });
-    try { await bundle.close(); } catch { /* already closed */ }
+    try { if (httpBundle) await httpBundle.close(); else await bundle.close(); } catch { /* already closed */ }
     process.exit(0);
   };
   process.once('SIGINT', () => { void shutdown('SIGINT'); });
