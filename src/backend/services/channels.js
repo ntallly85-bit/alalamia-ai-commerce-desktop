@@ -200,8 +200,10 @@ function createChannelsService({ db, key, logs, events, waha }) {
     if (channel.type === 'manual') return { ok: true, message: 'القناة اليدوية تعمل محليًا' };
     if (channel.type === 'whatsapp_cloud') {
       const cfg = normalizeMetaConfig(channel.config || {});
-      if (!cfg.phoneNumberId || !cfg.accessToken || !cfg.verifyToken) {
-        return { ok: false, message: 'بيانات WhatsApp Cloud غير مكتملة (phoneNumberId / accessToken / verifyToken)' };
+      // الاتصال والإرسال يحتاجان phoneNumberId + accessToken فقط؛ verifyToken يلزم
+      // للويب هوك فقط، فلا يُفشل اختبار الاتصال عند غيابه بل يُنبَّه عليه.
+      if (!cfg.phoneNumberId || !cfg.accessToken) {
+        return { ok: false, message: 'بيانات WhatsApp Cloud غير مكتملة (phoneNumberId / accessToken)' };
       }
       const base = `https://graph.facebook.com/${cfg.graphVersion}`;
       const auth = { Authorization: `Bearer ${cfg.accessToken}` };
@@ -221,15 +223,17 @@ function createChannelsService({ db, key, logs, events, waha }) {
           waba = await wabaRes.json().catch(() => null);
           if (wabaRes.ok === false) waba = null;
         }
+        const warnings = metaWarnings(cfg);
         return {
           ok: true,
-          message: `متصل: ${data.verified_name || data.display_phone_number || 'رقم WhatsApp'}${waba?.name ? ` — ${waba.name}` : ''}`,
+          message: `متصل: ${data.verified_name || data.display_phone_number || 'رقم WhatsApp'}${waba?.name ? ` — ${waba.name}` : ''}${warnings.length ? ` — تنبيه: ${warnings.join('؛ ')}` : ''}`,
           details: {
             graphVersion: cfg.graphVersion,
             verifiedName: data.verified_name || null,
             displayPhoneNumber: data.display_phone_number || null,
             qualityRating: data.quality_rating || null,
-            wabaName: waba?.name || null
+            wabaName: waba?.name || null,
+            warnings
           }
         };
       } catch (error) {
