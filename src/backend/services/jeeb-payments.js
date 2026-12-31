@@ -74,6 +74,62 @@ function isJeebNotification(notification) {
   return JEEB_APP_HINTS.some((hint) => appName.includes(hint.toLowerCase()));
 }
 
+// Jaib SMS (owner sample): «اضيف 71980ر.ي مشتريات رص:91480ر.ي من عبدالكريم العقاري 2723937 م:1799»
+// Only the credited amount (before the first ر.ي, after «اضيف») and the payer
+// name (after «من») may drive matching. The balance (رص:) and trailing
+// account/reference numbers are never treated as the payment amount.
+const JAIB_SENDER_ID = 'jaib';
+
+function isJaibSmsSender(sender) {
+  return String(sender || '').trim().toLowerCase() === JAIB_SENDER_ID;
+}
+
+function normalizeArabicName(value) {
+  return String(value || '')
+    .replace(/[ً-ٰٟ]/g, '')
+    .replace(/إ/g, 'ا').replace(/أ/g, 'ا').replace(/آ/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function extractCreditedAmount(text) {
+  const raw = String(text || '');
+  const patterns = [
+    /(?:اضيف|أضيف|اضافة|إضافة|تمت إضافة|مبلغ)\s*:?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(?:ر\.ي|ريال|YER)?/i,
+    /(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(?:ر\.ي|ريال|YER)/i
+  ];
+  for (const pattern of patterns) {
+    const match = raw.match(pattern);
+    if (match) {
+      const value = Number(String(match[1]).replace(/,/g, ''));
+      if (Number.isFinite(value) && value > 0) return round2(value);
+    }
+  }
+  return null;
+}
+
+function extractPayerName(text) {
+  const raw = String(text || '');
+  const match = raw.match(/(?:^|\s)من\s+([^\d]+?)(?=\s*\d|\s*$)/);
+  if (!match) return null;
+  const name = match[1].replace(/\s+/g, ' ').trim();
+  return name.length >= 2 ? name : null;
+}
+
+function namesMatch(a, b) {
+  const left = normalizeArabicName(a);
+  const right = normalizeArabicName(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const leftTokens = new Set(left.split(' '));
+  const rightTokens = new Set(right.split(' '));
+  const smaller = leftTokens.size <= rightTokens.size ? leftTokens : rightTokens;
+  let shared = 0;
+  for (const token of smaller) if (rightTokens.has(token)) shared += 1;
+  return shared >= 2 || (smaller.size === 1 && shared === 1);
+}
+
 function paymentInstructionText({ point, total, currency } = {}) {
   const target = point ? `عبر النقطة: ${point}` : 'عبر نقطة الدفع المحددة';
   const amountLine = total != null ? `\nالمبلغ المطلوب: ${total} ${currency || 'YER'}` : '';
@@ -111,6 +167,12 @@ function createJeebPaymentsService({
     const last9 = last9Digits(phone);
     if (!last9) return candidates;
     return candidates.filter((draft) => last9Digits(draft.phone) === last9);
+  }
+
+  function findAwaitingByAmountAndName(amount, payerName) {
+    const listed = orderDrafts.list({ status: 'awaiting_payment', limit: 200 });
+    const all = Array.isArray(listed) ? listed : (listed?.items || []);
+    return all.filter((draft) => round2(draft.total) === amount && namesMatch(draft.customerName, payerName));
   }
 
   async function notifyPaid(draft, notification, amount) {
@@ -218,10 +280,77 @@ function createJeebPaymentsService({
     return summary;
   }
 
+  // SMS path: only messages whose sender ID is exactly Jaib (owner rule).
+  // Match requires BOTH the credited amount and the payer name to agree with
+  // a single awaiting_payment draft; anything else goes to review untouched.
+  async function handleSms(sms = {}) {
+    const sender = sms.sender ?? sms.address ?? null;
+    const body = String(sms.body || sms.text || '');
+    const summary = {
+      jeeb: isJaibSmsSender(sender),
+      amount: null,
+      payerName: null,
+      outcome: 'ignored_not_jaib_sms',
+      draftId: null,
+      notification: null
+    };
+    if (!summary.jeeb) return summary;
+
+    const amount = extractCreditedAmount(body);
+    const payerName = extractPayerName(body);
+    summary.amount = amount;
+    summary.payerName = payerName;
+    const meta = {
+      sender: String(sender).trim(),
+      amount,
+      payerName,
+      source: 'android_sms_jaib'
+    };
+
+    if (amount == null) {
+      summary.outcome = 'payment_needs_review';
+      orderDrafts.recordInsight('payment_needs_review', { meta: { ...meta, reason: 'amount_not_extractable' } });
+      return summary;
+    }
+    if (!payerName) {
+      summary.outcome = 'payment_needs_review';
+      orderDrafts.recordInsight('payment_needs_review', { meta: { ...meta, reason: 'payer_name_not_extractable' } });
+      return summary;
+    }
+
+    const candidates = findAwaitingByAmountAndName(amount, payerName);
+    if (candidates.length !== 1) {
+      summary.outcome = 'payment_needs_review';
+      orderDrafts.recordInsight('payment_needs_review', {
+        conversationId: candidates[0]?.conversationId ?? null,
+        draftId: null,
+        meta: { ...meta, reason: candidates.length === 0 ? 'no_matching_awaiting_payment' : 'ambiguous_amount_name_match', candidateDraftIds: candidates.map((d) => d.id) }
+      });
+      return summary;
+    }
+
+    const draft = candidates[0];
+    const updated = orderDrafts.markPaid(draft.id, {
+      source: 'jeeb_android_sms',
+      reason: `jaib_sms amount=${amount} payer=${payerName}`
+    });
+    summary.outcome = 'paid';
+    summary.draftId = updated.id;
+    summary.notification = await notifyPaid(updated, { title: '', text: body }, amount);
+    events?.emit?.('payment.jeeb.paid', { draftId: updated.id, amount, dryRun: allowLiveNotify !== true, source: 'android_sms_jaib' });
+    logs?.info?.('jeeb_payments', 'تأكيد دفعة جيب من SMS مرسِل Jaib', { draftId: updated.id, amount, payerName, liveNotify: allowLiveNotify === true });
+    return summary;
+  }
+
   return {
     handleNotification,
+    handleSms,
     isJeebNotification,
+    isJaibSmsSender,
     extractAmount,
+    extractCreditedAmount,
+    extractPayerName,
+    namesMatch,
     extractPhone,
     paymentInstructionText: (options = {}) => paymentInstructionText({ point: options.point || jeebPoint, total: options.total, currency: options.currency }),
     config: () => ({ jeebPoint: jeebPoint || null, allowLiveNotify: allowLiveNotify === true })
@@ -231,7 +360,12 @@ function createJeebPaymentsService({
 module.exports = {
   createJeebPaymentsService,
   isJeebNotification,
+  isJaibSmsSender,
   extractAmount,
+  extractCreditedAmount,
+  extractPayerName,
+  namesMatch,
+  normalizeArabicName,
   extractPhone,
   paymentInstructionText,
   paidConfirmationText,
