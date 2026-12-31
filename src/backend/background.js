@@ -68,6 +68,19 @@ function createBackground({ config, services, logs }) {
     catch (error) { logs.warn('execution', 'فشل دورة محرك التنفيذ المركزي', { error: error.message }); }
   }
 
+  // كنس دوري: أوامر الهاتف المنتهية + عمليات الإرسال السريع العالقة (رسائل لا تبقى queued للأبد).
+  function sweepStuck() {
+    if (!running) return;
+    try {
+      services.capabilities?.expireStale?.();
+      services.quickSend?.recoverStaleSends?.();
+      const closed = services.quickSend?.finalizeExpired?.();
+      if (closed) logs.warn('quick_send', 'أُغلقت عمليات إرسال بعد تجاوز المهلة', { count: closed });
+    } catch (error) {
+      logs.warn('background', 'فشل كنس العمليات العالقة', { error: error.message });
+    }
+  }
+
   function processScheduler() {
     if (!running || !services.scheduler) return;
     try { services.scheduler.tick(20); }
@@ -101,6 +114,7 @@ function createBackground({ config, services, logs }) {
     timers.push(setInterval(processExecution, Math.max(1000, config.maintenance.taskPollMs || 5000)));
     timers.push(setInterval(processScheduler, Math.max(1000, config.maintenance.taskPollMs || 5000)));
     timers.push(setInterval(processAutomations, Math.max(30000, config.maintenance.taskPollMs || 5000)));
+    timers.push(setInterval(sweepStuck, Math.max(15000, (config.maintenance.taskPollMs || 5000) * 3)));
     timers.push(setInterval(maintenance, 3600000));
     timers.push(setTimeout(maintenance, 8000));
     // First check runs shortly after boot, then backs off while the host is down.
@@ -116,7 +130,7 @@ function createBackground({ config, services, logs }) {
     clearTimeout(healthTimer);
   }
 
-  return { start, stop, checkBridge, processTasks, processExecution, processScheduler, processAutomations, maintenance, isRunning: () => running };
+  return { start, stop, checkBridge, processTasks, processExecution, processScheduler, processAutomations, sweepStuck, maintenance, isRunning: () => running };
 }
 
 module.exports = { createBackground };

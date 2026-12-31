@@ -24,4 +24,13 @@ test('سكربت اختبار الإرسال السريع يتحقق من الم
   assert.equal(both.whatsappTo, '777255617');
   assert.equal(both.whatsappDevice, 8);
   assert.throws(() => parseArgs(['--channel=firebase', '--name=x', '--whatsapp-to=777255617']), /--whatsapp-device/);
+  const dry = parseArgs(['--channel=firebase', '--name=x', '--dry-run']);
+  assert.equal(dry.mode, 'dry_run', '--dry-run لا يرسل شيئًا');
+  const follow = parseArgs(['--channel=firebase', '--name=x', '--follow-timeout=30', '--no-follow']);
+  assert.equal(follow.followSeconds, 30);
+  assert.equal(follow.noFollow, true);
+  const diagnose = parseArgs(['--diagnose']);
+  assert.equal(diagnose.diagnose, true, 'الفحص لا يحتاج مستلمًا');
+  // لا يوجد خيار لتفعيل Firebase live من السكربت: التفعيل قرار بشري من اللوحة.
+  assert.throws(() => parseArgs(['--channel=firebase', '--name=x', '--enable-fcm-live']), /خيار غير معروف/);
 });

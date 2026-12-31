@@ -6,7 +6,7 @@ const DEFAULT_BASE = process.env.ALALAMIA_BASE_URL || 'http://127.0.0.1:4711';
 
 function parseArgs(argv) {
   const options = {
-    base: DEFAULT_BASE, channel: 'sms', device: null, phone: '', name: '', title: 'العالمية', whatsappTo: '', whatsappDevice: null, diagnose: false, enableFcmLive: false,
+    base: DEFAULT_BASE, channel: 'sms', device: null, phone: '', name: '', title: 'العالمية', whatsappTo: '', whatsappDevice: null, diagnose: false, followSeconds: 90, noFollow: false,
     message: 'رسالة اختبار من العالمية', mode: 'live', token: '', user: 'admin', password: '', timeoutSeconds: 90, json: false
   };
   for (const arg of argv) {
@@ -19,7 +19,9 @@ function parseArgs(argv) {
     else if (flag === '--whatsapp-to') options.whatsappTo = String(value || '').replace(/\D/g, '');
     else if (flag === '--whatsapp-device') options.whatsappDevice = Number(value);
     else if (flag === '--diagnose') options.diagnose = true;
-    else if (flag === '--enable-fcm-live') options.enableFcmLive = true;
+    else if (flag === '--follow-timeout') options.followSeconds = Number(value) || options.followSeconds;
+    else if (flag === '--no-follow') options.noFollow = true;
+    else if (flag === '--dry-run') options.mode = 'dry_run';
     else if (flag === '--title') options.title = value || options.title;
     else if (flag === '--device') options.device = Number(value);
     else if (flag === '--phone') options.phone = String(value || '').replace(/\D/g, '');
@@ -53,7 +55,9 @@ function usage() {
   --whatsapp-to=<digits>   إرسال واتساب من الهاتف لنفس التشغيل (مثال: 777255617)
   --whatsapp-device=<id>   جهاز الأندرويد المستخدم لواتساب
   --diagnose           فحص جاهزية النسخة المشغّلة (لا يرسل شيئًا)
-  --enable-fcm-live    تفعيل إشعارات Firebase (live + allowLive) قبل الإرسال
+  --follow-timeout=<s> حد متابعة الحالة بالثواني (افتراضي 90)
+  --no-follow          لا تتابع الحالة (تُطبع المعرّف وتخرج)
+  --dry-run            معاينة وتنفيذ تجريبي بلا إرسال
   --message=<text>     نص الرسالة (افتراضي: رسالة اختبار من العالمية)
   --mode=live|dry_run  إرسال حقيقي أو تجربة بلا إرسال (افتراضي live)
   --base=<url>         عنوان الخادم المحلي (افتراضي http://127.0.0.1:4711)
@@ -103,15 +107,42 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
   }
 
   async function follow(sendId) {
-    const deadline = Date.now() + options.timeoutSeconds * 1000;
-    let current = { id: sendId, status: 'queued' };
-    while (Date.now() < deadline && ['queued', 'sending'].includes(current.status)) {
-      await sleep(3000);
-      current = (await request(base, `/api/marketing/quick-sends/${sendId}`, { token })).send || current;
-      log(`  الحالة: ${current.status}`);
+    // المسار يعيد العملية مباشرة؛ ندعم الشكلين لتفادي undefined.
+    const readSend = async () => {
+      const payload = await request(base, `/api/marketing/quick-sends/${sendId}`, { token });
+      return payload?.send || payload;
+    };
+    let current = await readSend();
+    const deadline = Date.now() + Math.max(10, options.followSeconds) * 1000;
+    const terminal = new Set(['completed', 'partially_succeeded', 'failed', 'uncertain', 'cancelled']);
+    const seen = new Set([`${current.status}`]);
+    const printRecipients = () => {
+      for (const item of current.recipients || []) {
+        if (item.eligibility !== 'eligible') continue;
+        log(`  · ${item.name || item.customerKey}: ${item.status}${item.providerStatus ? ` [${item.providerStatus}]` : ''}${item.failureReason ? ` — ${item.failureReason}` : ''}`);
+      }
+    };
+    log(`  الحالة: ${current.status} (${current.statusLabel})`);
+    printRecipients();
+    while (!options.noFollow && !terminal.has(current.status) && Date.now() < deadline) {
+      await sleep(2000);
+      current = await readSend();
+      const key = `${current.status}|${(current.recipients || []).map((item) => item.status).join(',')}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        log(`  الحالة: ${current.status} (${current.statusLabel})`);
+        printRecipients();
+      }
     }
-    for (const item of current.recipients || current.results || []) {
-      log(`  ${item.customerKey || item.phone || ''}: ${item.status}${item.error ? ` (${item.error})` : ''}${item.deviceName ? ` على ${item.deviceName}` : ''}`);
+    if (!terminal.has(current.status)) {
+      log('');
+      log(`لم تكتمل العملية #${current.id} خلال ${options.followSeconds} ثانية.`);
+      log(`آخر حالة: ${current.status} (${current.statusLabel}) · الموعد النهائي: ${current.deadlineAt || 'غير محدد'}`);
+      const pending = (current.recipients || []).filter((item) => item.eligibility === 'eligible' && !['sent', 'accepted', 'failed', 'uncertain', 'timeout', 'not_sent', 'dry_run'].includes(item.status));
+      if (pending.length) log(`بانتظار نتيجة: ${pending.map((item) => `${item.name || item.customerKey}=${item.status}`).join(' · ')}`);
+      const events = current.events || [];
+      if (events.length) log(`آخر الأحداث: ${events.slice(-3).map((event) => `${event.at} ${event.type}${event.statusAfter ? ` → ${event.statusAfter}` : ''}`).join(' | ')}`);
+      log('المتابعة توقفت فقط؛ العملية لم تُلغَ. تابعها بـ --no-follow أو من اللوحة.');
     }
     return current;
   }
@@ -153,11 +184,6 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
       : 'النسخة المشغّلة قديمة — أغلق التطبيق بالكامل وأعد تشغيله بعد git pull';
     log(JSON.stringify(report, null, 2));
     return report;
-  }
-
-  if (options.enableFcmLive) {
-    const updated = await request(base, '/api/notifications/fcm/settings', { method: 'PUT', token, body: { mode: 'live', allowLive: true } });
-    log(`فُعّلت إشعارات Firebase: ${updated.mode}${updated.liveActive ? ' (إرسال حقيقي)' : ''}`);
   }
 
   const primary = await findCustomer(options.phone || options.name);

@@ -92,18 +92,37 @@ class FirebaseAdapter {
       liveConfirmedAt: message.liveConfirmedAt
     });
     const accepted = response?.acceptedByProvider === true;
+    const deliveries = Array.isArray(response?.deliveries) ? response.deliveries : [];
+    const byCustomer = new Map(deliveries.map((delivery) => [Number(delivery?.customer_id ?? delivery?.customerId), delivery]));
+    // Laravel يرجع حالة لكل عميل؛ لا نخلط بين "قبله المزود" و"بقي في الطابور" و"رُفض".
+    const mapDelivery = (delivery) => {
+      if (!delivery) return { status: accepted ? 'accepted' : 'uncertain', error: accepted ? null : 'لم تُرجع Laravel نتيجة لهذا العميل' };
+      const state = String(delivery.status || delivery.delivery_status || '').toLowerCase();
+      const blockers = Array.isArray(delivery.blockers) ? delivery.blockers : [];
+      if (delivery.accepted === true || ['sent', 'accepted', 'delivered', 'success'].includes(state)) return { status: 'accepted', error: null };
+      if (['queued', 'pending', 'processing', 'scheduled'].includes(state)) return { status: 'queued', error: null };
+      if (blockers.length) return { status: 'failed', error: blockers.join(',') };
+      if (delivery.message_id || delivery.delivery_id) return { status: 'queued', error: null };
+      return { status: 'uncertain', error: 'نتيجة غير معروفة من مزود FCM' };
+    };
+    const results = recipients.map((item) => {
+      const delivery = byCustomer.get(Number(item.customerId)) || null;
+      const mapped = mapDelivery(delivery);
+      return {
+        customerKey: item.customerKey,
+        status: mapped.status,
+        providerMessageId: delivery?.message_id || response?.message_id || null,
+        providerStatus: delivery?.status || delivery?.delivery_status || response?.delivery_status || 'unknown',
+        error: mapped.error || null
+      };
+    });
     return {
-      sent: accepted,
+      sent: results.some((item) => item.status === 'accepted'),
       provider: 'fcm_v1_http',
       providerMessageId: response?.message_id || null,
       providerStatus: response?.delivery_status || 'unknown',
       delivered: false,
-      results: recipients.map((item) => ({
-        customerKey: item.customerKey,
-        status: accepted ? 'accepted' : 'failed',
-        providerMessageId: response?.message_id || null,
-        providerStatus: response?.delivery_status || 'unknown'
-      }))
+      results
     };
   }
 }
@@ -362,6 +381,7 @@ class SmsAdapter {
       return { status: mayHaveSent ? 'uncertain' : 'failed', error: command.error || 'فشل إرسال SMS على الهاتف' };
     }
     if (['expired', 'cancelled', 'rejected'].includes(command.status)) return { status: 'failed', error: command.error || `أمر الهاتف ${command.status}` };
+    if (['delivered', 'claimed', 'running', 'started'].includes(command.status)) return { status: 'dispatched', providerStatus: command.status };
     return { status: 'queued', providerStatus: command.status };
   }
 
@@ -459,7 +479,7 @@ class WhatsAppDeviceAdapter extends SmsAdapter {
     this.label = CHANNEL_CODES.whatsapp_device;
   }
 
-  waitMilliseconds() { return 5000; }
+  waitMilliseconds() { return 8000; }
 
   status(accountId = null) {
     const base = super.status(accountId);
@@ -482,6 +502,36 @@ class WhatsAppDeviceAdapter extends SmsAdapter {
     const status = this.status();
     if (!status.configured) return { ok: false, errors: ['whatsapp_device_not_available'] };
     return { ok: true, message: { body: cleanText(message?.body, 'نص واتساب', 4000) } };
+  }
+
+  selectDevice(accountId = null) {
+    try {
+      return super.selectDevice(accountId);
+    } catch (error) {
+      throw Object.assign(badRequest('لا يوجد هاتف أندرويد نشط ومعتمد لإرسال واتساب'), { retryable: false, code: error.code });
+    }
+  }
+
+  // الهاتف يفتح المحادثة بالنص فقط؛ لا ندّعي الإرسال قبل تأكيد المستخدم.
+  mapCommand(command) {
+    if (!command) return { status: 'failed', error: 'android_command_not_found' };
+    const data = command.result?.data || {};
+    if (command.status === 'succeeded') {
+      if (data.sent === true) return { status: 'sent', providerStatus: 'sent' };
+      return {
+        status: 'awaiting_user',
+        providerStatus: data.opened === true ? 'opened' : data.dispatched === true ? 'dispatched' : 'unknown',
+        error: null
+      };
+    }
+    if (command.status === 'failed') {
+      const code = command.result?.error?.code || '';
+      return { status: 'failed', error: command.error || (code === 'BACKGROUND_START_BLOCKED' ? 'منع أندرويد فتح واتساب من الخلفية' : 'فشل فتح واتساب على الهاتف') };
+    }
+    if (command.status === 'expired') return { status: 'timeout', error: 'انتهت صلاحية الأمر قبل تنفيذه على الهاتف' };
+    if (['cancelled', 'rejected'].includes(command.status)) return { status: 'failed', error: command.error || `أمر الهاتف ${command.status}` };
+    if (['delivered', 'claimed', 'running', 'started'].includes(command.status)) return { status: 'dispatched', providerStatus: command.status };
+    return { status: 'queued', providerStatus: command.status };
   }
 
   async dispatchOne({ recipient, message, accountId, approvedBy, liveConfirmedBy }) {

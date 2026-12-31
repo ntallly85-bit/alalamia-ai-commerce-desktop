@@ -1110,6 +1110,20 @@ const MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_meta_capi_events_status ON meta_capi_events(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_meta_capi_events_event ON meta_capi_events(event_id, status);
   ` }
+  ,{ version: 34, name: 'quick-send-events', sql: `
+    CREATE TABLE IF NOT EXISTS quick_send_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      send_id INTEGER NOT NULL,
+      at TEXT NOT NULL,
+      actor_json TEXT NOT NULL DEFAULT '{}',
+      type TEXT NOT NULL,
+      status_before TEXT,
+      status_after TEXT,
+      detail_json TEXT NOT NULL DEFAULT '{}',
+      FOREIGN KEY (send_id) REFERENCES quick_sends(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_quick_send_events_send ON quick_send_events(send_id, id);
+  ` }
   ,{ version: 33, name: 'meta-ads-readonly', sql: `
     CREATE TABLE IF NOT EXISTS meta_ads_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),

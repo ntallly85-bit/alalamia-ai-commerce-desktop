@@ -16,6 +16,8 @@ const SELECTION_MODES = new Set(['single', 'selected', 'group', 'segment', 'prod
 const RUN_MODES = new Set(['live', 'dry_run']);
 const MAX_RECIPIENTS = 1000;
 const STALE_SEND_MINUTES = 5;
+// أقصى عمر لعملية قبل أن تُغلق نهائيًا؛ منع بقاء "queued" إلى الأبد.
+const SEND_TIMEOUT_MINUTES = Math.max(2, Number(process.env.ALALAMIA_QUICK_SEND_TIMEOUT_MINUTES) || 10);
 const TERMINAL_STATUSES = new Set(['completed', 'partially_succeeded', 'failed', 'uncertain', 'cancelled']);
 const STATUS_LABELS = Object.freeze({
   sending: 'جارٍ التنفيذ',
@@ -29,13 +31,20 @@ const STATUS_LABELS = Object.freeze({
 const RESULT_LABELS = Object.freeze({
   pending: 'لم يُحاول بعد',
   queued: 'بانتظار الهاتف',
+  dispatched: 'وصل الأمر إلى الهاتف',
+  opened: 'فُتحت المحادثة (لم يُثبت الإرسال)',
+  awaiting_user: 'بانتظار تأكيد المستخدم على الهاتف',
   accepted: 'قبله المزود (الوصول غير مثبت)',
   sent: 'قبله المزود (الوصول غير مثبت)',
   failed: 'فشل',
   uncertain: 'غير مؤكد',
+  timeout: 'انتهت المهلة دون نتيجة',
   not_sent: 'لم يُرسل',
   dry_run: 'تجريبي — لم يُرسل'
 });
+// حالات ما زالت تحت التنفيذ: تمنع اعتبار العملية منتهية وتُغلق عند المهلة.
+const IN_FLIGHT_STATUSES = new Set(['queued', 'dispatched', 'opened', 'awaiting_user']);
+const RECIPIENT_STATUSES = new Set(['pending', 'queued', 'dispatched', 'opened', 'awaiting_user', 'accepted', 'sent', 'failed', 'uncertain', 'timeout', 'not_sent', 'dry_run']);
 
 function stable(value) {
   if (Array.isArray(value)) return value.map(stable);
@@ -49,6 +58,17 @@ function fingerprint(value) {
 
 const hasVariables = (text) => /\{\{\s*[a-zA-Z_][a-zA-Z0-9_]*\s*\}\}/.test(String(text || ''));
 const templateVariables = (text) => [...String(text || '').matchAll(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g)].map((match) => match[1]);
+
+// نتيجة العملية الكلية تُحسب من حالات المستلمين بعد ترتيبها.
+function resolveFinalStatus(counts) {
+  const inFlight = (counts.queued || 0) + (counts.dispatched || 0) + (counts.opened || 0) + (counts.awaiting_user || 0);
+  if (inFlight > 0) return 'awaiting_channel';
+  const done = (counts.accepted || 0) + (counts.sent || 0);
+  if (done === counts.eligible && counts.eligible > 0) return 'completed';
+  if (done > 0) return 'partially_succeeded';
+  if ((counts.uncertain || 0) > 0) return 'uncertain';
+  return 'failed';
+}
 
 function parseJson(value, fallback = {}) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
@@ -317,6 +337,11 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     for (const entry of ctx.excluded) insertRecipient(id, { recipient: entry.recipient, rendered: null, missing: [] }, 'excluded', entry.reason, at);
     db.flush?.();
     logs?.info('quick_send', 'بدأ تنفيذ إرسال سريع بعد موافقة صريحة', { sendId: id, operationId, channel: ctx.channel, mode: ctx.runMode, eligible: ctx.eligible.length, excluded: ctx.excluded.length, productId: ctx.productId || null, employeeId: employee, dataStatusAcknowledged: ctx.acknowledgeDataStatus });
+    recordEvent(id, 'created', {
+      actor: { type: 'employee', employeeId: employee },
+      to: 'sending',
+      detail: { channel: ctx.channel, mode: ctx.runMode, accountId: ctx.accountId || null, eligible: ctx.eligible.length, excluded: ctx.excluded.length, deadlineMinutes: SEND_TIMEOUT_MINUTES }
+    });
 
     if (ctx.runMode === 'dry_run') {
       db.run("UPDATE quick_send_recipients SET status='dry_run', updated_at=? WHERE send_id=? AND eligibility='eligible'", [now(), id]);
@@ -355,12 +380,20 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     for (const result of results) {
       const row = db.get('SELECT * FROM quick_send_recipients WHERE send_id=? AND customer_key=?', [id, String(result.customerKey || '')]);
       if (!row || row.eligibility !== 'eligible') continue;
-      const status = ['sent', 'accepted', 'queued', 'uncertain', 'failed'].includes(result.status) ? result.status : 'failed';
+      const status = RECIPIENT_STATUSES.has(result.status) ? result.status : 'failed';
       const refs = {
         ...(result.commandId ? { commandId: result.commandId } : {}),
         ...(result.deviceId ? { deviceId: result.deviceId } : {}),
         ...(result.deviceName ? { deviceName: result.deviceName } : {})
       };
+      if (row.status !== status) {
+        recordEvent(id, 'recipient_updated', {
+          actor: { type: 'employee', employeeId: employee },
+          from: row.status,
+          to: status,
+          detail: { customerKey: row.customer_key, providerStatus: result.providerStatus || null, commandId: result.commandId || null }
+        });
+      }
       db.run(`UPDATE quick_send_recipients SET status=?, failure_reason=?, provider_message_id=?, provider_status=?, provider_refs_json=?, attempts=attempts+1, sent_at=?, updated_at=? WHERE id=?`, [
         status,
         (status === 'failed' || status === 'uncertain') && result.error ? String(result.error).slice(0, 500) : (status === 'failed' ? 'رفض المزود الرسالة' : null),
@@ -381,10 +414,7 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       correlationId: outbound.correlationId,
       channelIdempotencyKey: outbound.idempotencyKey
     };
-    const status = counts.queued > 0 ? 'awaiting_channel'
-      : counts.accepted + counts.sent === counts.eligible ? 'completed'
-        : counts.accepted + counts.sent > 0 ? 'partially_succeeded'
-          : counts.uncertain > 0 ? 'uncertain' : 'failed';
+    const status = resolveFinalStatus(counts);
     finish(id, status, { mode: 'live', sendAttempted: true, ...providerRefs, dataStatusAcknowledged: ctx.acknowledgeDataStatus });
     if (status === 'awaiting_channel') enqueueReconcile(id);
     logs?.info('quick_send', 'انتهى تنفيذ الإرسال السريع', { sendId: id, status, ...counts });
@@ -403,9 +433,30 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     ]);
   }
 
+  function recordEvent(sendId, type, { actor = null, from = null, to = null, detail = {} } = {}) {
+    try {
+      db.run('INSERT INTO quick_send_events (send_id, at, actor_json, type, status_before, status_after, detail_json) VALUES (?,?,?,?,?,?,?)', [
+        Number(sendId), now(), JSON.stringify(actor || { type: 'system' }), type, from || null, to || null, JSON.stringify(detail || {})
+      ]);
+    } catch (error) {
+      logs?.warn('quick_send', 'تعذر تسجيل حدث العملية', { sendId, type, error: error.message });
+    }
+  }
+
+  function eventsOf(sendId, limit = 50) {
+    return db.all('SELECT * FROM quick_send_events WHERE send_id=? ORDER BY id DESC LIMIT ?', [Number(sendId), Number(limit)]).map((row) => ({
+      at: row.at,
+      type: row.type,
+      actor: parseJson(row.actor_json, {}),
+      statusBefore: row.status_before,
+      statusAfter: row.status_after,
+      detail: parseJson(row.detail_json, {})
+    })).reverse();
+  }
+
   function recipientCounts(sendId) {
     const rows = db.all('SELECT eligibility, status, COUNT(*) AS n FROM quick_send_recipients WHERE send_id=? GROUP BY eligibility, status', [Number(sendId)]);
-    const counts = { eligible: 0, excluded: 0, pending: 0, queued: 0, accepted: 0, sent: 0, failed: 0, uncertain: 0, not_sent: 0, dry_run: 0 };
+    const counts = { eligible: 0, excluded: 0, pending: 0, queued: 0, dispatched: 0, opened: 0, awaiting_user: 0, accepted: 0, sent: 0, failed: 0, uncertain: 0, timeout: 0, not_sent: 0, dry_run: 0 };
     for (const row of rows) {
       const n = Number(row.n) || 0;
       if (row.eligibility === 'eligible') counts.eligible += n;
@@ -417,14 +468,19 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
 
   function finish(id, status, extra = {}) {
     const counts = recipientCounts(id);
+    const previous = db.get('SELECT status FROM quick_sends WHERE id=?', [Number(id)]);
     const summary = {
       eligible: counts.eligible,
       excluded: counts.excluded,
       accepted: counts.accepted,
       sent: counts.sent,
       queued: counts.queued,
+      dispatched: counts.dispatched,
+      opened: counts.opened,
+      awaitingUser: counts.awaiting_user,
       failed: counts.failed,
       uncertain: counts.uncertain,
+      timeout: counts.timeout,
       notSent: counts.not_sent,
       dryRun: counts.dry_run,
       delivered: false,
@@ -441,6 +497,13 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       }), summary.error ? String(summary.error).slice(0, 500) : null, status === 'awaiting_channel' ? null : at, at, Number(id)
     ]);
     db.flush?.();
+    if (!previous || previous.status !== status) {
+      recordEvent(id, status === 'awaiting_channel' ? 'awaiting_result' : 'status_changed', {
+        from: previous?.status || null,
+        to: status,
+        detail: { counts, ...(summary.error ? { error: String(summary.error).slice(0, 300) } : {}) }
+      });
+    }
   }
 
   function recoverStaleSends() {
@@ -460,6 +523,32 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     return stale.length;
   }
 
+  // إغلاق العمليات التي تجاوزت المهلة: لا تبقى أي عملية "queued" للأبد.
+  function finalizeExpired() {
+    const expired = db.all(`SELECT id, status FROM quick_sends
+      WHERE status IN ('sending','awaiting_channel') AND julianday(created_at) < julianday('now', '-${SEND_TIMEOUT_MINUTES} minutes')`);
+    for (const row of expired) {
+      const at = now();
+      const stuck = db.all("SELECT id FROM quick_send_recipients WHERE send_id=? AND status IN ('pending','queued','dispatched','opened','awaiting_user')", [Number(row.id)]);
+      for (const recipient of stuck) {
+        db.run('UPDATE quick_send_recipients SET status=?, failure_reason=?, updated_at=? WHERE id=?', [
+          'timeout', `انتهت مهلة ${SEND_TIMEOUT_MINUTES} دقيقة دون نتيجة من القناة؛ لا إعادة إرسال تلقائية`, at, recipient.id
+        ]);
+      }
+      const counts = recipientCounts(row.id);
+      const status = resolveFinalStatus(counts);
+      finish(row.id, status === 'awaiting_channel' ? 'failed' : status, {
+        mode: db.get('SELECT mode FROM quick_sends WHERE id=?', [Number(row.id)])?.mode || 'live',
+        sendAttempted: true,
+        timedOut: true,
+        timeoutMinutes: SEND_TIMEOUT_MINUTES,
+        error: `انتهت مهلة انتظار نتيجة القناة بعد ${SEND_TIMEOUT_MINUTES} دقيقة؛ الحالة النهائية محسوبة من نتائج المستلمين`
+      });
+      logs?.warn('quick_send', 'أُغلقت عملية إرسال سريع بعد انتهاء المهلة', { sendId: Number(row.id), previousStatus: row.status, status, stuck: stuck.length });
+    }
+    return expired.length;
+  }
+
   function enqueueReconcile(sendId, delayMs = 45000) {
     if (!execution?.enqueue) return null;
     try {
@@ -476,9 +565,14 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
   async function reconcile(sendId, employeeId = null) {
     const send = get(sendId);
     if (send.status !== 'awaiting_channel') return { status: send.status, send, changed: false };
+    if (send.deadlinePassed === true) {
+      finalizeExpired();
+      const after = get(sendId);
+      return { status: after.status, send: after, changed: true, timedOut: true };
+    }
     const adapter = adapters.get(send.channel);
     if (typeof adapter.reconcileItems !== 'function') return { status: send.status, send, changed: false, unsupported: true };
-    const waiting = db.all("SELECT * FROM quick_send_recipients WHERE send_id=? AND status='queued'", [send.id]);
+    const waiting = db.all("SELECT * FROM quick_send_recipients WHERE send_id=? AND status IN ('queued','dispatched','opened','awaiting_user')", [send.id]);
     const results = await adapter.reconcileItems(waiting.map((row) => ({
       customerKey: row.customer_key,
       commandId: parseJson(row.provider_refs_json, {}).commandId || null,
@@ -486,9 +580,17 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     })));
     const updates = [];
     for (const result of results) {
-      const status = ['sent', 'queued', 'uncertain', 'failed'].includes(result.status) ? result.status : 'failed';
+      const status = RECIPIENT_STATUSES.has(result.status) ? result.status : 'failed';
       const row = db.get('SELECT * FROM quick_send_recipients WHERE send_id=? AND customer_key=?', [send.id, String(result.customerKey || '')]);
       if (!row) continue;
+      if (row.status !== status) {
+        recordEvent(send.id, 'recipient_updated', {
+          actor: Number.isSafeInteger(Number(employeeId)) && Number(employeeId) > 0 ? { type: 'employee', employeeId: Number(employeeId) } : { type: 'system' },
+          from: row.status,
+          to: status,
+          detail: { customerKey: row.customer_key, providerStatus: result.providerStatus || null, error: result.error ? String(result.error).slice(0, 200) : null }
+        });
+      }
       db.run('UPDATE quick_send_recipients SET status=?, failure_reason=?, provider_message_id=COALESCE(?, provider_message_id), provider_status=?, sent_at=?, updated_at=? WHERE id=?', [
         status, (status === 'failed' || status === 'uncertain') && result.error ? String(result.error).slice(0, 500) : (status === 'failed' ? 'فشل الهاتف' : null), result.providerMessageId || null,
         result.providerStatus || null, status === 'sent' ? now() : row.sent_at, now(), row.id
@@ -502,10 +604,7 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       });
     }
     const counts = recipientCounts(send.id);
-    const status = counts.queued > 0 ? 'awaiting_channel'
-      : counts.accepted + counts.sent === counts.eligible ? 'completed'
-        : counts.accepted + counts.sent > 0 ? 'partially_succeeded'
-          : counts.uncertain > 0 ? 'uncertain' : 'failed';
+    const status = resolveFinalStatus(counts);
     const reconciledAt = now();
     const employee = Number(employeeId);
     const reconcileEvents = [
@@ -553,6 +652,8 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
         dataStatus: recipient.data_status
       }
     }));
+    const createdAt = Date.parse(row.created_at) || Date.now();
+    const deadlineAt = new Date(createdAt + SEND_TIMEOUT_MINUTES * 60 * 1000).toISOString();
     return {
       id: Number(row.id),
       operationId: row.operation_id,
@@ -583,6 +684,10 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       completedAt: row.completed_at,
+      deadlineAt,
+      deadlineMinutes: SEND_TIMEOUT_MINUTES,
+      deadlinePassed: !TERMINAL_STATUSES.has(row.status) && Date.now() > Date.parse(deadlineAt),
+      events: eventsOf(row.id, 50),
       recipients,
       // Operational audit only: this is not a saved audience and cannot be reused as one.
       storedAudience: false,
@@ -616,7 +721,7 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
   }
 
   recoverStaleSends();
-  return { preview, send, get, list, reconcile, recoverStaleSends, SELECTION_MODES, RUN_MODES, RESULT_LABELS, STATUS_LABELS, TERMINAL_STATUSES, MAX_RECIPIENTS };
+  return { preview, send, get, list, reconcile, recoverStaleSends, finalizeExpired, eventsOf, SELECTION_MODES, RUN_MODES, RESULT_LABELS, STATUS_LABELS, TERMINAL_STATUSES, IN_FLIGHT_STATUSES, SEND_TIMEOUT_MINUTES, MAX_RECIPIENTS };
 }
 
 module.exports = { createQuickSendService, normalizeSelection, RESULT_LABELS, STATUS_LABELS };
