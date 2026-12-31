@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { start } = require('../../src/backend');
+const { openView } = require('./helpers/nav');
 
 test('browser: independent FCM approval, confirmation and dry-run queue never send', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-browser-'));
@@ -28,7 +29,7 @@ test('browser: independent FCM approval, confirmation and dry-run queue never se
   await page.locator('#login-password').fill('IsolatedFcmBrowser1!');
   await page.locator('#login-form button[type=submit]').click();
   await page.locator('#app').waitFor({ state: 'visible' });
-  await page.locator('[data-view="command-center"]').click();
+  await openView(page, 'command-center');
   await page.locator('#fcm-plans').waitFor();
   assert.match(await page.locator('#fcm-plans').textContent(), /اختبار الحساب 7/);
   const approved = page.waitForResponse((res) => res.url().endsWith(`/plans/${plan.id}/approve`) && res.request().method() === 'POST');

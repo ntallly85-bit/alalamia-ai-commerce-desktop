@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
 const { start } = require('../../src/backend');
+const { openView } = require('./helpers/nav');
 
 let app;
 let browser;
@@ -18,7 +19,7 @@ test.before(async () => {
   process.env.ALALAMIA_ADMIN_PASSWORD = 'E2EAdminPass1!';
   app = await start({ dataDir, port: 0 });
   browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
-  page = await browser.newPage({ locale: 'ar-EG' });
+  page = await browser.newPage({ locale: 'ar-EG', viewport: { width: 1440, height: 1000 } });
   await page.goto(`http://127.0.0.1:${app.address.port}/`, { waitUntil: 'domcontentloaded' });
 });
 
@@ -58,20 +59,20 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   assert.equal(device.registered.data.device.approvalStatus, 'pending');
   assert.equal(device.listingStatus, 200);
   assert.ok(device.listing.data.items.some((item) => item.id === device.registered.data.device.id));
-  await page.locator('[data-view="android-devices"]').click();
+  await openView(page, 'android-devices');
   await page.locator('#refresh-android-devices').waitFor();
   assert.equal(await page.locator('#view-title').textContent(), 'أجهزة Android');
   assert.match(await page.locator('tbody').textContent(), new RegExp(`الجهاز #${device.registered.data.device.id}`));
   assert.match(await page.locator('tbody').textContent(), /جهاز E2E/);
 
-  await page.locator('[data-view="reports"]').click();
+  await openView(page, 'reports');
   await page.locator('#report-days').waitFor();
   const downloadPromise = page.waitForEvent('download');
   await page.locator('#download-report').click();
   const download = await downloadPromise;
   assert.match(download.suggestedFilename(), /alalamia-report-7d\.csv/);
 
-  await page.locator('[data-view="knowledge"]').click();
+  await openView(page, 'knowledge');
   await page.locator('#view-title').waitFor();
   assert.equal(await page.locator('#view-title').textContent(), 'معرفة المتجر');
 
@@ -81,12 +82,12 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   });
   assert.equal(prompts.status, 200);
   assert.ok(Array.isArray(prompts.body.data.versions));
-  await page.locator('[data-view="command-center"]').click();
+  await openView(page, 'command-center');
   await page.locator('#command-text').fill('حلل مبيعات اليوم');
   await page.locator('#run-command').click();
   await page.locator('#command-result').filter({ hasText: 'مكتمل' }).waitFor({ timeout: 5000 });
 
-  await page.locator('[data-view="conversations"]').click();
+  await openView(page, 'conversations');
   await page.locator('#customer-chat-form').waitFor();
   await page.locator('#customer-chat-text').fill('مرحبًا، هل عندكم منتجات؟');
   await page.locator('#customer-chat-form button[type="submit"]').click();
@@ -94,7 +95,7 @@ test('dashboard login, protected diagnostics, reports download, knowledge, and A
   await page.locator('[data-chat-mode="inbox"]').click();
   await page.locator('#conv-list').waitFor();
 
-  await page.locator('[data-view="ai"]').click();
+  await openView(page, 'ai');
   await page.locator('#new-prompt').waitFor();
   assert.match(await page.locator('#view-title').textContent(), /الذكاء الاصطناعي/);
 });

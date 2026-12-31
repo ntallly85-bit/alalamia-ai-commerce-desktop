@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { start } = require('../../src/backend');
+const { openView } = require('./helpers/nav');
 
 test('browser: inline plan, prompt comparison/approval, task undo and real live Terminal work in the existing chat', async (t) => {
   process.env.ALALAMIA_ADMIN_PASSWORD = 'BrowserWorkflow1!';
@@ -29,7 +30,7 @@ test('browser: inline plan, prompt comparison/approval, task undo and real live 
   await page.locator('#login-password').fill('BrowserWorkflow1!');
   await page.locator('#login-form button[type=submit]').click();
   await page.locator('#app').waitFor({ state: 'visible' });
-  await page.locator('[data-view="command-center"]').click();
+  await openView(page, 'command-center');
   await page.locator('#command-text').waitFor();
   async function send(text) {
     await page.locator('#command-text').fill(text);
