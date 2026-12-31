@@ -313,6 +313,35 @@ function createApiServer({ config, db, services, logs, events }) {
   route('PUT', /^\/api\/notifications\/fcm\/settings$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.fcmSettings.update(body || {}, employee?.id));
   route('POST', /^\/api\/notifications\/fcm\/probe$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.fcmSettings.probe(body || {}));
   route('GET', /^\/api\/marketing\/channels$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.channelAdapters.list() }));
+  // اختبار إرسال حقيقي لقناة واحدة إلى هدف واحد صريح (رقم/عميل) — بموافقة AI_MANAGE
+  // وتأكيد صريح في الجسم. يُستخدم للتحقق من SMS/واتساب/Firebase قبل أي إرسال جماعي.
+  route('POST', /^\/api\/marketing\/channels\/test-send$/, PERMISSIONS.AI_MANAGE, async ({ body, employee }) => {
+    const input = body || {};
+    if (input.confirmTest !== true) throw badRequest('إرسال الاختبار يتطلب تأكيدًا صريحًا (confirmTest)');
+    const channel = String(input.channel || '').trim();
+    const adapter = services.channelAdapters.get(channel);
+    const message = {
+      title: String(input.title || '').trim(),
+      body: String(input.body || '').trim(),
+      templateName: String(input.templateName || '').trim(),
+      languageCode: String(input.languageCode || 'ar').trim() || 'ar'
+    };
+    if (!message.body && !message.templateName) throw badRequest('اكتب نص رسالة الاختبار أو اسم قالب واتساب معتمد');
+    let recipient;
+    if (channel === 'firebase') {
+      const customerId = Number(input.customerId);
+      if (!Number.isSafeInteger(customerId) || customerId <= 0) throw badRequest('اختبار FCM يتطلب customerId صريحًا');
+      recipient = { customerId, customerKey: `user:${customerId}` };
+    } else {
+      const phone = String(input.phone || '').trim();
+      if (!/^\+?\d{6,15}$/.test(phone.replace(/[^\d+]/g, ''))) throw badRequest('اختبار SMS/واتساب يتطلب رقم هاتف صريحًا صالحًا');
+      recipient = { phone, customerKey: `test:${phone.replace(/[^\d+]/g, '')}` };
+    }
+    const accountId = input.accountId !== undefined && input.accountId !== null && input.accountId !== '' ? Number(input.accountId) : null;
+    const result = await adapter.sendTest({ recipient, message, confirmTest: true, accountId, employeeId: employee?.id });
+    logs?.info('marketing_channel_test', 'أُرسل اختبار قناة إلى هدف صريح', { channel, employeeId: employee?.id, sent: result?.sent === true, status: result?.status || null });
+    return { channel, test: true, result };
+  });
   route('GET', /^\/api\/marketing\/audience\/segments$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.audience.listSegments() }));
   route('GET', /^\/api\/marketing\/audience\/groups$/, PERMISSIONS.CUSTOMERS_VIEW, () => ({ items: services.audience.listGroups() }));
   route('POST', /^\/api\/marketing\/audience\/groups$/, PERMISSIONS.CUSTOMERS_EDIT, ({ body, employee }) => services.audience.saveGroup(body || {}, employee?.id));

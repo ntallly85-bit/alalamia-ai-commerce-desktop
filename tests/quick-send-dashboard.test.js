@@ -298,6 +298,43 @@ test('preview-only channel explains the missing live requirements without enabli
   assert.match(nodes.get('toast').textContent, /غير جاهزة/);
 });
 
+test('زر «معاينة فقط» يعرض المعاينة دون أي إرسال', async () => {
+  const fixture = quickFixture();
+  fixture.ui.setMarketingTab('quick');
+  await fixture.ui.renderMarketing();
+  await tick();
+  const { nodes } = fixture;
+  assert.ok(nodes.has('qs-only-preview-btn'), 'preview-only button exists');
+  nodes.get('qs-channel').value = 'whatsapp';
+  nodes.get('qs-recipient-mode').value = 'single';
+  nodes.get('qs-product-link').value = 'message';
+  await addCustomer(fixture, 'user:7', 7, 'عميل سبعة', '+967700000007');
+  nodes.get('qs-body').value = 'مرحبًا {{name}}';
+  await nodes.get('qs-only-preview-btn').onclick();
+  assert.equal(fixture.state.previewCalls, 1, 'preview fetched once');
+  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0, 'preview-only never sends');
+  assert.match(nodes.get('qs-preview').innerHTML, /جاهزة للإرسال|المستلمون المقبولون/);
+  assert.match(nodes.get('toast').textContent, /لم يُرسل شيء/);
+});
+
+test('فشل طلب المعاينة يظهر في صندوق المعاينة نفسه', async () => {
+  const fixture = quickFixture();
+  fixture.ui.setMarketingTab('quick');
+  await fixture.ui.renderMarketing();
+  await tick();
+  const { nodes } = fixture;
+  nodes.get('qs-channel').value = 'whatsapp';
+  nodes.get('qs-recipient-mode').value = 'single';
+  nodes.get('qs-product-link').value = 'message';
+  await addCustomer(fixture, 'user:7', 7, 'عميل سبعة', '+967700000007');
+  nodes.get('qs-body').value = 'مرحبًا';
+  fixture.setApi((route) => { if (route === '/api/marketing/quick-send/preview') throw new Error('اتصال المتجر غير مهيأ: السر غير مضبوط'); return { items: [] }; });
+  await nodes.get('qs-only-preview-btn').onclick();
+  assert.match(nodes.get('qs-preview').innerHTML, /تعذّرت المعاينة/);
+  assert.match(nodes.get('qs-preview').innerHTML, /السر غير مضبوط/);
+  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0);
+});
+
 test('campaign, occasion and reminder tabs reuse the same customer and product pickers', async () => {
   const fixture = quickFixture();
   fixture.ui.setMarketingTab('audience');
@@ -336,4 +373,3 @@ test('campaign, occasion and reminder tabs reuse the same customer and product p
   const saved = posts(fixture).find((call) => call.route === '/api/marketing/reminders');
   assert.equal(saved.body.params.productId, 55);
 });
-
