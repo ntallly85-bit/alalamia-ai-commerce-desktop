@@ -1,0 +1,36 @@
+{
+  "_comment": "Phase 4 Task 1: Termux production profile (headless services host). Applied ONLY when ALALAMIA_PROFILE=termux. Windows/Linux/production defaults are untouched. No Electron UI on Termux — API/backend only.",
+  "profile": "termux",
+  "headless": true,
+  "electron": false,
+  "maintenance": {
+    "taskPollMs": 15000,
+    "logRetentionDays": 7,
+    "backupKeep": 3,
+    "backupIntervalHours": 24
+  },
+  "store": {
+    "healthIntervalSec": 300,
+    "healthMaxBackoffSec": 1800,
+    "timeoutMs": 20000
+  },
+  "resourceGuards": {
+    "cappedFlushes": true,
+    "maxFlushBytesPerCycle": 1048576,
+    "lazyLoading": true,
+    "disableNonEssentialByDefault": true,
+    "nonEssentialServices": [
+      "metaAds",
+      "conversionsApi",
+      "marketingAiExternalProviders"
+    ],
+    "externalAiProviders": false,
+    "largeModels": false
+  },
+  "notifications": {
+    "fcm": {
+      "mode": "dry_run",
+      "allowLive": false
+    }
+  }
+}

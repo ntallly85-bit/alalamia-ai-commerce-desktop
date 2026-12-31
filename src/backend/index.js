@@ -64,6 +64,8 @@ const { createOpsService } = require('./services/ops');
 const { createRestockNotificationsService } = require('./services/restock-notifications');
 const { createQuickSendService } = require('./services/quick-send');
 const { createMarketingAiEngine } = require('./marketing-ai/engine');
+const { createMarketingAutomationService } = require('./services/marketing-automation');
+const { createInventoryFinanceService } = require('./services/inventory-finance');
 
 async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const root = path.join(__dirname, '..', '..');
@@ -163,6 +165,11 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     db, audience, preflight: marketingPreflight, marketingTasks, adapters: channelAdapters,
     store, templates, logs, config
   });
+  // Phase 4: marketing automation (draft-only flows + local monthly report)
+  // and inventory/finance basics (read-only reporting). Both wrap existing
+  // services; neither sends nor writes store data.
+  const marketingAutomation = createMarketingAutomationService({ db, audience, marketingPreflight, marketingTasks, storeAnalytics, logs });
+  const inventoryFinance = createInventoryFinanceService({ store });
   const ops = createOpsService({ admin, logs, config });
   const restockNotifications = createRestockNotificationsService({ ops, adapters: channelAdapters, logs });
   execution.register('marketing.reminder.evaluate', async (payload) => reminders.runScheduled(Number(payload.reminderId), payload.mode || 'dry_run'));
@@ -229,7 +236,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging, jeebPayments });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, jeebPayments, admin, aiSettings, environments, sshConnections, messaging, channels, conversionsApi, metaAds, metaLeads, backup, bridge, store, storeOrders, storeCustomers, customer360, storeAnalytics, orderDrafts, whatsappRelay, purchaseSegments, fcmSender, fcmSettings, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, jeebPayments, admin, aiSettings, environments, sshConnections, messaging, channels, conversionsApi, metaAds, metaLeads, backup, bridge, store, storeOrders, storeCustomers, customer360, storeAnalytics, orderDrafts, whatsappRelay, purchaseSegments, fcmSender, fcmSettings, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, marketingAutomation, inventoryFinance, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     mcp,
     mcpSelector,

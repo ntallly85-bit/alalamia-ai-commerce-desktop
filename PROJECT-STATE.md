@@ -126,3 +126,27 @@ Binding rollout: READ-ONLY → drafts → approved writes (design only).
   Testing) + `PHASE3_EXECUTION.md`.
 - Docs/tests updated; `payment.receipt_status` remains deferred (independent
   permission + full audit + human approval). Accepted-risk review: 2027-01-14.
+
+## Phase 4 — Ops & go-live prep (`feat/phase4-ops`, from merged `develop@2ef4173`)
+
+Dry-run everywhere; no live action without explicit per-action owner approval.
+- **Task 1 — Termux profile**: `config/termux-production.json` applied only
+  under `ALALAMIA_PROFILE=termux` (headless, capped flushes, lazy loading,
+  non-essential services off, FCM dry-run). Real ARM64 validation NOT done —
+  no Termux device in the sandbox; documented honestly in
+  `docs/TERMUX-PRODUCTION.md`.
+- **Task 2 — Windows acceptance**: checklist + code-signing options prepared
+  in `docs/WINDOWS-ACCEPTANCE.md` (execution needs the owner's Windows device;
+  signing purchase needs owner approval).
+- **Task 3 — Marketing automation**: `marketing-automation.js` — abandoned-cart
+  reminder + win-back (dry-run drafts via existing services), local monthly
+  report (`GET /api/reports/monthly`). Visual workflow builder deferred.
+- **Task 4 — Inventory/finance**: `inventory-finance.js` — low-stock alerts,
+  cost coverage (zero today: bridge has no `cost_price`), profit summary
+  reusing `finance.profit_summary` semantics. Read-only, no price changes.
+- **Task 5 — Go-live runbook**: `docs/PRODUCTION-GO-LIVE-RUNBOOK.md`
+  (prepare only; deploy only via approved-change flow with owner approval).
+- **Task 6 — Docs**: this section + `PHASE4_EXECUTION.md` + ops docs.
+- Still pending owner inputs: `JEEB_POINT`, Jeeb sample notification, Meta
+  test credentials (encrypted config), external HTTPS decision, signing
+  budget decision. Accepted-risk review: 2027-01-14.
