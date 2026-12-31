@@ -155,3 +155,19 @@ Dry-run everywhere; no live action without explicit per-action owner approval.
   installer pass; Dashboard E2E fail is pre-existing (also failed at PR #10/#11
   merges; Phase 4 touched no dashboard files). Local suite: 749 tests,
   748 pass, 0 fail, 1 skipped.
+
+## Phase 5 — Go-live prep (`fix/phase5-e2e-nav-groups`, 2026-12-31)
+
+Dry-run only; no production access, no live sends, no purchases.
+- **Dashboard E2E fix**: collapsible nav groups (closed by default) made
+  `[data-view]` buttons invisible to Playwright clicks — pre-existing CI
+  failure since PR #10. Fixed test-side only via new
+  `tests/e2e/helpers/nav.js` (`openView` opens the group toggle like a user);
+  no product code changed. Local `npm run test:e2e`: 7 pass, 0 fail.
+- **Accepted-risk review pack**: `docs/PHASE5_GO-LIVE_PREP.md` prepares the
+  mandatory review (deadline 2027-01-14): options for the 6 web-readable
+  bridge backups, secret-rotation prerequisites, and read-only verification
+  steps. Nothing executes without fresh explicit owner approval.
+- **Pending owner inputs** inventoried in the same doc: `JEEB_POINT`, Jeeb
+  sample notification, Meta test credentials (encrypted config only),
+  external HTTPS decision, code-signing budget, real-device validation slots.

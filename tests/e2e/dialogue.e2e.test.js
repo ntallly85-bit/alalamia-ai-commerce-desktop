@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { start } = require('../../src/backend');
+const { openView } = require('./helpers/nav');
 
 let app;
 let browser;
@@ -70,7 +71,7 @@ async function sendCustomer(text) {
 }
 
 test('browser: admin conversational history, editable dependent plan and verified execution', async () => {
-  await page.locator('[data-view="command-center"]').click();
+  await openView(page, 'command-center');
   await page.locator('#command-text').waitFor();
   assert.equal(await page.locator('#run-command').textContent(), 'إرسال');
   const result = await sendAdmin('اعرض طلبات اليوم ثم اعرض مبيعات الأسبوع');
@@ -92,7 +93,7 @@ test('browser: admin conversational history, editable dependent plan and verifie
 });
 
 test('browser: customer journey creates only a local test order with private opt-in diagnostics', async () => {
-  await page.locator('[data-view="conversations"]').click();
+  await openView(page, 'conversations');
   await page.locator('#customer-chat-text').waitFor();
   assert.equal(await page.locator('#customer-diagnostics-toggle').isChecked(), false);
   await sendCustomer('أبغى هاتف سامسونج');
@@ -121,7 +122,7 @@ test('browser: support user has simulator but no administrative chat or diagnost
   await support.locator('#login-form button[type=submit]').click();
   await support.locator('#app').waitFor({ state: 'visible' });
   assert.equal(await support.locator('[data-view="command-center"]').isVisible(), false);
-  await support.locator('[data-view="conversations"]').click();
+  await openView(support, 'conversations');
   await support.locator('#customer-chat-text').waitFor();
   assert.equal(await support.locator('#customer-diagnostics-toggle').count(), 0);
   assert.equal(await support.locator('#customer-diagnostics').count(), 0);
