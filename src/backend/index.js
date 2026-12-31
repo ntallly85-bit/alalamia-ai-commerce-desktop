@@ -20,6 +20,7 @@ const { createBackupService, createTaskService } = require('./services/backup');
 const { createStoreService } = require('./services/store');
 const { createStoreOrdersService } = require('./services/store-orders');
 const { createStoreCustomersService } = require('./services/store-customers');
+const { createCustomer360Service } = require('./services/customer-360');
 const { createStoreAnalyticsService } = require('./services/store-analytics');
 const { createOrderDraftsService } = require('./services/order-drafts');
 const { createRelayClient } = require('../store-integration/relay-client');
@@ -128,6 +129,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const store = createStoreService({ bridge, admin, db, logs, config });
   const storeOrders = createStoreOrdersService({ db, store, logs });
   const storeCustomers = createStoreCustomersService({ bridge, logs });
+  const customer360 = createCustomer360Service({ db });
   const storeAnalytics = createStoreAnalyticsService({ store, storeCustomers, logs });
   const orderDrafts = createOrderDraftsService({ db, store, logs, config, conversionsApi });
   const whatsappRelay = createRelayClient({ getConfig: () => config.whatsappRelay || {}, logs });
@@ -219,7 +221,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const androidData = createAndroidDataService({ db, logs, events, messaging });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, conversionsApi, metaAds, metaLeads, backup, bridge, store, storeOrders, storeCustomers, storeAnalytics, orderDrafts, whatsappRelay, purchaseSegments, fcmSender, fcmSettings, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, conversionsApi, metaAds, metaLeads, backup, bridge, store, storeOrders, storeCustomers, customer360, storeAnalytics, orderDrafts, whatsappRelay, purchaseSegments, fcmSender, fcmSettings, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     mcp,
     mcpSelector,
