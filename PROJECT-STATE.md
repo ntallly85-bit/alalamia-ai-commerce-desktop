@@ -183,3 +183,17 @@ reports page sections (monthly report, low-stock, cost coverage, profit summary 
 honestly non-computable), and a marketing "الأتمتة (مسودات)" tab creating dry-run drafts only
 (`POST /api/marketing/automation/abandoned-cart|win-back`, `AI_MANAGE`).
 Tests: full suite 754 tests / 753 pass / 0 fail / 1 skipped; E2E 7/7. Details: `PHASE6_EXECUTION.md`.
+
+---
+
+## Phase 7 — WAHA WhatsApp Web integration, reply-only (2027-01-01)
+
+Phase 7.1 analysis in `docs/waha/ANALYSIS.md` (PR #17); owner adopted the
+reply-only policy: WAHA answers inbound messages only, marketing initiation
+stays on WhatsApp Cloud. Phase 7.2 (`feat/phase7-waha-integration`): WAHA
+client service + webhook receiver (HMAC-SHA512), Electron subprocess manager
+with persisted secrets and IPC, dashboard WAHA status/QR card. No real
+messages sent; real WAHA process + phone QR validation pending owner device
+choice. Tests: full suite 770 / 769 pass / 0 fail / 1 skipped (E2E has a
+pre-existing intermittent flake on `develop`, unrelated). Details:
+`PHASE7_EXECUTION.md`, `docs/waha/TEST-RESULTS.md`.
