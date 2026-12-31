@@ -40,3 +40,8 @@ Branch: `feat/phase4-ops` (من `develop@2ef4173` بعد دمج PR #11).
 ## Task 6 — Docs
 - تحديث `PROJECT-STATE.md` + هذا السجل + وثائق: `docs/TERMUX-PRODUCTION.md`،
   `docs/WINDOWS-ACCEPTANCE.md`، `docs/PRODUCTION-GO-LIVE-RUNBOOK.md`.
+
+## Merge record (2026-12-31)
+- PR #12 merged into `develop` (merge `bd2094f`) after owner delegated expert
+  discretion. CI: Node tests ✓, k6 ✓, Windows installer ✓, Dashboard E2E ✗
+  (pre-existing since PR #10; untouched by Phase 4). No live/production action.
