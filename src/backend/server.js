@@ -229,6 +229,10 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/order-drafts\/(\d+)\/cancel$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => {
     return services.orderDrafts.cancel(Number(params[0]), { employee, reason: body?.reason });
   });
+  route('GET', /^\/api\/order-drafts\/(\d+)\/flow$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ params }) => services.orderDrafts.getFlow(Number(params[0])));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/awaiting$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markAwaitingPayment(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/paid$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markPaid(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/failed$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markFailed(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
   route('GET', /^\/api\/bot\/insights$/, PERMISSIONS.AI_VIEW, ({ query }) => services.orderDrafts.insights({ days: query.days }));
 
   // قاعدة منصة التسويق المستقلة (قراءة فقط).
@@ -288,6 +292,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/campaigns\/plan$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.messaging.planCampaign(body?.preview, body?.schedule || {}));
   route('POST', /^\/api\/campaigns\/approve$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body, employee }) => services.messaging.approveCampaignPlanLocal(body?.plan, { employeeId: employee?.id }));
   route('GET', /^\/api\/customers\/(\d+)$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params }) => services.messaging.getCustomer(Number(params[0])));
+  route('GET', /^\/api\/customers\/(\d+)\/360$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, query }) => services.customer360.getCustomer360(Number(params[0]), { conversations: query.conversations, messages: query.messages }));
   route('POST', /^\/api\/crm\/customer-segments\/refresh$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.purchaseSegments.refresh(body || {}));
   route('POST', /^\/api\/crm\/customer-segments\/preview$/, PERMISSIONS.CUSTOMERS_VIEW, async ({ body }) => {
     await services.purchaseSegments.refresh({ limit: 5000 });

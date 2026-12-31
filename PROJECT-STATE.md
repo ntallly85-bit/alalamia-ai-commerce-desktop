@@ -53,5 +53,58 @@ rotation in this task. Any remediation requires a new explicit owner approval.
 
 ## Pending
 
-- PR from `review/prod-changes-2026-12-31` → `develop`: opened and held for
-  owner review/merge (not auto-merged).
+- PR #9 from `review/prod-changes-2026-12-31` → `develop`: **merged**
+  2026-12-31 by owner instruction (merge commit `5b02499`).
+
+## Phase 2 — Feature branch `feat/phase2-crm-360` (2026-12-31)
+
+Based on merged `develop@5b02499`. Rules in force: feature branch only, no
+production deploy without explicit per-change owner approval, no live sends
+to real customers, migrations need approval (none were added in Phase 2).
+Detailed dated log: `PHASE2_EXECUTION.md`.
+
+- **Task 1 — CRM Customer 360** (`18c8a4e`): read-only
+  `customer-360` service + `GET /api/customers/:id/360` (conversations,
+  store insights/orders by phone, derived memory). No migration, no writes.
+- **Task 2 — Sales & orders state machine** (`94cfc29`): guarded payment
+  transitions on existing draft `status` (`awaiting_payment → paid|failed`),
+  `getFlow()` timeline, payment routes. Chat payment stays COD-only by
+  design; electronic payment inside the conversation remains rejected.
+- **Task 3 — Jeeb wallet confirmation** (`85730eb`, dry-run): new
+  `jeeb-payments` service. Payment is **not** taken in WhatsApp; the bot
+  instructs payment via Jeeb wallet at a configured point (`JEEB_POINT`,
+  not yet set — owner value pending). Android Jeeb arrival notifications
+  (ingested via `android-data`) are matched by exact amount (+ phone when
+  present) against `awaiting_payment` drafts only; unique match → `paid`
+  via the Task 2 state machine; ambiguous/no match → `payment_needs_review`
+  event, no state change. WhatsApp + FCM confirmation notifications are
+  gated by `allowLiveNotify` (default off → dry-run previews only).
+- **Task 4 — Android registry & sync** (`1380a35`): device status page gains
+  derived `presence` (online/offline/never_seen from heartbeat, 120s display
+  window) and FCM `pushTokenRegistered` badge (token hashes never exposed).
+  Delta sync (snapshot→changes cursor + ack), heartbeat, and push-token
+  registry already existed. Offline outbox spec + physical-device test plan
+  documented in `PHASE2_EXECUTION.md` (not yet executed on a real device).
+  External HTTPS backend address: **deferred by owner** — LAN/Zero-Touch only
+  for now (`externalBaseUrl` stays null). Production read-only check
+  2026-12-31 found only store/bridge/relay URLs on `alalamia.shop`; no
+  desktop-backend external URL exists yet. A future subdomain + reverse
+  proxy needs explicit owner approval before any production change.
+- **Task 5 — AI Engine offline-first** (`202b4c5`): verified chain Ollama
+  local (default, priority 1) → OpenAI-compatible (optional) → deterministic
+  Arabic offline engine; no raw SQL in `ai-engine` (service tools only);
+  RAG via SQLite knowledge + grounded store facts. Added `complaint` intent:
+  clear complaints go straight to human handoff with a summary (preview mode
+  never transfers); simple questions stay with the local model.
+- **Task 6 — Docs**: this section + `PHASE2_EXECUTION.md` dated entries.
+  Test suite at Phase 2 close: **732 tests, 731 pass, 0 fail, 1 skipped**.
+
+### Phase 2 pending owner inputs (do not invent)
+
+- Jeeb payment point identifier (`JEEB_POINT`) and a sample Jeeb
+  arrival-notification text/package from a real Android device.
+- Meta test-number credentials (via encrypted channel config, never chat)
+  and approved test recipients before any live WhatsApp/FCM send.
+- External HTTPS backend address (subdomain decision) — LAN only until then.
+- WhatsApp webhook `statuses`/`errors` parsing gap (`parseWhatsAppWebhook`
+  handles text messages only) — needed for delivery-status confirmation.

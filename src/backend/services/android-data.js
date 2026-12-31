@@ -11,7 +11,7 @@ const KINDS = Object.freeze({
   whatsappNotifications: { table: 'android_notifications', id: 'notificationId', columns: ['package_name', 'source', 'sender', 'title', 'text', 'notification_timestamp', 'group_key', 'is_message', 'preview_available', 'fingerprint'], whatsappOnly: true }
 });
 
-function createAndroidDataService({ db, logs, events }) {
+function createAndroidDataService({ db, logs, events, jeebPayments }) {
   function device(deviceId) {
     const row = db.get('SELECT id, device_uuid, device_name, status, approval_status FROM android_devices WHERE id = ?', [Number(deviceId)]);
     if (!row) throw notFound('جهاز Android غير موجود');
@@ -34,6 +34,7 @@ function createAndroidDataService({ db, logs, events }) {
     if (current.status !== 'active' || current.approval_status !== 'approved') throw badRequest('الجهاز غير معتمد للمزامنة');
     const result = { contacts: 0, messages: 0, calls: 0, notifications: 0, whatsappNotifications: 0, duplicates: 0 };
     const timestamp = now();
+    const jeebOutcomes = [];
 
     for (const [kind, spec] of Object.entries(KINDS)) {
       for (const item of listInput(payload[kind], kind)) {
@@ -62,13 +63,31 @@ function createAndroidDataService({ db, logs, events }) {
           const placeholders = columns.map(() => '?').join(',');
           db.run(`INSERT INTO ${spec.table} (${columns.join(',')}) VALUES (${placeholders})`, [current.id, sourceId, ...values, timestamp, timestamp]);
           result[kind] += 1;
+          // Jeeb payment-arrival detection runs only for newly inserted
+          // notifications, so re-syncs/duplicates never re-trigger a payment.
+          if (jeebPayments && (kind === 'notifications' || kind === 'whatsappNotifications')) {
+            try {
+              const byColumn = Object.fromEntries(spec.columns.map((column, index) => [column, values[index]]));
+              const outcome = jeebPayments.handleNotification({
+                packageName: byColumn.package_name,
+                appName: byColumn.app_name,
+                title: byColumn.title,
+                text: byColumn.text
+              });
+              Promise.resolve(outcome).then((resolved) => {
+                if (resolved?.outcome && resolved.outcome !== 'ignored_not_jeeb') jeebOutcomes.push(resolved);
+              }).catch((error) => logs?.warn?.('jeeb_payments', 'فشل معالجة إشعار جيب', { error: error.message }));
+            } catch (error) {
+              logs?.warn?.('jeeb_payments', 'فشل معالجة إشعار جيب', { error: error.message });
+            }
+          }
         }
       }
     }
     db.run('UPDATE android_devices SET last_sync_at = ?, updated_at = ? WHERE id = ?', [timestamp, timestamp, current.id]);
     logs?.info('android_data', 'استقبال دفعة بيانات Android', { deviceId: current.id, counts: result });
     events?.emit('android.data.synced', { deviceId: current.id, counts: result });
-    return { accepted: true, ...result, syncedAt: timestamp };
+    return { accepted: true, ...result, syncedAt: timestamp, jeeb: jeebOutcomes };
   }
 
   // مفاتيح التكرار: الهاتف لجهات الاتصال، ومحتوى العنصر للبقية.

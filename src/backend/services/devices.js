@@ -24,6 +24,17 @@ function normalizePairingCode(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+// Presence is derived for display only: a device that heartbeated within the
+// window below is shown as online. It never gates sync or commands.
+const ONLINE_WINDOW_MS = 120 * 1000;
+
+function derivePresence(row, nowMs = Date.now()) {
+  if (!row.last_seen_at) return 'never_seen';
+  const seenMs = Date.parse(row.last_seen_at);
+  if (!Number.isFinite(seenMs)) return 'unknown';
+  return nowMs - seenMs <= ONLINE_WINDOW_MS ? 'online' : 'offline';
+}
+
 function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApprove = false }) {
   function publicDevice(row) {
     return {
@@ -54,6 +65,12 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
       registeredAt: row.registered_at,
       lastSeenAt: row.last_seen_at,
       lastSyncAt: row.last_sync_at,
+      // Phase 2 Task 4 (read-only status page data): derived presence plus
+      // whether an FCM push token is registered. Token hashes are never exposed.
+      presence: derivePresence(row),
+      pushTokenRegistered: Boolean(
+        db.get('SELECT id FROM android_device_push_tokens WHERE device_id = ? LIMIT 1', [row.id])
+      ),
       whatsappAccessibilityEnabled: Boolean(row.whatsapp_accessibility_enabled),
       whatsappAccessibilityPackage: row.whatsapp_accessibility_package || null,
       whatsappAccessibilitySeenAt: row.whatsapp_accessibility_seen_at || null,
@@ -226,4 +243,4 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
   };
 }
 
-module.exports = { createDeviceService };
+module.exports = { createDeviceService, derivePresence, ONLINE_WINDOW_MS };

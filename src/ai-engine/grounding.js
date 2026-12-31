@@ -28,6 +28,9 @@ const SYNONYMS = [
 
 const INTENTS = {
   handoff: /(موظف|بشري|انسان|إنسان|مسؤول حقيقي|حولني|تحويل)/i,
+  // Phase 2 Task 5: clear complaints go straight to a human with a summary;
+  // simple questions (price/stock/search) stay with the local model.
+  complaint: /(شكوى|اشتكي|اشتكيت|أشتكي|مشكلة|لم يصل|ما وصل|تأخر الطلب|تأخير|خربان|تالف|مكسور|خطأ في الطلب|طلب خطأ|استلمت خطأ|سيئ جدا|تجربة سيئة|complaint|broken|damaged|never arrived|late delivery)/i,
   order: /(طلبي|طلبيتي|طلباتي|الشحنة|شحنتي|تتبع|وين طلبي|أين طلبي|حالة الطلب)/i,
   checkout: /(إتمام|اتمام|رابط الدفع|ادفع|أدفع|checkout|الدفع)/i,
   add: /(أضف|اضف|أضيف|اضيف|اشتري|أشتري|شراء|اطلب|أطلب|buy|أريد هذا|ابغى هذا|أبغى هذا)/i,
@@ -90,6 +93,7 @@ function detectIntent(text) {
   if (INTENTS.greeting.test(message)) return { kind: 'greeting' };
   if (INTENTS.thanks.test(message)) return { kind: 'thanks' };
   if (INTENTS.handoff.test(message)) return { kind: 'handoff' };
+  if (INTENTS.complaint.test(message)) return { kind: 'complaint' };
   if (INTENTS.order.test(message)) return { kind: 'order' };
   if (INTENTS.checkout.test(message)) return { kind: 'checkout' };
   if (INTENTS.add.test(message)) return { kind: 'add' };
@@ -158,6 +162,7 @@ function directAnswer({ intent, products = [], query, total = 0, cart = null, ch
     return 'حالة الطلبات تحتاج التحقق من هويتك أولًا، وهذه الخدمة غير مفعّلة بعد. تحب أحوّلك لموظف يتابع طلبك؟';
   }
   if (intent === 'handoff') return 'تم تحويل محادثتك لموظف وسيتواصل معك في أقرب وقت.';
+  if (intent === 'complaint') return 'نعتذر عن الإزعاج. حوّلنا شكواك إلى موظف بشري ليتابعها معك شخصيًا في أقرب وقت.';
   if (intent === 'cart') {
     if (!cart || !cart.count) return 'سلتك فارغة حاليًا. أخبرني بالمنتج اللي تبحث عنه وأقدر أضيفه لك.';
     const lines = (cart.items || []).map((item) => `• ${item.name} × ${item.quantity} = ${item.line_total}`);
@@ -262,6 +267,22 @@ function createGrounder({ tools, memory, readOnly = false }) {
         result.facts = factsBlock([], { intent, note: 'تم تحويل المحادثة إلى موظف فعليًا.' });
       } catch (error) {
         result.directText = `تعذر التحويل إلى موظف الآن: ${error.message}. تحب أحاول مرة أخرى؟`;
+        result.facts = factsBlock([], { intent });
+      }
+      return result;
+    }
+    if (intent === 'complaint') {
+      if (readOnly) {
+        result.directText = 'هذه شكوى، وفي المحادثة الفعلية أحوّلها فورًا إلى موظف بشري مع ملخص. هذه معاينة فقط فلم يتم التحويل بعد.';
+        result.facts = factsBlock([], { intent, note: 'وضع المعاينة: لم يتم تحويل الشكوى.' });
+        return result;
+      }
+      try {
+        await tools('handoff_to_employee', { reason: `شكوى العميل: ${String(text || '').slice(0, 400)}` });
+        result.directText = directAnswer({ intent });
+        result.facts = factsBlock([], { intent, note: 'تم تحويل الشكوى إلى موظف مع ملخص المحادثة.' });
+      } catch (error) {
+        result.directText = `نعتذر، تعذر تحويل شكواك الآن: ${error.message}. تحب أحاول مرة أخرى؟`;
         result.facts = factsBlock([], { intent });
       }
       return result;

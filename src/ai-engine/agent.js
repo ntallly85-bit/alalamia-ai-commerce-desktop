@@ -162,7 +162,7 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     const providers = usableProviders();
     // Cart/checkout confirmations must state exactly what happened, so they are
     // never left to the model to paraphrase.
-    if (['add', 'cart', 'checkout', 'handoff'].includes(ground.intent) && ground.directText) {
+    if (['add', 'cart', 'checkout', 'handoff', 'complaint'].includes(ground.intent) && ground.directText) {
       return {
         text: ground.directText,
         products: dedupeProducts(ground.products),
