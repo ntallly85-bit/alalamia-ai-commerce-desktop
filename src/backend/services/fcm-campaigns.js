@@ -49,6 +49,15 @@ function safeResult(result = {}, correlationId = null) {
     plan_id: result.plan_id ?? null, campaign_id: result.campaign_id ?? null,
     message_id: aggregate.message_id,
     delivery_id: aggregate.delivery_id,
+    // نتيجة كل عميل كما أعادها Laravel؛ بلا توكنات أو أسرار.
+    deliveries: Array.isArray(result.deliveries) ? result.deliveries.map((item) => ({
+      customer_id: Number(item?.customer_id ?? item?.customerId) || null,
+      status: item?.status || item?.delivery_status || null,
+      delivery_status: item?.delivery_status || null,
+      blockers: Array.isArray(item?.blockers) ? item.blockers : [],
+      message_id: item?.message_id ?? null,
+      accepted: item?.accepted === true
+    })) : [],
     correlation_id: correlationId || result.correlation_id || result.correlationId || null,
     attempt_status: aggregate.attempt_status
   };
@@ -229,10 +238,13 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender, 
       if (status === 'uncertain') {
         const error = badRequest('لا توجد نتيجة Provider مؤكدة؛ يمنع إعادة الإرسال تلقائيًا');
         error.uncertain = true;
+        // النتيجة سُجلت بالفعل في finish؛ لا تدهسها في معالج الخطأ.
+        error.planPersisted = true;
         throw error;
       }
       return get(id);
     } catch (error) {
+      if (error.planPersisted === true) throw error;
       const status = error.dryRun === true ? 'dry_run' : (error.uncertain === false ? 'failed' : 'uncertain');
       finish(current.id, status, { ...safeResult(error.fcmResult || {}, correlationId), plan_id: current.id, campaign_id: current.id, attempt_status: status, errorCode: error.code || 'FCM_RESULT_UNKNOWN' });
       error.uncertain = status === 'uncertain';

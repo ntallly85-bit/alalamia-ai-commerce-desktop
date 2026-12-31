@@ -13,6 +13,7 @@ const { Database } = require('../src/backend/db');
 const { createChannelsService } = require('../src/backend/services/channels');
 const { createAudienceService } = require('../src/backend/services/audience');
 const { createChannelAdapterRegistry } = require('../src/backend/services/channel-adapters');
+const { createFcmCampaignsService } = require('../src/backend/services/fcm-campaigns');
 const { createMarketingPreflightService } = require('../src/backend/services/marketing-preflight');
 const { createQuickSendService } = require('../src/backend/services/quick-send');
 const { createExecutionEngine } = require('../src/backend/services/execution-engine');
@@ -44,7 +45,7 @@ async function fixture(t) {
       const rows = Object.values(customers).filter((item) => ids.has(item.customer_id) || keys.has(item.customer_key));
       return { recipients: rows, summary: { total: rows.length, duplicates: 0, invalid_phones: 0 }, pagination: { page: 1, pageSize: 1000, total: rows.length, pages: 1 }, source: 'mock' };
     },
-    async customerNotificationTargets(ids) { return { targets: ids.map((id) => ({ customer_id: id, eligible: true, token_count: 1, blockers: [] })) }; },
+    async customerNotificationTargets(ids) { return { targets: ids.map((id) => ({ customer_id: id, eligible: true, token_count: 1, token_status: 'active', opt_out: false, blockers: [] })), token_status: 'active' }; },
     async sendFcmCampaign(payload) {
       fcmCalls.push(payload);
       if (fcmError) throw fcmError;
@@ -52,6 +53,14 @@ async function fixture(t) {
     }
   };
   const fcmSender = { liveEnabled: true, mode: 'live' };
+  const fcmCampaigns = createFcmCampaignsService({ db, store, purchaseSegments: null, logs,
+    sender: {
+      get liveEnabled() { return fcmSender.liveEnabled; },
+      get mode() { return fcmSender.mode; },
+      send: (plan) => store.sendFcmCampaign({ customerIds: plan.audience?.customerIds || [], title: plan.title, body: plan.body,
+        planId: plan.id, campaignId: plan.id, correlationId: plan.correlationId, idempotencyKey: plan.idempotencyKey,
+        approvedBy: plan.approvedBy, approvedAt: plan.approvedAt, liveConfirmedBy: plan.liveConfirmedBy, liveConfirmedAt: plan.liveConfirmedAt })
+    } });
   const commands = new Map();
   let seq = 0;
   const capabilitiesMock = {
@@ -59,7 +68,7 @@ async function fixture(t) {
     getCommand: (commandId) => commands.get(commandId) || null,
     cancelCommand: () => {}
   };
-  const adapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilitiesMock, fetchImpl: async () => ({ ok: true, json: async () => ({}) }) });
+  const adapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilitiesMock, fetchImpl: async () => ({ ok: true, json: async () => ({}) }), getFcmCampaigns: () => fcmCampaigns });
   adapters.get('sms').waitMilliseconds = () => 0;
   adapters.get('whatsapp_device').waitMilliseconds = () => 0;
   const audience = createAudienceService({ db, store, logs });

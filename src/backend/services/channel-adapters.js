@@ -25,12 +25,47 @@ function sleep(ms) {
 }
 
 class FirebaseAdapter {
-  constructor({ store, fcmSender, logs }) {
+  constructor({ store, fcmSender, logs, getFcmCampaigns }) {
     this.code = 'firebase';
     this.label = CHANNEL_CODES.firebase;
     this.store = store;
     this.fcmSender = fcmSender;
     this.logs = logs;
+    // الجسر يرفض الإرسال الحي بلا plan_id/campaign_id وموافقة؛ لذلك نمرّ بمسار الخطط الرسمي.
+    this.getFcmCampaigns = getFcmCampaigns;
+  }
+
+  // خطة حقيقية + اعتماد + تأكيد حي ثم إرسال، حتى يكون كل إرسال موثّقًا في سجلات التدقيق.
+  async sendThroughPlan({ customerIds, message, employeeId }) {
+    const campaigns = this.getFcmCampaigns?.();
+    if (!campaigns) throw badRequest('مسار خطط FCM غير مهيأ في هذا الإصدار');
+    const employee = Number(employeeId);
+    if (!Number.isSafeInteger(employee) || employee <= 0) throw badRequest('هوية الموظف الموافق مطلوبة لإرسال FCM');
+    const created = await campaigns.plan({
+      title: message.title,
+      body: message.body,
+      data: message.data || {},
+      customerIds,
+      idempotencyKey: message.idempotencyKey ? `fcm-quick:${String(message.idempotencyKey).slice(0, 180)}` : null
+    }, employee);
+    campaigns.approve(created.id, employee);
+    const { approvalFingerprint } = campaigns.confirmation(created.id);
+    campaigns.confirmLive(created.id, { confirmLive: true, approvalFingerprint }, employee);
+    try {
+      const sent = await campaigns.send(created.id);
+      return { planId: created.id, campaignId: sent?.result?.campaign_id ?? created.id, result: sent?.result || {} };
+    } catch (error) {
+      // خطة بقيت في طابور المزوّد ليست فشلًا؛ نقرأ النتيجة المحفوظة ونتركها "queued".
+      const persisted = campaigns.get(created.id);
+      const result = persisted?.result || {};
+      const deliveries = Array.isArray(result.deliveries) ? result.deliveries : [];
+      const statusOf = (item) => String(item?.status || item?.delivery_status || '').toLowerCase();
+      const queued = deliveries.some((item) => ['queued', 'pending', 'processing', 'scheduled'].includes(statusOf(item)));
+      const rejected = deliveries.some((item) => (Array.isArray(item?.blockers) && item.blockers.length > 0)
+        || ['failed', 'blocked', 'rejected', 'invalid', 'missing'].includes(statusOf(item)));
+      if (queued || rejected) return { planId: created.id, campaignId: result.campaign_id ?? created.id, result };
+      throw error;
+    }
   }
 
   status() {
@@ -80,18 +115,8 @@ class FirebaseAdapter {
     if (this.fcmSender?.liveEnabled !== true) {
       return { sent: false, dryRun: true, provider: 'fcm', results: recipients.map((item) => ({ customerKey: item.customerKey, status: 'dry_run', providerStatus: 'not_sent' })), reason: 'fcm_live_disabled' };
     }
-    const response = await this.store.sendFcmCampaign({
-      customerIds: ids,
-      title: message.title,
-      body: message.body,
-      data: message.data || {},
-      correlationId: message.correlationId,
-      idempotencyKey: message.idempotencyKey,
-      approvedBy: message.approvedBy,
-      approvedAt: message.approvedAt,
-      liveConfirmedBy: message.liveConfirmedBy,
-      liveConfirmedAt: message.liveConfirmedAt
-    });
+    const planRun = await this.sendThroughPlan({ customerIds: ids, message, employeeId: message.approvedBy });
+    const response = { ...planRun.result, plan_id: planRun.planId, campaign_id: planRun.campaignId };
     const accepted = response?.acceptedByProvider === true;
     const deliveries = Array.isArray(response?.deliveries) ? response.deliveries : [];
     const byCustomer = new Map(deliveries.map((delivery) => [Number(delivery?.customer_id ?? delivery?.customerId), delivery]));
@@ -575,9 +600,9 @@ class WhatsAppDeviceAdapter extends SmsAdapter {
   }
 }
 
-function createChannelAdapterRegistry({ channels, store, fcmSender, logs, fetchImpl, db, getCapabilities } = {}) {
+function createChannelAdapterRegistry({ channels, store, fcmSender, logs, fetchImpl, db, getCapabilities, getFcmCampaigns } = {}) {
   const adapters = new Map([
-    ['firebase', new FirebaseAdapter({ store, fcmSender, logs })],
+    ['firebase', new FirebaseAdapter({ store, fcmSender, logs, getFcmCampaigns })],
     ['whatsapp', new WhatsAppAdapter({ channels, logs, fetchImpl })],
     ['sms', new SmsAdapter({ channels, db, logs, getCapabilities })],
     ['whatsapp_device', new WhatsAppDeviceAdapter({ channels, db, logs, getCapabilities })]

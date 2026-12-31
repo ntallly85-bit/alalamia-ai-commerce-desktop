@@ -136,7 +136,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const fcmSettings = createFcmSettingsService({ db, sender: fcmSender, config, logs, bridgeReady: typeof store?.sendFcmCampaign === 'function', store, storeCustomers });
   const audience = createAudienceService({ db, store, logs });
   let capabilities;
-  const channelAdapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilities });
+  const channelAdapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilities, getFcmCampaigns: () => fcmCampaigns });
   let fcmCampaigns;
   let marketingTasks;
   const execution = createExecutionEngine({

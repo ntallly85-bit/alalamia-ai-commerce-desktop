@@ -14,6 +14,7 @@ const { Database } = require('../src/backend/db');
 const { createChannelsService } = require('../src/backend/services/channels');
 const { createAudienceService } = require('../src/backend/services/audience');
 const { createChannelAdapterRegistry } = require('../src/backend/services/channel-adapters');
+const { createFcmCampaignsService } = require('../src/backend/services/fcm-campaigns');
 const { createMarketingPreflightService } = require('../src/backend/services/marketing-preflight');
 const { createQuickSendService } = require('../src/backend/services/quick-send');
 const { createTemplateService } = require('../src/backend/services/templates');
@@ -96,7 +97,7 @@ async function fixture(t) {
       return { product };
     },
     async customerNotificationTargets(ids) {
-      return { targets: ids.map((id) => ({ customer_id: id, eligible: id === 7 || id === 9 || id === 10, token_count: 1, opt_out: id === 10, blockers: [] })), token_count: ids.length };
+      return { targets: ids.map((id) => ({ customer_id: id, eligible: id === 7 || id === 9 || id === 10, token_count: 1, token_status: 'active', opt_out: id === 10, blockers: [] })), token_count: ids.length, token_status: 'active' };
     },
     async sendFcmCampaign(payload) {
       store.fcmSends.push(payload);
@@ -105,6 +106,14 @@ async function fixture(t) {
     fcmSends: []
   };
   const fcmSender = { liveEnabled: false, mode: 'mock' };
+  const fcmCampaigns = createFcmCampaignsService({ db, store, purchaseSegments: null, logs,
+    sender: {
+      get liveEnabled() { return fcmSender.liveEnabled; },
+      get mode() { return fcmSender.mode; },
+      send: (plan) => store.sendFcmCampaign({ customerIds: plan.audience?.customerIds || [], title: plan.title, body: plan.body,
+        planId: plan.id, campaignId: plan.id, correlationId: plan.correlationId, idempotencyKey: plan.idempotencyKey,
+        approvedBy: plan.approvedBy, approvedAt: plan.approvedAt, liveConfirmedBy: plan.liveConfirmedBy, liveConfirmedAt: plan.liveConfirmedAt })
+    } });
   let whatsappCalls = 0;
   let whatsappBehavior = async () => ({ ok: true, json: async () => ({ messages: [{ id: `wamid.${++whatsappCalls}` }] }) });
   const fetchImpl = (...args) => whatsappBehavior(...args);
@@ -119,7 +128,7 @@ async function fixture(t) {
     getCommand: (commandId) => commands.get(commandId) || null,
     cancelCommand: () => {}
   };
-  const adapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilitiesMock, fetchImpl });
+  const adapters = createChannelAdapterRegistry({ channels, store, fcmSender, logs, db, getCapabilities: () => capabilitiesMock, fetchImpl, getFcmCampaigns: () => fcmCampaigns });
   adapters.get('sms').waitMilliseconds = () => 0;
   const audience = createAudienceService({ db, store, logs });
   const preflight = createMarketingPreflightService({ db, audience, adapters, store, logs });
@@ -605,7 +614,11 @@ test('FCM quick send sends to registered customers only and reports acceptance, 
   const result = await f.quickSend.send({ ...input, confirm: true, approvalFingerprint: preview.previewHash }, f.employeeId);
   assert.equal(f.store.fcmSends.length, 1);
   assert.deepEqual(f.store.fcmSends[0].customerIds.sort(), [7, 9]);
-  assert.match(f.store.fcmSends[0].correlationId, /^quick-send-/);
+  // الإرسال الحي يمر بخطة FCM رسمية: الجسر يرفض أي إرسال بلا plan_id/campaign_id وموافقة.
+  assert.equal(Number.isSafeInteger(f.store.fcmSends[0].planId), true);
+  assert.equal(f.store.fcmSends[0].campaignId, f.store.fcmSends[0].planId);
+  assert.equal(f.store.fcmSends[0].approvedBy, f.employeeId);
+  assert.ok(f.store.fcmSends[0].correlationId);
   assert.equal(result.send.status, 'completed');
   assert.equal(result.send.recipients.every((row) => row.status === 'accepted'), true);
   assert.equal(result.send.result.delivered, false);
