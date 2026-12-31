@@ -6,6 +6,7 @@ const { createCapabilitiesService } = require('../src/backend/services/capabilit
 const { createInMemoryMcpClient } = require('../src/mcp/client');
 const { createMcpGateway } = require('../src/mcp/gateway');
 const { createExternalMcpClient } = require('../src/mcp/external-client');
+const { systemPrompt } = require('../src/mcp/selector');
 
 function parse(result) { return JSON.parse(result.content[0].text); }
 
@@ -166,4 +167,11 @@ test('Phase3 Task3: external MCP client adds no server by default and can disabl
   await withServer.disable('demo');
   assert.equal(withServer.isEnabled('demo'), false);
   await assert.rejects(() => withServer.connect('demo'), /معطّل/);
+});
+
+test('Phase3 review: selector prompt never claims every tool is read-only', () => {
+  const prompt = systemPrompt([{ name: 'inventory_check', title: 'فحص مخزون', description: 'قراءة', inputSchema: { type: 'object', properties: {} } }]);
+  assert.equal(prompt.includes('كل الأدوات قراءة فقط'), false);
+  assert.match(prompt, /orders_create_draft/);
+  assert.match(prompt, /موافقة بشرية لاحقة/);
 });
