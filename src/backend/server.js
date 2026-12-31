@@ -751,6 +751,15 @@ function createApiServer({ config, db, services, logs, events }) {
     return undefined;
   });
   route('GET', /^\/api\/waha\/status$/, PERMISSIONS.CHANNELS_VIEW, async () => services.waha.status());
+  // تشغيل/فحص عملية WAHA من الخادم نفسه (يعمل على Termux دون Electron):
+  // يبدأ الحزمة المحلية المكتشفة أو يكتفي بفحص جلسة قائمة. بدون حزمة
+  // مثبّتة يرجع reason واضحًا دون أي تأثير على بقية النظام.
+  route('POST', /^\/api\/waha\/ensure$/, PERMISSIONS.CHANNELS_MANAGE, async () => {
+    const manager = services.waha?.manager;
+    if (!manager) return { up: false, spawned: false, reason: 'manager-unavailable', entryFound: false };
+    const result = await manager.ensure();
+    return { ...result, entryFound: result.reason !== 'entrypoint-missing' };
+  });
   route('GET', /^\/api\/waha\/qr$/, PERMISSIONS.CHANNELS_VIEW, async () => {
     const qr = await services.waha.getQrBase64();
     return { mimetype: qr.mimetype, data: qr.data };
