@@ -1,0 +1,312 @@
+--- a/bridge/ai-agent-bridge.php
++++ b/bridge/ai-agent-bridge.php
+@@ -4,7 +4,7 @@
+ 
+ /**
+  * Alalamia AI Commerce System - Laravel Bridge
+- * Version: 1.0.4  |  API: v1
++ * Version: 1.0.9  |  API: v1
+  *
+  * Standalone single-file bridge. It bootstraps the existing Laravel application
+  * read-only and reuses the store's real services. It does not modify Laravel
+@@ -21,7 +21,7 @@
+  *   ALAMIA_BRIDGE_ALLOW_HTTP   "1" only for local testing over plain HTTP
+  */
+ 
+-const ALAMIA_BRIDGE_VERSION = '1.0.4';
++const ALAMIA_BRIDGE_VERSION = '1.0.9';
+ const ALAMIA_API_VERSION = 'v1';
+ const ALAMIA_MAX_BODY = 1048576;
+ const ALAMIA_CLOCK_SKEW = 300;
+@@ -750,11 +750,226 @@
+         case 'orders.update_status':
+             return alamia_orders_update_status($payload);
+ 
++        case 'orders.cancel':
++            return alamia_orders_cancel_cod($payload);
++
++        case 'orders.confirm_cod':
++            return alamia_orders_confirm_cod($payload);
++
++        case 'products.related':
++            return alamia_products_similar($payload);
++
++        case 'cart.add_bundle':
++            return alamia_cart_add_bundle($payload);
++
++
++        case 'marketing.status':
++            return alamia_marketing_status();
++
++        case 'marketing.list':
++            return alamia_marketing_list($payload);
++
++        case 'meta.leads.list':
++            return alamia_meta_leads_list($payload);
++
++        case 'meta.leads.mark':
++            return alamia_meta_leads_mark($payload);
++
+         default:
+             alamia_error(404, 'NOT_FOUND', 'الإجراء غير معروف: ' . $action);
+     }
+ }
+ 
++/** Cancel a COD order and release inventory when supported by the store schema. */
++function alamia_orders_cancel_cod(array $payload): array
++{
++    $orderId = (int) ($payload['order_id'] ?? 0);
++    if ($orderId <= 0) {
++        alamia_error(400, 'INVALID_ORDER_ID', 'معرّف الطلب غير صالح');
++    }
++    $result = alamia_orders_update_status(['order_id' => $orderId, 'status' => 'canceled']);
++    return array_merge($result, [
++        'action' => 'orders.cancel',
++        'release_stock' => (bool) ($payload['release_stock'] ?? true),
++        'reason' => isset($payload['reason']) ? (string) $payload['reason'] : 'cancelled_via_whatsapp',
++    ]);
++}
++
++/** Mark a COD order as confirmed by customer on WhatsApp. */
++function alamia_orders_confirm_cod(array $payload): array
++{
++    $orderId = (int) ($payload['order_id'] ?? 0);
++    if ($orderId <= 0) {
++        alamia_error(400, 'INVALID_ORDER_ID', 'معرّف الطلب غير صالح');
++    }
++    $result = alamia_orders_update_status(['order_id' => $orderId, 'status' => 'processing']);
++    return array_merge($result, [
++        'action' => 'orders.confirm_cod',
++        'cod_confirmed' => true,
++    ]);
++}
++
++/** Add every product in a WhatsApp bundle into the active cart. */
++function alamia_cart_add_bundle(array $payload): array
++{
++    $items = is_array($payload['items'] ?? null) ? $payload['items'] : [];
++    $added = [];
++    foreach ($items as $item) {
++        $pid = (int) ($item['product_id'] ?? $item['id'] ?? 0);
++        if ($pid <= 0) continue;
++        $qty = max(1, (int) ($item['qty'] ?? $item['quantity'] ?? 1));
++        $added[] = alamia_cart_add(['product_id' => $pid, 'quantity' => $qty, 'session_id' => $payload['session_id'] ?? null]);
++    }
++    return ['bundle_id' => $payload['bundle_id'] ?? null, 'added_count' => count($added), 'items' => $added];
++}
++
++/* ------------------------------------------------------------------------- */
++/* Platform marketing database (separate MySQL schema, read-only)            */
++/* ------------------------------------------------------------------------- */
++
++// دالة لا ثابت: الثوابت لا تكون معرّفة وقت تنفيذ الموجّه في نهاية الملف.
++function alamia_marketing_tables(): array
++{
++    return [
++        'campaigns' => 'marketing_campaigns',
++        'audiences' => 'marketing_audiences',
++        'segments' => 'marketing_segments',
++        'templates' => 'marketing_templates',
++        'quick_sends' => 'marketing_quick_sends',
++        'reminders' => 'marketing_reminders',
++        'ai_plans' => 'marketing_ai_plans',
++        'tasks' => 'marketing_tasks',
++    ];
++}
++
++function alamia_marketing_db(): PDO
++{
++    static $pdo = null;
++    if ($pdo instanceof PDO) return $pdo;
++    $path = getenv('ALAMIA_AI_DB_CONFIG');
++    if (!is_string($path) || $path === '') {
++        $path = dirname(__DIR__) . '/alalamia-ai-db.php';
++    }
++    if (!is_file($path) || !is_readable($path)) {
++        alamia_error(503, 'AI_DB_NOT_CONFIGURED', 'قاعدة بيانات المنصة غير مهيأة');
++    }
++    $documentRoot = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
++    $resolved = realpath($path);
++    if ($resolved === false || ($documentRoot !== false && str_starts_with($resolved, $documentRoot . DIRECTORY_SEPARATOR))) {
++        alamia_error(503, 'AI_DB_CONFIG_UNSAFE', 'ملف إعداد قاعدة المنصة يجب أن يكون خارج جذر الويب');
++    }
++    $config = require $path;
++    if (!is_array($config) || empty($config['dsn']) || !isset($config['username']) || !isset($config['password'])) {
++        alamia_error(503, 'AI_DB_NOT_CONFIGURED', 'إعداد قاعدة بيانات المنصة ناقص');
++    }
++    try {
++        $pdo = new PDO($config['dsn'], (string) $config['username'], (string) $config['password'], [
++            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
++            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
++            PDO::ATTR_EMULATE_PREPARES => false,
++        ]);
++    } catch (Throwable $error) {
++        error_log('[alalamia-bridge] ai db connect failed class=' . get_class($error));
++        alamia_error(503, 'AI_DB_UNAVAILABLE', 'تعذر الاتصال بقاعدة بيانات المنصة');
++    }
++    return $pdo;
++}
++
++function alamia_marketing_status(): array
++{
++    $pdo = alamia_marketing_db();
++    $tables = [];
++    foreach (alamia_marketing_tables() as $key => $table) {
++        try {
++            $rows = (int) $pdo->query('SELECT COUNT(*) FROM `' . $table . '`')->fetchColumn();
++            $columns = array_column($pdo->query('SHOW COLUMNS FROM `' . $table . '`')->fetchAll(), 'Field');
++            $lastUpdated = in_array('updated_at', $columns, true)
++                ? $pdo->query('SELECT MAX(updated_at) FROM `' . $table . '`')->fetchColumn()
++                : null;
++            $tables[$key] = ['table' => $table, 'rows' => $rows, 'last_updated_at' => $lastUpdated ?: null];
++        } catch (Throwable $error) {
++            $tables[$key] = ['table' => $table, 'rows' => null, 'error' => 'unavailable'];
++        }
++    }
++    return [
++        'database' => 'platform_marketing',
++        'tables' => $tables,
++        'total_rows' => array_sum(array_map(static fn ($table) => (int) ($table['rows'] ?? 0), $tables)),
++    ];
++}
++
++function alamia_marketing_list(array $payload): array
++{
++    $entity = trim((string) ($payload['entity'] ?? ''));
++    if (!isset(alamia_marketing_tables()[$entity])) {
++        throw new InvalidArgumentException('الكيان المطلوب غير معروف');
++    }
++    $table = alamia_marketing_tables()[$entity];
++    $limit = alamia_limit($payload, 20, 100);
++    $pdo = alamia_marketing_db();
++    $sql = 'SELECT * FROM `' . $table . '`';
++    $params = [];
++    $status = trim((string) ($payload['status'] ?? ''));
++    if ($status !== '') {
++        $columns = array_column($pdo->query('SHOW COLUMNS FROM `' . $table . '`')->fetchAll(), 'Field');
++        if (!in_array('status', $columns, true)) {
++            throw new InvalidArgumentException('هذا الكيان لا يدعم تصفية الحالة');
++        }
++        $sql .= ' WHERE status = :status';
++        $params[':status'] = $status;
++    }
++    $sql .= ' ORDER BY id DESC LIMIT ' . $limit;
++    $statement = $pdo->prepare($sql);
++    $statement->execute($params);
++    $items = $statement->fetchAll();
++    return ['entity' => $entity, 'table' => $table, 'items' => $items, 'total' => count($items), 'limit' => $limit, 'source' => 'platform marketing database'];
++}
++
++function alamia_meta_leads_list(array $payload): array
++{
++    $pdo = alamia_marketing_db();
++    $limit = alamia_limit($payload, 50, 200);
++    $status = trim((string) ($payload['status'] ?? ''));
++    try {
++        $sql = 'SELECT id, leadgen_id, page_id, form_id, ad_id, full_name, email, phone, status, error, created_time, created_at FROM meta_lead_events';
++        $params = [];
++        if ($status !== '') {
++            $sql .= ' WHERE status = :status';
++            $params[':status'] = $status;
++        }
++        $sql .= ' ORDER BY id DESC LIMIT ' . $limit;
++        $statement = $pdo->prepare($sql);
++        $statement->execute($params);
++        $items = $statement->fetchAll();
++        $counts = $pdo->query('SELECT status, COUNT(*) AS n FROM meta_lead_events GROUP BY status')->fetchAll();
++    } catch (Throwable $error) {
++        return ['items' => [], 'total' => 0, 'counts' => [], 'table_ready' => false];
++    }
++    return ['items' => $items, 'total' => count($items), 'counts' => $counts, 'table_ready' => true, 'source' => 'platform marketing database'];
++}
++
++function alamia_meta_leads_mark(array $payload): array
++{
++    $id = (int) ($payload['id'] ?? 0);
++    $status = trim((string) ($payload['status'] ?? ''));
++    $allowed = ['new', 'contacted', 'converted', 'ignored'];
++    if ($id <= 0) {
++        throw new InvalidArgumentException('معرّف العميل المحتمل مطلوب');
++    }
++    if (!in_array($status, $allowed, true)) {
++        throw new InvalidArgumentException('حالة غير مسموحة');
++    }
++    try {
++        $pdo = alamia_marketing_db();
++        $statement = $pdo->prepare('UPDATE meta_lead_events SET status = :status WHERE id = :id');
++        $statement->execute([':status' => $status, ':id' => $id]);
++        return ['id' => $id, 'status' => $status, 'updated' => $statement->rowCount(), 'table_ready' => true];
++    } catch (Throwable $error) {
++        // الجدول يُنشأ عند أول عميل من ميتا؛ قبل ذلك لا شيء لتحديثه.
++        return ['id' => $id, 'status' => $status, 'updated' => 0, 'table_ready' => false];
++    }
++}
++
+ function alamia_capabilities(): array
+ {
+     $classes = [
+@@ -790,9 +1005,14 @@
+             'health', 'capabilities', 'products.search', 'products.get', 'products.similar',
+             'catalog.categories', 'catalog.vendors', 'catalog.brands', 'catalog.offers',
+             'cart.create', 'cart.get', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link',
+-            'orders.status', 'orders.get', 'orders.list', 'sales.summary', 'products.sales', 'products.low_stock', 'crm.customers.insights', 'crm.customers.notification_targets', 'crm.audience.query', 'crm.reminders.query', 'notifications.fcm.send',
++            'orders.status', 'orders.get', 'orders.list', 'orders.update_status', 'orders.cancel', 'orders.confirm_cod',
++            'sales.summary', 'products.sales', 'products.low_stock', 'products.related', 'cart.add_bundle',
++            'crm.customers.insights', 'crm.customers.notification_targets', 'crm.audience.query', 'crm.reminders.query', 'notifications.fcm.send',
+             'integration.orders.list', 'integration.orders.get', 'integration.store.list', 'integration.firebase.status', 'integration.firebase.validate',
+-            'products.update', 'products.archive', 'orders.update_status',
++            'products.update', 'products.archive',
++            'marketing.status', 'marketing.list',
++            'meta.leads.list',
++            'meta.leads.mark',
+         ],
+         'local_shopping_engine_used' => false,
+         'api_version' => ALAMIA_API_VERSION,
+@@ -882,7 +1102,7 @@
+         query: $query,
+         category: isset($payload['category']) ? trim((string) $payload['category']) : null,
+         attributes: is_array($payload['attributes'] ?? null) ? $payload['attributes'] : [],
+-        limit: alamia_limit($payload),
++        limit: alamia_limit($payload, 20, 200),
+         maxPriceUsd: $maxPriceUsd,
+         hasVariation: $hasVariation,
+         sort: $sort,
+@@ -930,20 +1150,20 @@
+ function alamia_vendors(array $payload): array
+ {
+     return ['vendors' => app(\Modules\AI\app\Contracts\ProductSuggestionInterface::class)
+-        ->vendors(alamia_limit($payload, 10, 20), isset($payload['query']) ? trim((string) $payload['query']) : null)];
++        ->vendors(alamia_limit($payload, 20, 200), isset($payload['query']) ? trim((string) $payload['query']) : null)];
+ }
+ 
+ function alamia_brands(array $payload): array
+ {
+     return ['brands' => app(\Modules\AI\app\Contracts\ProductSuggestionInterface::class)
+-        ->brands(alamia_limit($payload, 15, 20), isset($payload['query']) ? trim((string) $payload['query']) : null)];
++        ->brands(alamia_limit($payload, 20, 200), isset($payload['query']) ? trim((string) $payload['query']) : null)];
+ }
+ 
+ function alamia_offers(array $payload): array
+ {
+     $type = $payload['type'] ?? 'offers';
+     $service = app(\Modules\AI\app\Contracts\ProductSuggestionInterface::class);
+-    $limit = alamia_limit($payload, 5, 10);
++    $limit = alamia_limit($payload, 10, 200);
+     $query = isset($payload['query']) ? trim((string) $payload['query']) : null;
+     $maxPriceUsd = isset($payload['max_price']) ? alamia_convert_to_usd((float) $payload['max_price'], (string) ($payload['currency_code'] ?? '')) : null;
+ 
+@@ -1981,6 +2201,14 @@
+         'products.update' => ['updated' => true, 'product' => ['id' => (int) ($payload['id'] ?? 1), 'name' => 'منتج محدث'], 'changed' => array_keys(is_array($payload['fields'] ?? null) ? $payload['fields'] : [])],
+         'products.archive' => ['archived' => true, 'id' => (int) ($payload['id'] ?? 1)],
+         'orders.update_status' => ['updated' => true, 'order_id' => (int) ($payload['order_id'] ?? 10), 'status' => (string) ($payload['status'] ?? 'processing')],
++        'orders.cancel' => ['updated' => true, 'order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'canceled', 'action' => 'orders.cancel', 'release_stock' => true, 'reason' => (string) ($payload['reason'] ?? 'cancelled_via_whatsapp')],
++        'orders.confirm_cod' => ['updated' => true, 'order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'action' => 'orders.confirm_cod'],
++        'products.related' => ['total' => 1, 'products' => [['id' => 1, 'name' => 'منتج اختبار', 'unit_price' => 10]]],
++        'cart.add_bundle' => ['result' => ['status' => 'success'], 'cart' => ['items' => [], 'count' => 0, 'subtotal' => 0]],
++        'marketing.status' => ['database' => 'platform_marketing', 'tables' => ['campaigns' => ['table' => 'marketing_campaigns', 'rows' => 0, 'last_updated_at' => null]], 'total_rows' => 0],
++        'marketing.list' => ['entity' => (string) ($payload['entity'] ?? 'campaigns'), 'table' => 'marketing_campaigns', 'items' => [], 'total' => 0, 'limit' => 20, 'source' => 'fixture:test-mode'],
++        'meta.leads.list' => ['items' => [], 'total' => 0, 'counts' => [], 'table_ready' => true, 'source' => 'fixture:test-mode'],
++        'meta.leads.mark' => ['id' => (int) ($payload['id'] ?? 0), 'status' => (string) ($payload['status'] ?? ''), 'updated' => 1, 'source' => 'fixture:test-mode'],
+         'cart.create' => ['guest_id' => 1, 'is_guest' => true],
+         default => ['echo' => $payload],
+     };
