@@ -35,6 +35,7 @@ const { createAndroidPushTokenService } = require('./services/android-push-token
 const { createSyncService } = require('./services/sync');
 const { createAndroidMessagesService } = require('./services/android-messages');
 const { createAndroidDataService } = require('./services/android-data');
+const { createJeebPaymentsService } = require('./services/jeeb-payments');
 const { BridgeClient } = require('../store-integration/bridge-client');
 const { createAgent } = require('../ai-engine/agent');
 const { createProvider } = require('../ai-engine/providers');
@@ -218,10 +219,17 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   commandCenter.attachAutomation(automation);
   const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events, config });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
-  const androidData = createAndroidDataService({ db, logs, events, messaging });
+  // Jeeb wallet confirmation (Phase 2 Task 3): live customer notifications stay
+  // OFF until the owner enables them; default is dry-run previews only.
+  const jeebPayments = createJeebPaymentsService({
+    orderDrafts, messaging, channels, fcmSender, logs, events,
+    jeebPoint: config.jeeb?.point || process.env.JEEB_POINT || '',
+    allowLiveNotify: config.jeeb?.allowLiveNotify === true || process.env.JEEB_ALLOW_LIVE_NOTIFY === 'true'
+  });
+  const androidData = createAndroidDataService({ db, logs, events, messaging, jeebPayments });
 
   const services = {
-    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, admin, aiSettings, environments, sshConnections, messaging, channels, conversionsApi, metaAds, metaLeads, backup, bridge, store, storeOrders, storeCustomers, customer360, storeAnalytics, orderDrafts, whatsappRelay, purchaseSegments, fcmSender, fcmSettings, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
+    db, config, logs, events, tasks, execution, scheduler, auth, deviceAuth, pushTokens, sync, androidMessages, androidData, jeebPayments, admin, aiSettings, environments, sshConnections, messaging, channels, conversionsApi, metaAds, metaLeads, backup, bridge, store, storeOrders, storeCustomers, customer360, storeAnalytics, orderDrafts, whatsappRelay, purchaseSegments, fcmSender, fcmSettings, fcmCampaigns, audience, channelAdapters, marketingPreflight, marketingTasks, quickSend, marketingAi, reminders, eventCalendar, templates, ops, restockNotifications, devices, agent, commandCenter, automation, capabilities,
     dialogueStore, adminDialogue, executionRouter,
     mcp,
     mcpSelector,
