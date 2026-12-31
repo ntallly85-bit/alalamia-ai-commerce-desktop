@@ -1555,8 +1555,14 @@ async function renderWhatsapp() {
   loadWahaStatus();
   $('#waha-ensure').onclick = async () => {
     try {
-      if (window.alalamia?.waha?.ensure) await window.alalamia.waha.ensure();
-      toast('تم طلب تشغيل WAHA؛ ستتحدّث الحالة تلقائيًا.', 'ok');
+      // Electron IPC إن وُجد، وإلا مسار الخادم (Termux/Headless) — نفس السلوك.
+      const result = window.alalamia?.waha?.ensure
+        ? await window.alalamia.waha.ensure()
+        : await api('/api/waha/ensure', { method: 'POST' });
+      if (result?.up) toast('WAHA يعمل؛ ستتحدّث الحالة وQR تلقائيًا.', 'ok');
+      else if (result?.reason === 'entrypoint-missing') toast('حزمة WAHA غير مثبّتة في هذا التثبيت بعد — ركّبها عبر scripts/install-waha.sh ثم أعد المحاولة.', 'error');
+      else if (result?.reason === 'deps-missing') toast('حزمة WAHA موجودة لكن تبعياتها ناقصة — شغّل yarn install داخل مجلد waha ثم أعد المحاولة.', 'error');
+      else toast(`طلب تشغيل WAHA: ${result?.reason || 'جارٍ البدء'} — ستتحدّث الحالة تلقائيًا.`, 'ok');
     } catch (error) { toast(error.message, 'error'); }
     loadWahaStatus();
   };

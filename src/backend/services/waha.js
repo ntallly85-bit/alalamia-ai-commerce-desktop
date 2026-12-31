@@ -47,9 +47,15 @@ function parseChatIdentity(from) {
   return { phone: isLid ? '' : digits, chatId: raw, isLid };
 }
 
-function createWahaService({ baseUrl, apiKey, webhookSecret, session = 'main', logs, fetchImpl } = {}) {
+function createWahaService({ baseUrl, apiKey: initialApiKey, webhookSecret: initialWebhookSecret, session = 'main', logs, fetchImpl } = {}) {
   const doFetch = fetchImpl || ((...args) => fetch(...args));
   const base = String(baseUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+  // Mutable credentials: index.js may inject locally-persisted secrets after
+  // construction (waha.apiKey = ...). Closing over the constructor params
+  // would silently keep sending the old (empty) key — WAHA then answers 401
+  // and status() degrades to UNKNOWN with no QR. Keep them on `service`.
+  let apiKey = initialApiKey || '';
+  let webhookSecret = initialWebhookSecret || '';
 
   async function request(path, { method = 'GET', body, accept } = {}) {
     const headers = { 'Content-Type': 'application/json' };
@@ -145,9 +151,15 @@ function createWahaService({ baseUrl, apiKey, webhookSecret, session = 'main', l
     return true;
   }
 
-  return {
+  const service = {
     ping, getStatus, getQrBase64, sendSeen, sendText, parseWebhook, verifyWebhook,
     baseUrl: base, session,
+    // Credentials are read through these accessors so post-construction
+    // injection (index.js local secrets file) takes effect immediately.
+    get apiKey() { return apiKey; },
+    set apiKey(value) { apiKey = value || ''; },
+    get webhookSecret() { return webhookSecret; },
+    set webhookSecret(value) { webhookSecret = value || ''; },
     // status helper shared by server routes + IPC
     async status() {
       const up = await ping();
@@ -161,6 +173,7 @@ function createWahaService({ baseUrl, apiKey, webhookSecret, session = 'main', l
       }
     }
   };
+  return service;
 }
 
 module.exports = { createWahaService, verifyWahaHmac, parseChatIdentity };

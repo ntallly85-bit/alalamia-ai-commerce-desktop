@@ -2,6 +2,8 @@
 
 const EventEmitter = require('events');
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const { Database } = require('./db');
 const { loadConfig } = require('./config');
 const security = require('./security');
@@ -116,6 +118,52 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     session: process.env.ALALAMIA_WAHA_SESSION || config.waha?.session || 'main',
     logs
   });
+  // WAHA subprocess manager (backend-owned so QR pairing works headless on
+  // Termux too, not only under Electron). Secrets persist in dataDir
+  // (waha-secrets.json, mode 0600) unless provided via env/config; the
+  // entrypoint is discovered from ALALAMIA_WAHA_ENTRY / config.waha.entry /
+  // <repo>/waha/dist/main.js. Missing package => manager reports
+  // entrypoint-missing and the rest of the system is unaffected.
+  const wahaManager = (() => {
+    try {
+      const { createWahaManager } = require('./services/waha-manager');
+      const secretsFile = path.join(resolvedDataDir, 'waha-secrets.json');
+      let stored = {};
+      try { stored = JSON.parse(fs.readFileSync(secretsFile, 'utf8')) || {}; } catch { stored = {}; }
+      const apiKey = process.env.ALALAMIA_WAHA_API_KEY || config.waha?.apiKey || stored.apiKey || crypto.randomBytes(32).toString('hex');
+      const webhookSecret = process.env.ALALAMIA_WAHA_WEBHOOK_SECRET || config.waha?.webhookSecret || stored.webhookSecret || crypto.randomBytes(32).toString('hex');
+      if (!stored.apiKey || !stored.webhookSecret) {
+        try { fs.writeFileSync(secretsFile, JSON.stringify({ apiKey, webhookSecret }), { mode: 0o600 }); } catch { /* env fallback */ }
+      }
+      // Keep the service client in sync when secrets came from the local file.
+      waha.apiKey = apiKey;
+      waha.webhookSecret = webhookSecret;
+      const entryCandidates = [
+        process.env.ALALAMIA_WAHA_ENTRY,
+        config.waha?.entry,
+        path.join(root, 'waha', 'dist', 'main.js'),
+        path.join(resolvedDataDir, 'waha', 'dist', 'main.js')
+      ].filter(Boolean);
+      const wahaEntry = entryCandidates.find((candidate) => fs.existsSync(candidate)) || entryCandidates[0];
+      const baseUrl = new URL(waha.baseUrl);
+      const wahaPort = Number(baseUrl.port) || 3000;
+      return createWahaManager({
+        userDataDir: resolvedDataDir,
+        wahaEntry,
+        port: wahaPort,
+        apiKey,
+        webhookSecret,
+        webhookUrl: `http://127.0.0.1:${Number(port ?? process.env.ALALAMIA_PORT ?? config.server.port) || 4711}/webhooks/waha`,
+        engine: process.env.ALALAMIA_WAHA_ENGINE || config.waha?.engine || 'NOWEB',
+        session: waha.session,
+        logger: { info: (m) => logs.info('waha', String(m)), warn: (m) => logs.warn('waha', String(m)), error: (m) => logs.warn('waha', String(m)) }
+      });
+    } catch (error) {
+      logs.warn('waha', 'تعذر تهيئة مدير WAHA؛ سيبقى WAHA معطّلًا', { error: error.message });
+      return null;
+    }
+  })();
+  waha.manager = wahaManager;
   const channels = createChannelsService({ db, key, logs, events, waha });
   const conversionsApi = createConversionsApiService({ db, key, logs });
   const metaAds = createMetaAdsService({ db, key, logs });
@@ -349,6 +397,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
       if (closing && typeof closing.catch === 'function') closing.catch(() => {});
     } catch { /* MCP shutdown must not block the rest of the stop path */ }
     services.relayPoller?.close();
+    try { services.waha?.manager?.stop?.()?.catch?.(() => {}); } catch { /* WAHA child stop must not block shutdown */ }
     background.stop();
     api.close();
     db.close();

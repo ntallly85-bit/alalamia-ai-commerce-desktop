@@ -146,6 +146,31 @@ test('getQrBase64 يقرأ {mimetype,data} من استجابة JSON', async () =
   assert.match(fetchImpl.calls[0].url, /\/api\/main\/auth\/qr$/);
 });
 
+// Regression (live-verified): index.js injects locally-persisted secrets
+// after construction via `waha.apiKey = ...`. The service used to close over
+// the constructor param, so requests kept sending the old empty key, WAHA
+// answered 401, status() degraded to UNKNOWN and no QR was ever issued.
+test('حقن apiKey/webhookSecret بعد الإنشاء ينعكس على الطلبات فورًا', async () => {
+  const fetchImpl = fakeFetch([
+    { ok: true, body: {} },
+    { ok: true, body: { name: 'main', status: 'SCAN_QR_CODE', me: null } },
+    { ok: true, body: { mimetype: 'image/png', data: 'QUJD' } }
+  ]);
+  const svc = createWahaService({ fetchImpl, logs: quietLogs });
+  svc.apiKey = 'injected-key';
+  svc.webhookSecret = 'injected-secret';
+  const st = await svc.status();
+  assert.equal(st.status, 'SCAN_QR_CODE');
+  assert.equal(st.needsQr, true);
+  assert.equal(fetchImpl.calls[1].options.headers['X-Api-Key'], 'injected-key');
+  // Injected secret is active: a bad signature is rejected (403) instead of
+  // the "secret not configured" path taken with the old empty secret.
+  assert.throws(() => svc.verifyWebhook({ rawBody: DOCS_BODY, signature: 'bad' }), (e) => e.status === 403 && /توقيع/.test(e.message));
+  const qr = await svc.getQrBase64();
+  assert.equal(qr.data, 'QUJD');
+  assert.equal(fetchImpl.calls[2].options.headers['X-Api-Key'], 'injected-key');
+});
+
 // --- channels service: whatsapp_web branch (reply-only) ---
 
 function buildChannelsDb() {
@@ -212,4 +237,59 @@ test('waha-manager: entrypoint مفقود => ensure يرجع entrypoint-missing 
   assert.equal(result.reason, 'entrypoint-missing');
   assert.equal(manager.isRunning(), false);
   assert.deepEqual(await manager.stop(), { stopped: false });
+});
+
+// --- backend waha-manager (src/backend/services/waha-manager.js) ---
+// Same lifecycle, now owned by the backend so QR pairing works headless
+// (Termux) without Electron. Verified live 2026-12-31 against a real
+// WAHA NOWEB build: session reached SCAN_QR_CODE.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createWahaManager: createBackendWahaManager } = require('../src/backend/services/waha-manager');
+
+test('backend waha-manager: entrypoint موجود بلا node_modules => deps-missing دون رمي', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'waha-pkg-'));
+  try {
+    fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'dist', 'main.js'), '// fake waha entry\n');
+    const manager = createBackendWahaManager({
+      userDataDir: root,
+      wahaEntry: path.join(root, 'dist', 'main.js'),
+      apiKey: 'k', webhookSecret: 's', webhookUrl: 'http://127.0.0.1:4711/webhooks/waha',
+      logger: quietLogs,
+      fetchImpl: async () => { throw new Error('ECONNREFUSED'); }
+    });
+    const result = await manager.ensure();
+    assert.equal(result.up, false);
+    assert.equal(result.reason, 'deps-missing');
+    assert.equal(manager.isRunning(), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('backend waha-manager: ping ناجح => ensure يفحص الجلسة دون spawn', async () => {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, method: options?.method || 'GET' });
+    if (/\/ping$/.test(url)) return { ok: true, status: 200, json: async () => ({ message: 'pong' }) };
+    if (/\/api\/sessions$/.test(url) && (!options?.method || options.method === 'GET')) {
+      return { ok: true, status: 200, json: async () => [{ name: 'main', status: 'WORKING' }] };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const manager = createBackendWahaManager({
+    userDataDir: '/tmp/waha-test-userdata',
+    wahaEntry: '/nonexistent/dist/main.js',
+    apiKey: 'k', webhookSecret: 's', webhookUrl: 'http://127.0.0.1:4711/webhooks/waha',
+    logger: quietLogs,
+    fetchImpl
+  });
+  const result = await manager.ensure();
+  assert.equal(result.up, true);
+  assert.equal(result.spawned, false);
+  assert.equal(manager.isRunning(), false);
+  assert.ok(calls.some((c) => /\/ping$/.test(c.url)), 'ping probed');
+  assert.ok(calls.some((c) => /\/api\/sessions$/.test(c.url)), 'session list probed');
 });
