@@ -303,6 +303,7 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/notifications\/fcm\/preview$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body }) => services.fcmCampaigns.preview(body || {}));
   route('POST', /^\/api\/notifications\/fcm\/plan$/, PERMISSIONS.CUSTOMERS_VIEW, ({ body, employee }) => services.fcmCampaigns.plan(body || {}, employee?.id));
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/approve$/, PERMISSIONS.CUSTOMERS_VIEW, ({ params, employee }) => services.fcmCampaigns.approve(Number(params[0]), employee?.id));
+  route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/cancel$/, PERMISSIONS.AI_MANAGE, ({ params, employee }) => services.fcmCampaigns.cancel(Number(params[0]), employee?.id));
   route('GET', /^\/api\/notifications\/fcm\/plans\/(\d+)\/confirmation$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.fcmCampaigns.confirmation(Number(params[0])));
   route('POST', /^\/api\/notifications\/fcm\/plans\/(\d+)\/confirm-live$/, PERMISSIONS.AI_MANAGE, ({ params, body, employee }) => services.fcmCampaigns.confirmLive(Number(params[0]), body || {}, employee?.id));
   route('GET', /^\/api\/notifications\/fcm\/plans\/(\d+)\/preflight$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.fcmCampaigns.preflight(Number(params[0])));
