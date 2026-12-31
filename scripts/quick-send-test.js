@@ -179,9 +179,24 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
       report.fcmSettings = settings;
       report.fcmSettingsRoute = true;
     } catch (error) { report.fcmSettingsRoute = false; report.fcmSettingsError = error.message; }
-    report.verdict = report.whatsappDeviceChannel && report.fcmSettingsRoute
-      ? 'النسخة المشغّلة محدّثة'
-      : 'النسخة المشغّلة قديمة — أغلق التطبيق بالكامل وأعد تشغيله بعد git pull';
+    try {
+      // توافق إصدار تطبيق الأندرويد مع قدرة device.send_whatsapp.
+      const devices = await request(base, '/api/devices', { token });
+      report.devices = (devices.items || []).map((device) => ({
+        id: device.id,
+        name: device.deviceName,
+        appVersion: device.appVersion,
+        whatsappSend: device.capabilities?.whatsappSend || null
+      }));
+      report.outdatedDevices = report.devices.filter((device) => device.whatsappSend && device.whatsappSend.supported === false);
+    } catch (error) { report.devicesError = error.message; }
+    if (report.outdatedDevices?.length) {
+      report.verdict = `تطبيق الهاتف أقدم من ${report.outdatedDevices[0].whatsappSend.minAppVersion} على الأجهزة: ${report.outdatedDevices.map((device) => `#${device.id}`).join(', ')} — ثبّت APK 1.3.0 أو أحدث`;
+    } else if (!report.whatsappDeviceChannel || !report.fcmSettingsRoute) {
+      report.verdict = 'النسخة المشغّلة قديمة — أغلق التطبيق بالكامل وأعد تشغيله بعد git pull';
+    } else {
+      report.verdict = 'النسخة المشغّلة محدّثة والأجهزة متوافقة';
+    }
     log(JSON.stringify(report, null, 2));
     return report;
   }

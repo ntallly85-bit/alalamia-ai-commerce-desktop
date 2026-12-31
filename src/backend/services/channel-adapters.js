@@ -1,6 +1,7 @@
 'use strict';
 
 const { badRequest } = require('../../shared/errors');
+const appVersion = require('./app-version');
 
 const CHANNEL_CODES = Object.freeze({ firebase: 'Firebase Cloud Messaging', whatsapp: 'WhatsApp Business API (Meta Cloud)', sms: 'SMS', whatsapp_device: 'WhatsApp التطبيق (إرسال مباشر من الهاتف)' });
 
@@ -283,7 +284,7 @@ class SmsAdapter {
 
   devices() {
     if (!this.db) return [];
-    return this.db.all("SELECT id, device_name, status, approval_status, last_seen_at FROM android_devices WHERE status='active' AND approval_status='approved' ORDER BY id ASC");
+    return this.db.all("SELECT id, device_name, app_version, status, approval_status, last_seen_at FROM android_devices WHERE status='active' AND approval_status='approved' ORDER BY id ASC");
   }
 
   accounts() {
@@ -291,6 +292,7 @@ class SmsAdapter {
     return this.devices().map((device) => ({
       id: device.id,
       name: device.device_name,
+      appVersion: device.app_version || null,
       status: device.status,
       connected: Boolean(device.last_seen_at && Date.now() - Date.parse(device.last_seen_at) <= 5 * 60 * 1000),
       lastSeenAt: device.last_seen_at || null,
@@ -483,18 +485,33 @@ class WhatsAppDeviceAdapter extends SmsAdapter {
 
   status(accountId = null) {
     const base = super.status(accountId);
+    const minAppVersion = appVersion.minVersionFor('device.send_whatsapp') || appVersion.DEFAULT_MIN_VERSION;
+    const selected = accountId ? base.accounts.find((device) => Number(device.id) === Number(accountId)) : base.accounts[0];
+    // 'unknown' = لم يُبلّغ الهاتف عن إصداره بعد؛ لا نمنع، لكن نعرض أنه غير متحقق.
+    const versionState = selected ? appVersion.supports(selected.appVersion, minAppVersion) : 'unknown';
+    const versionOk = versionState !== false;
+    // الإصدار القديم يمنع الإرسال الحي فقط؛ يبقى configured حتى تعمل المعاينة والتجريبي.
+    const compatible = base.configured && versionOk;
     return {
       ...base,
       code: this.code,
       label: this.label,
+      configured: base.configured,
+      status: compatible ? 'ready' : (base.configured ? 'outdated_app' : base.status),
+      errors: compatible ? [] : [...new Set([...(base.errors || []), ...(base.configured && !versionOk ? ['android_app_outdated'] : [])])],
       capabilities: ['whatsapp_device', 'device_result_reconciliation'],
       requirements: [
         { code: 'whatsapp_active_device', ok: base.accounts.length > 0, label: 'هاتف أندرويد نشط وموافَق عليه' },
-        { code: 'whatsapp_recent_connection', ok: base.accounts.some((device) => device.connected), label: 'اتصال حديث خلال 5 دقائق' }
+        { code: 'whatsapp_recent_connection', ok: base.accounts.some((device) => device.connected), label: 'اتصال حديث خلال 5 دقائق' },
+        { code: 'whatsapp_app_version', ok: versionOk, label: `إصدار التطبيق ${minAppVersion} أو أحدث` }
       ],
-      detail: base.configured
+      minAppVersion,
+      appVersion: selected?.appVersion || null,
+      detail: compatible
         ? `${base.accounts.length} هاتف جاهز لإرسال واتساب من التطبيق`
-        : 'لا يوجد هاتف أندرويد معتمد لإرسال واتساب من التطبيق'
+        : base.configured && !versionOk
+          ? `إصدار التطبيق على الهاتف ${selected?.appVersion || 'غير معروف'} أقدم من ${minAppVersion}؛ إرسال واتساب من التطبيق غير متاح قبل التحديث`
+          : 'لا يوجد هاتف أندرويد معتمد لإرسال واتساب من التطبيق'
     };
   }
 
@@ -525,8 +542,14 @@ class WhatsAppDeviceAdapter extends SmsAdapter {
       };
     }
     if (command.status === 'failed') {
-      const code = command.result?.error?.code || '';
-      return { status: 'failed', error: command.error || (code === 'BACKGROUND_START_BLOCKED' ? 'منع أندرويد فتح واتساب من الخلفية' : 'فشل فتح واتساب على الهاتف') };
+      const code = String(command.result?.error?.code || '');
+      const message = String(command.error || '');
+      if (code === 'UNSUPPORTED_CAPABILITY' || /UNSUPPORTED_CAPABILITY/.test(message)) {
+        const min = appVersion.minVersionFor('device.send_whatsapp') || appVersion.DEFAULT_MIN_VERSION;
+        return { status: 'failed', error: `تطبيق الهاتف لا يدعم إرسال واتساب (إصدار قديم). حدّثه إلى ${min} أو أحدث ثم أعد المحاولة.` };
+      }
+      if (code === 'BACKGROUND_START_BLOCKED') return { status: 'failed', error: 'منع أندرويد فتح واتساب من الخلفية' };
+      return { status: 'failed', error: message || 'فشل فتح واتساب على الهاتف' };
     }
     if (command.status === 'expired') return { status: 'timeout', error: 'انتهت صلاحية الأمر قبل تنفيذه على الهاتف' };
     if (['cancelled', 'rejected'].includes(command.status)) return { status: 'failed', error: command.error || `أمر الهاتف ${command.status}` };

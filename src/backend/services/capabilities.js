@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const security = require('../security');
 const { now } = require('../db');
 const { badRequest, notFound, unauthorized, conflict, AppError, ERROR_CODES } = require('../../shared/errors');
+const appVersion = require('./app-version');
 
 const ANDROID_APPS = Object.freeze({
   whatsapp: 'com.whatsapp',
@@ -181,6 +182,8 @@ const CAPABILITIES = [
     // واتساب التطبيق (من الهاتف) منفصل عن WhatsApp Business API: يُرسل من رقم الهاتف نفسه.
     id: 'device.send_whatsapp',
     scope: 'android',
+    // إرسال واتساب من الهاتف متاح في APK 1.3.0 وما بعده فقط؛ يُفحص قبل إدراج الأمر.
+    minAppVersion: '1.3.0',
     name: 'إرسال واتساب من الهاتف (التطبيق)',
     description: 'يفتح واتساب على الهاتف برقم المستلم ونص جاهز، بلا علاقة بـ WhatsApp Business API.',
     risk: 'high',
@@ -1048,6 +1051,16 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     return capability.name;
   }
 
+  function capabilitySupport(descriptor, device) {
+    const minAppVersion = descriptor?.minAppVersion || appVersion.minVersionFor(descriptor?.id);
+    if (!minAppVersion) return { supported: true, minAppVersion: null, appVersion: device?.app_version || null };
+    return {
+      supported: appVersion.supports(device?.app_version, minAppVersion),
+      minAppVersion,
+      appVersion: device?.app_version || null
+    };
+  }
+
   function canonical(envelope) {
     return ['ALAMIA-CMD1', envelope.id, String(envelope.deviceId), envelope.capability, envelope.paramsHash, envelope.expiresAt, envelope.nonce].join('\n');
   }
@@ -1076,6 +1089,16 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     const descriptor = requireCapability(planned.capability);
     if (descriptor.scope === 'android') {
       const device = activeDevice(planned.deviceId);
+      const support = capabilitySupport(descriptor, device);
+      if (support.supported === false) {
+        // فشل مبكر وواضح بدل إدراج أمر سيرفضه الهاتف بـ UNSUPPORTED_CAPABILITY.
+        throw new AppError(
+          ERROR_CODES.CONFLICT,
+          `تطبيق الهاتف «${device.device_name}» إصدار ${support.appVersion} لا يدعم «${descriptor.name}»؛ المطلوب ${support.minAppVersion} أو أحدث. حدّث تطبيق الأندرويد ثم أعد المحاولة.`,
+          409,
+          { code: 'APP_VERSION_TOO_OLD', capability: descriptor.id, deviceId: Number(device.id), appVersion: support.appVersion, minAppVersion: support.minAppVersion }
+        );
+      }
       const id = crypto.randomUUID();
       const paramsJson = JSON.stringify(planned.params);
       const envelope = {
@@ -1100,6 +1123,8 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
         capability: descriptor.id,
         deviceId: device.id,
         deviceName: device.device_name,
+        appVersion: device.app_version || null,
+        versionVerified: support.supported === true,
         expiresAt: envelope.expiresAt,
         summary: planned.summary,
         plan: planned.steps
@@ -1303,7 +1328,8 @@ function createCapabilitiesService({ db, key, logs, events, store, messaging, ch
     listCommands,
     getCommand,
     cancelCommand,
-    expireStale
+    expireStale,
+    capabilitySupport
   };
 }
 

@@ -294,7 +294,10 @@ function createQuickSendService({ db, audience, preflight, adapters, templates =
     if (ctx.runMode === 'live' && ctx.dataStatusBlockers.length && !ctx.acknowledgeDataStatus) throw badRequest('بيانات المصدر غير متحققة؛ أكّد الإرسال رغم ذلك صراحةً من المعاينة ثم وافق');
     if (ctx.runMode === 'live' && ctx.blockers.length) throw badRequest(`المعاينة غير جاهزة للإرسال: ${ctx.blockers.join('، ')}`);
     const adapter = adapters.get(ctx.channel);
-    if (ctx.runMode === 'live' && adapter.status(ctx.accountId).status !== 'ready') throw badRequest(`القناة ${ctx.channel} غير مهيأة للإرسال المباشر`);
+    if (ctx.runMode === 'live' && adapter.status(ctx.accountId).status !== 'ready') {
+      const channelStatus = adapter.status(ctx.accountId);
+      throw badRequest(`القناة ${ctx.channel} غير مهيأة للإرسال المباشر${channelStatus.detail ? `: ${channelStatus.detail}` : ''}`, { errors: channelStatus.errors || [] });
+    }
 
     const contentFingerprint = fingerprint({
       selection: ctx.selection, channel: ctx.channel, accountId: ctx.accountId || null, message: ctx.message,

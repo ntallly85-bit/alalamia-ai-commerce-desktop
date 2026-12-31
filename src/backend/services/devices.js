@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const security = require('../security');
 const { now } = require('../db');
+const appVersion = require('./app-version');
 const { badRequest, notFound, conflict, unauthorized } = require('../../shared/errors');
 
 const UUID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
@@ -31,6 +32,13 @@ function createDeviceService({ db, logs, events, deviceAuth, pushTokens, autoApp
       deviceName: row.device_name,
       platform: row.platform,
       appVersion: row.app_version,
+      // توافق إصدار التطبيق مع قدرات الخادم (مثال: إرسال واتساب من الهاتف).
+      capabilities: {
+        whatsappSend: {
+          supported: appVersion.supports(row.app_version, appVersion.minVersionFor('device.send_whatsapp')),
+          minAppVersion: appVersion.minVersionFor('device.send_whatsapp')
+        }
+      },
       osVersion: row.os_version,
       status: row.status,
       approvalStatus: row.approval_status,
