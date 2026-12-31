@@ -621,7 +621,48 @@ function createOrderDraftsService({ db, store, logs, config, repository, convers
     };
   }
 
-  return { startOrUpdate, confirm, approve, cancel, list, get: (id) => repo.getById(id), getFlow, transitionPayment, markAwaitingPayment, markPaid, markFailed, recordRestockInterest, recordInsight, insights, repository: repo };
+  // Phase 6: Jeeb payment review queue — read-only listing of the
+  // payment_needs_review insight events recorded by the Jeeb matcher
+  // (ambiguous amount, no match, or amount not extractable). Each row is
+  // enriched with its candidate drafts so a human can resolve it through
+  // the existing guarded payment endpoints. Never changes order state.
+  function paymentReviewQueue({ limit = 100 } = {}) {
+    const cap = Math.min(Math.max(Number(limit) || 100, 1), 200);
+    const events = repo.listEvents({ limit: 500 })
+      .filter((event) => event.type === 'payment_needs_review')
+      .slice(0, cap);
+    const items = events.map((event) => {
+      const candidateIds = Array.isArray(event.meta?.candidateDraftIds)
+        ? event.meta.candidateDraftIds.map((id) => Number(id)).filter(Boolean)
+        : [];
+      const primaryId = event.draftId || candidateIds[0] || null;
+      let draft = null;
+      try { draft = primaryId ? repo.getById(primaryId) : null; } catch { draft = null; }
+      return {
+        id: event.id,
+        createdAt: event.createdAt,
+        reason: event.meta?.reason || 'unknown',
+        amount: event.meta?.amount ?? null,
+        phoneLast9: event.meta?.phoneLast9 || null,
+        packageName: event.meta?.packageName || null,
+        source: event.meta?.source || null,
+        conversationId: event.conversationId ?? null,
+        candidateDraftIds: candidateIds,
+        draft: draft ? {
+          id: draft.id,
+          customerName: draft.customerName,
+          phone: draft.phone,
+          total: draft.total,
+          currency: draft.currency,
+          status: draft.status,
+          paymentMethod: draft.paymentMethod
+        } : null
+      };
+    });
+    return { items, total: items.length };
+  }
+
+  return { startOrUpdate, confirm, approve, cancel, list, get: (id) => repo.getById(id), getFlow, transitionPayment, markAwaitingPayment, markPaid, markFailed, recordRestockInterest, recordInsight, insights, paymentReviewQueue, repository: repo };
 }
 
 module.exports = {

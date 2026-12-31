@@ -233,6 +233,8 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/awaiting$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markAwaitingPayment(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
   route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/paid$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markPaid(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
   route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/failed$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markFailed(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
+  // Phase 6: Jeeb payment review queue (read-only; resolution uses the guarded payment endpoints above).
+  route('GET', /^\/api\/order-drafts\/payment-review$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => services.orderDrafts.paymentReviewQueue({ limit: query.limit }));
   route('GET', /^\/api\/bot\/insights$/, PERMISSIONS.AI_VIEW, ({ query }) => services.orderDrafts.insights({ days: query.days }));
 
   // قاعدة منصة التسويق المستقلة (قراءة فقط).
@@ -635,6 +637,9 @@ function createApiServer({ config, db, services, logs, events }) {
   // Phase 4: monthly marketing report (local-only, no external AI) +
   // inventory/finance basics (read-only). Draft flows stay behind the
   // existing approval-gated capability/MCP paths — no direct send routes.
+  // Phase 6: marketing automation drafts (dry-run only, approval-gated downstream).
+  route('POST', /^\/api\/marketing\/automation\/abandoned-cart$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.marketingAutomation.abandonedCartReminder(body || {}));
+  route('POST', /^\/api\/marketing\/automation\/win-back$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.marketingAutomation.winBackCampaign(body || {}));
   route('GET', /^\/api\/reports\/monthly$/, PERMISSIONS.REPORTS_VIEW, ({ query }) => services.marketingAutomation.monthlyReport({ days: Number(query.days) || 30 }));
   route('GET', /^\/api\/inventory\/low-stock$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.inventoryFinance.lowStockAlerts({ threshold: Number(query.threshold) || 5, limit: Number(query.limit) || 20 }));
   route('GET', /^\/api\/inventory\/cost-coverage$/, PERMISSIONS.STORE_VIEW, () => services.inventoryFinance.costCoverage({}));
