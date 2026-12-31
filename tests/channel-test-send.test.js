@@ -87,3 +87,39 @@ test('channel test-send: explicit confirm + target required, delegates to adapte
   assert.equal(res.status, 400);
   assert.equal(smsCalls.length, before);
 });
+
+// Regression (live Termux test, customer 7): the FCM test-send route must forward the
+// authenticated employee id into the plan path. Before the fix the adapter dropped
+// employeeId, sendThroughPlan read message.approvedBy (undefined) and the live test
+// failed with "هوية الموظف الموافق مطلوبة لإرسال FCM" even though the channel was ready.
+// Here fcmSender is faked live and sendThroughPlan is stubbed to capture the employee id:
+// the route must deliver a positive employeeId and must not throw the identity error.
+test('channel test-send: firebase live forwards employeeId to the plan path', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-test-send-fcm-'));
+  process.env.ALALAMIA_HOST = '127.0.0.1';
+  process.env.ALALAMIA_ADMIN_PASSWORD = 'IsolatedTestSend1!';
+  const app = await start({ dataDir: dir, port: 0, backgroundEnabled: false });
+  t.after(() => { app.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${app.address.port}`;
+  const { services } = app;
+  const fcm = services.channelAdapters.get('firebase');
+  fcm.fcmSender = { ...(fcm.fcmSender || {}), liveEnabled: true, mode: 'live' };
+  let capturedEmployeeId = null;
+  fcm.sendThroughPlan = async ({ employeeId }) => {
+    capturedEmployeeId = employeeId;
+    if (!Number.isSafeInteger(Number(employeeId)) || Number(employeeId) <= 0) {
+      throw new Error('هوية الموظف الموافق مطلوبة لإرسال FCM');
+    }
+    return { planId: 99, campaignId: 99, result: { acceptedByProvider: true, deliveries: [{ customer_id: 7, status: 'sent' }] } };
+  };
+  async function api(route, method = 'GET', body, token) {
+    const response = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  }
+  const token = (await api('/api/auth/login', 'POST', { username: 'admin', password: 'IsolatedTestSend1!' })).body.data.token;
+  assert.ok(token, 'admin login');
+  const res = await api('/api/marketing/channels/test-send', 'POST', { channel: 'firebase', customerId: 7, title: 'اختبار', body: 'إشعار اختبار', confirmTest: true }, token);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.ok(Number.isSafeInteger(Number(capturedEmployeeId)) && Number(capturedEmployeeId) > 0, `employeeId forwarded, got ${capturedEmployeeId}`);
+  assert.equal(res.body.data.result.sent, true);
+});
