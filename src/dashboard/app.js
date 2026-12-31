@@ -2085,8 +2085,15 @@ function bindCustomerPickers() {
       const id = button.dataset.pickerSearch;
       const single = button.dataset.single === '1';
       const search = $(`#${id}-search`)?.value.trim() || '';
-      const audience = await api('/api/marketing/audience/preview', { method: 'POST', body: { mode: 'all', limit: 25, pageSize: 25, filters: { search: search || undefined } } });
-      $(`#${id}-results`).innerHTML = customerPickerResultsHtml(id, audience, single);
+      const resultsNode = $(`#${id}-results`);
+      try {
+        const audience = await api('/api/marketing/audience/preview', { method: 'POST', body: { mode: 'all', limit: 25, pageSize: 25, filters: { search: search || undefined } } });
+        if (resultsNode) resultsNode.innerHTML = customerPickerResultsHtml(id, audience, single);
+      } catch (error) {
+        // فشل البحث (مثلًا سر الجسر غير مضبوط) يجب أن يظهر في مكانه، لا يختفي بصمت.
+        if (resultsNode) resultsNode.innerHTML = `<div class="note danger">تعذّر البحث عن العملاء: ${esc(error.message)}<br><span class="small">تأكد من تهيئة اتصال المتجر (الجسر) في الإعدادات، ثم أعد البحث.</span></div>`;
+        throw error;
+      }
       bindCustomerPickers();
     });
   });
@@ -2204,7 +2211,7 @@ function quickSendHtml() {
     <p class="small muted">إذا احتوى قالب WhatsApp على متغيرات، اختر قالبًا محفوظًا مطابقًا لنصه؛ ستُعرض وتُرسل قيم كل متغير لكل مستلم. اسم القالب واعتماده لدى Meta يحتاجان التحقق من إعدادات WhatsApp الخارجية.</p>
     <label class="field" style="margin-top:8px">نص الرسالة<textarea id="qs-body" rows="4" maxlength="4096" placeholder="مرحبًا {{name}}، {{product_name}}..."></textarea></label>
     <div id="qs-product" style="margin-top:10px;display:none">${productPickerHtml('qs', { label: 'المنتج المرتبط بالرسالة' })}</div>
-    <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="qs-preview-btn">إرسال فوري الآن</button><span class="small muted">نقرة واحدة: يُحلّ المستلمون ويُرسَل مباشرة بلا موافقة منفصلة وبلا خطوة معاينة. النتائج تظهر أدناه وفي السجل.</span></div>
+    <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="qs-preview-btn">إرسال فوري الآن</button><button class="btn" id="qs-only-preview-btn">معاينة فقط</button><span class="small muted">«معاينة فقط» تعرض جاهزية القناة والمستلمين دون إرسال أي شيء. «إرسال فوري الآن» يُحلّ المستلمون ويُرسَل مباشرة بلا موافقة منفصلة. النتائج تظهر أدناه وفي السجل.</span></div>
     <div id="qs-preview" style="margin-top:12px">${quickPreviewHtml(state.preview)}</div>
     <div id="qs-result" style="margin-top:12px">${quickResultHtml(state.result)}</div>
   </div>
@@ -2353,10 +2360,7 @@ async function quickSendNow() {
   // معاينة داخلية للتأكد من الجاهزية فقط (لا تُطلب موافقة ولا بصمة).
   let preview = marketingState.quick.preview;
   if (!preview || marketingState.quick.stalePayload !== JSON.stringify(payload)) {
-    preview = await api('/api/marketing/quick-send/preview', { method: 'POST', body: payload });
-    marketingState.quick.preview = preview;
-    marketingState.quick.stalePayload = JSON.stringify(payload);
-    $('#qs-preview').innerHTML = quickPreviewHtml(preview);
+    preview = await quickPreviewOnlyFetch(payload);
   }
   if (preview.mode === 'live' && preview.readiness?.requiresDataAcknowledgement) throw new Error('بيانات المصدر غير متحقق منها؛ أقرّ بذلك في المعاينة ثم أعد الإرسال');
   if (preview.mode === 'live' && !preview.readiness?.ready) throw new Error(`المعاينة غير جاهزة للإرسال: ${(preview.readiness?.blockers || []).map(marketingReasonLabel).join('، ')}`);
@@ -2372,6 +2376,33 @@ async function quickSendNow() {
   await refreshQuickLog();
   const status = result.send?.status;
   toast(result.deduplicated ? 'طلب مكرر: أُعيد سجل العملية نفسه دون إرسال جديد' : status === 'failed' || status === 'uncertain' ? 'انتهى التنفيذ دون تأكيد نجاح؛ راجع السجل ولا تعد الإرسال يدويًا' : `أُرسل عبر ${channelLabel}؛ راجع نتائج كل مستلم`, status === 'failed' || status === 'uncertain' ? 'error' : 'ok');
+}
+
+// جلب المعاينة وعرضها دائمًا — عند فشل الطلب تظهر رسالة الخطأ في صندوق المعاينة
+// نفسه (لا تختفي في تنبيه عابر)، حتى يعرف المشغّل سبب عدم ظهور المعاينة.
+async function quickPreviewOnlyFetch(payload) {
+  const effectivePayload = payload || quickSendPayload();
+  try {
+    const preview = await api('/api/marketing/quick-send/preview', { method: 'POST', body: effectivePayload });
+    marketingState.quick.preview = preview;
+    marketingState.quick.stalePayload = JSON.stringify(effectivePayload);
+    const node = $('#qs-preview');
+    if (node) node.innerHTML = quickPreviewHtml(preview);
+    bindQuickSendApproval();
+    return preview;
+  } catch (error) {
+    const node = $('#qs-preview');
+    if (node) node.innerHTML = `<div class="note danger"><strong>تعذّرت المعاينة:</strong> ${esc(error.message)}<br><span class="small">أكثر الأسباب شيوعًا: اتصال المتجر (الجسر) غير مهيأ، أو لم يُختر مستلم، أو القناة غير مهيأة. صحّح السبب ثم اضغط «معاينة فقط» مجددًا.</span></div>`;
+    throw error;
+  }
+}
+
+async function quickPreviewOnly() {
+  await quickPreviewOnlyFetch();
+  const preview = marketingState.quick.preview;
+  if (preview) {
+    toast(preview.readiness?.ready ? 'المعاينة جاهزة — لم يُرسل شيء' : `المعاينة غير جاهزة: ${(preview.readiness?.blockers || []).map(marketingReasonLabel).join('، ') || 'تحقق من التفاصيل أدناه'}`, preview.readiness?.ready ? 'ok' : 'error');
+  }
 }
 
 function bindQuickSend() {
@@ -2391,6 +2422,8 @@ function bindQuickSend() {
     $('#qs-body').value = template.body || '';
   };
   $('#qs-preview-btn').onclick = guard(() => quickSendNow());
+  const previewOnlyBtn = $('#qs-only-preview-btn');
+  if (previewOnlyBtn) previewOnlyBtn.onclick = guard(() => quickPreviewOnly());
   bindQuickSendApproval();
   bindCustomerPickers();
   bindProductPickers();
@@ -2399,11 +2432,7 @@ function bindQuickSend() {
 }
 
 function refreshQuickPreviewOnly() {
-  guard(async () => {
-    marketingState.quick.preview = await api('/api/marketing/quick-send/preview', { method: 'POST', body: quickSendPayload() });
-    $('#qs-preview').innerHTML = quickPreviewHtml(marketingState.quick.preview);
-    bindQuickSendApproval();
-  })();
+  guard(() => quickPreviewOnlyFetch())();
 }
 
 function bindQuickSendApproval() {
