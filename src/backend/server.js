@@ -229,6 +229,10 @@ function createApiServer({ config, db, services, logs, events }) {
   route('POST', /^\/api\/order-drafts\/(\d+)\/cancel$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => {
     return services.orderDrafts.cancel(Number(params[0]), { employee, reason: body?.reason });
   });
+  route('GET', /^\/api\/order-drafts\/(\d+)\/flow$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ params }) => services.orderDrafts.getFlow(Number(params[0])));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/awaiting$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markAwaitingPayment(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/paid$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markPaid(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
+  route('POST', /^\/api\/order-drafts\/(\d+)\/payment\/failed$/, PERMISSIONS.CONVERSATIONS_REPLY, ({ params, body, employee }) => services.orderDrafts.markFailed(Number(params[0]), { employee, reason: body?.reason, source: body?.source || 'manual' }));
   route('GET', /^\/api\/bot\/insights$/, PERMISSIONS.AI_VIEW, ({ query }) => services.orderDrafts.insights({ days: query.days }));
 
   // قاعدة منصة التسويق المستقلة (قراءة فقط).

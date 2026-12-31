@@ -3,6 +3,21 @@
 const { AppError, ERROR_CODES, badRequest, notFound } = require('../../shared/errors');
 
 const OPEN_STATUSES = ['draft', 'pending_approval', 'approved'];
+// Phase 2 Task 2: explicit local payment/order state machine layered on the
+// existing draft lifecycle. Stored in the existing `status` column (no new
+// migration): draft -> pending_approval -> approved -> awaiting_payment ->
+// paid | failed | cancelled. COD drafts skip awaiting_payment (approved is
+// their terminal operational state). No live payment is ever taken here;
+// `paid`/`failed` are recorded from an external/manual confirmation only.
+const PAYMENT_STATES = ['awaiting_payment', 'paid', 'failed'];
+const ORDER_FLOW_STATES = ['draft', 'pending_approval', 'approved', 'awaiting_payment', 'paid', 'failed', 'cancelled'];
+const PAYMENT_TRANSITIONS = {
+  approved: ['awaiting_payment', 'cancelled'],
+  awaiting_payment: ['paid', 'failed', 'cancelled'],
+  paid: [],
+  failed: ['awaiting_payment', 'cancelled'],
+  cancelled: []
+};
 const ALLOWED_PAYMENT = new Set(['cod']);
 const MAX_ITEMS = 20;
 const MAX_QUANTITY = 99;
@@ -147,6 +162,8 @@ function mapRow(row) {
     currency: row.currency || 'YER',
     paymentMethod: row.payment_method || 'cod',
     status: row.status,
+    paymentState: PAYMENT_STATES.includes(row.status) ? row.status : (row.status === 'approved' ? (row.payment_method && row.payment_method !== 'cod' ? 'awaiting_payment' : 'cod_pending') : null),
+    flowState: ORDER_FLOW_STATES.includes(row.status) ? row.status : 'draft',
     checkoutLink: row.checkout_link || null,
     idempotencyKey: row.idempotency_key,
     summaryShownAt: row.summary_shown_at || null,
@@ -279,7 +296,15 @@ function createMemoryRepository() {
   const drafts = new Map();
   const events = [];
   let seq = 0;
-  const clone = (draft) => (draft ? { ...draft, items: (draft.items || []).map((line) => ({ ...line })) } : null);
+  const clone = (draft) => {
+    if (!draft) return null;
+    const copy = { ...draft, items: (draft.items || []).map((line) => ({ ...line })) };
+    copy.paymentState = PAYMENT_STATES.includes(copy.status)
+      ? copy.status
+      : (copy.status === 'approved' ? (copy.paymentMethod && copy.paymentMethod !== 'cod' ? 'awaiting_payment' : 'cod_pending') : null);
+    copy.flowState = ORDER_FLOW_STATES.includes(copy.status) ? copy.status : 'draft';
+    return copy;
+  };
   return {
     drafts,
     events,
@@ -321,6 +346,17 @@ function createMemoryRepository() {
       return [...counts.entries()].map(([type, n]) => ({ type, n }));
     }
   };
+}
+
+function paymentStateOf(draft) {
+  if (PAYMENT_STATES.includes(draft?.status)) return draft.status;
+  if (draft?.status === 'approved' && draft.paymentMethod && draft.paymentMethod !== 'cod') return 'awaiting_payment';
+  if (draft?.status === 'approved') return 'cod_pending';
+  return null;
+}
+
+function orderFlowStateOf(draft) {
+  return ORDER_FLOW_STATES.includes(draft?.status) ? draft.status : 'draft';
 }
 
 function createOrderDraftsService({ db, store, logs, config, repository, conversionsApi } = {}) {
@@ -460,7 +496,8 @@ function createOrderDraftsService({ db, store, logs, config, repository, convers
     if (draft.status === 'approved') return draft;
     if (draft.status === 'cancelled') throw badRequest('المسودة ملغاة');
     if (draft.status !== 'pending_approval') throw invalid('NOT_CONFIRMED', 'لا يمكن اعتماد مسودة لم يؤكدها العميل بعد');
-    const updated = repo.update(draft.id, { status: 'approved', approvedBy: employee?.id ?? null, approvedAt: nowIso(), updatedAt: nowIso() });
+    const nextStatus = draft.paymentMethod && draft.paymentMethod !== 'cod' ? 'awaiting_payment' : 'approved';
+    const updated = repo.update(draft.id, { status: nextStatus, approvedBy: employee?.id ?? null, approvedAt: nowIso(), updatedAt: nowIso() });
     recordInsight('draft_approved', { conversationId: draft.conversationId, draftId: draft.id, meta: { employeeId: employee?.id ?? null } });
     // إرسال حدث الشراء إلى ميتا لا يوقف الاعتماد إن فشل.
     if (conversionsApi) {
@@ -483,6 +520,59 @@ function createOrderDraftsService({ db, store, logs, config, repository, convers
     const updated = repo.update(draft.id, { status: 'cancelled', cancelledAt: nowIso(), cancelReason: String(reason || '').slice(0, 200), updatedAt: nowIso() });
     recordInsight('draft_cancelled', { conversationId: draft.conversationId, draftId: draft.id, meta: { employeeId: employee?.id ?? null } });
     return updated;
+  }
+
+  function getFlow(draftId) {
+    const draft = repo.getById(draftId);
+    if (!draft) throw notFound('مسودة الطلب غير موجودة');
+    const allEvents = repo.listEvents ? repo.listEvents({ limit: 500 }) : [];
+    const events = allEvents.filter((event) => Number(event.draftId) === Number(draftId)).reverse();
+    return {
+      draftId: draft.id,
+      flowState: orderFlowStateOf(draft),
+      paymentState: paymentStateOf(draft),
+      status: draft.status,
+      paymentMethod: draft.paymentMethod,
+      checkoutLink: draft.checkoutLink || null,
+      total: draft.total,
+      currency: draft.currency,
+      conversationId: draft.conversationId ?? null,
+      phone: draft.phone,
+      itemsCount: Array.isArray(draft.items) ? draft.items.length : 0,
+      timeline: events.map((event) => ({
+        type: event.type,
+        at: event.createdAt,
+        meta: event.meta || {}
+      }))
+    };
+  }
+
+  function transitionPayment(draftId, target, { employee, reason = '', source = 'manual' } = {}) {
+    const draft = repo.getById(draftId);
+    if (!draft) throw notFound('مسودة الطلب غير موجودة');
+    const allowed = PAYMENT_TRANSITIONS[draft.status] || [];
+    if (!allowed.includes(target)) {
+      throw invalid('INVALID_PAYMENT_TRANSITION', `لا يمكن نقل الطلب من حالة ${draft.status} إلى ${target}`, { from: draft.status, to: target, allowed });
+    }
+    const updated = repo.update(draft.id, { status: target, updatedAt: nowIso() });
+    recordInsight(target === 'paid' ? 'payment_paid' : target === 'failed' ? 'payment_failed' : 'payment_cancelled', {
+      conversationId: draft.conversationId,
+      draftId: draft.id,
+      meta: { from: draft.status, to: target, source, employeeId: employee?.id ?? null, reason: String(reason || '').slice(0, 200) }
+    });
+    return updated;
+  }
+
+  function markAwaitingPayment(draftId, options = {}) {
+    return transitionPayment(draftId, 'awaiting_payment', options);
+  }
+
+  function markPaid(draftId, options = {}) {
+    return transitionPayment(draftId, 'paid', options);
+  }
+
+  function markFailed(draftId, options = {}) {
+    return transitionPayment(draftId, 'failed', options);
   }
 
   function list(options = {}) {
@@ -531,7 +621,7 @@ function createOrderDraftsService({ db, store, logs, config, repository, convers
     };
   }
 
-  return { startOrUpdate, confirm, approve, cancel, list, get: (id) => repo.getById(id), recordRestockInterest, recordInsight, insights, repository: repo };
+  return { startOrUpdate, confirm, approve, cancel, list, get: (id) => repo.getById(id), getFlow, transitionPayment, markAwaitingPayment, markPaid, markFailed, recordRestockInterest, recordInsight, insights, repository: repo };
 }
 
 module.exports = {
@@ -542,5 +632,8 @@ module.exports = {
   normalizePaymentMethod,
   computeTotals,
   buildSummary,
-  OPEN_STATUSES
+  OPEN_STATUSES,
+  PAYMENT_STATES,
+  ORDER_FLOW_STATES,
+  PAYMENT_TRANSITIONS
 };
