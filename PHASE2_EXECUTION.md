@@ -55,3 +55,49 @@ Pending owner inputs (not blocking dry-run):
 
 Status: implemented locally, **not committed** — awaiting owner approval of
 this summary before commit + push.
+
+## Task 4 — Android device registry & sync (2026-12-31, no live sends)
+
+Owner decision: proceed without setting the external HTTPS address yet
+(`externalBaseUrl` stays null; it will be set from
+`ALALAMIA_ANDROID_EXTERNAL_URL` / config once the owner provides it — never
+invented).
+
+Already existed (verified, not rebuilt):
+- Device registry + dashboard page (`أجهزة Android`): register, approve/pair,
+  disable/enable, revoke, sync scope.
+- Delta sync: `POST /api/v1/android/sync` (snapshot → changes with cursor)
+  + `POST /api/v1/android/sync/ack` (idempotent), scope-filtered per device.
+- Heartbeat presence (`last_seen_at`) and FCM push-token registry
+  (hashed tokens only, never exposed).
+
+Added in Task 4:
+- `devices.publicDevice` now derives `presence` (`online`/`offline`/
+  `never_seen` from `last_seen_at`, 120s display window) and
+  `pushTokenRegistered` (boolean only). Dashboard device table shows presence
+  + FCM registration badge. Read-only; presence never gates sync/commands.
+- Tests: `tests/android-device-status.test.js` (2 tests). Existing sync/
+  heartbeat coverage in `tests/services.test.js` unchanged and still passing.
+
+Offline message queue spec (implementation lives in the Android app, outside
+this repo — server contract already supports it):
+1. Outbox on device: every outgoing message/notification batch is persisted
+   locally first with a stable client `sourceId`/`clientMessageId`.
+2. Upload via `POST /api/v1/android/data/batch` (and message send with
+   `clientMessageId`); server dedupes by `(device_id, source_id)` and by
+   client message id, so retries are safe.
+3. Delete from outbox only after server acceptance/ack; exponential backoff
+   with jitter on failure; pull delta via `/sync` cursor + `/sync/ack`.
+4. On reconnect, flush outbox oldest-first, then pull changes.
+
+Physical-device test plan (NOT yet executed — listed, not claimed):
+1. Register + approve a real phone; confirm presence flips to `online`.
+2. Trigger a Jeeb payment notification; confirm order → `paid` + dry-run
+   notification preview in ingest response (live notify still off).
+3. Toggle airplane mode with queued items; reconnect and verify no duplicates
+   in `android_notifications`/messages and outbox drains.
+4. Revoke the device; confirm sync/ingest are rejected afterwards.
+5. Register FCM token from the app; confirm `pushTokenRegistered=true` in the
+   dashboard without any token value being exposed.
+
+Status: implemented locally, **not committed** — awaiting owner approval.
