@@ -1194,7 +1194,24 @@ function storeCustomerRow(c) {
 }
 
 function customerRow(c) {
-  return `<tr><td>${esc(c.name || '—')}</td><td>${esc(c.phone)}</td><td>${esc(c.channelName || 'محلي')}</td><td>${c.conversationsCount}</td><td>${fmt(c.lastActivity)}</td><td><button class="btn sm" data-customer="${c.id}">تعديل</button></td></tr>`;
+  return `<tr><td>${esc(c.name || '—')}</td><td>${esc(c.phone)}</td><td>${esc(c.channelName || 'محلي')}</td><td>${c.conversationsCount}</td><td>${fmt(c.lastActivity)}</td><td><button class="btn sm" data-customer-360="${c.id}">ملف العميل</button> <button class="btn sm" data-customer="${c.id}">تعديل</button></td></tr>`;
+}
+function customer360Html(d) {
+  const c = d.customer || {};
+  const m = d.memory || {};
+  const convs = (d.conversations || []).map((cv) => `<div style="margin-bottom:10px"><strong>${esc(cv.subject || 'محادثة')} · ${esc(cv.status || '')}</strong> <span class="small muted">${fmt(cv.lastMessageAt || cv.createdAt)}</span>${(cv.messages || []).slice(-3).map((msg) => `<div class="small">${esc(msg.role === 'user' ? 'العميل' : msg.role === 'assistant' ? 'المساعد' : 'النظام')}: ${esc(String(msg.content || '').slice(0, 300))}</div>`).join('')}</div>`).join('') || '<div class="empty">لا محادثات</div>';
+  const orders = (d.storeOrders || []).slice(0, 10).map((o) => `<tr><td>${esc(o.id)}</td><td>${esc(o.status || '—')}</td><td>${money(o.total ?? o.grand_total)}</td><td>${fmt(o.createdAt || o.created_at)}</td></tr>`).join('');
+  const drafts = (d.orderDrafts || []).slice(0, 10).map((o) => `<tr><td>${esc(o.id)}</td><td>${esc(o.status || '—')}</td><td>${money(o.total)}</td><td>${esc(o.paymentMethod || '—')}</td><td>${fmt(o.updatedAt || o.createdAt)}</td></tr>`).join('');
+  const si = d.storeInsights;
+  return `<div class="form-grid">
+    <div><strong>الاسم:</strong> ${esc(c.name || '—')}<br><strong>الهاتف:</strong> <span dir="ltr">${esc(c.phone || '—')}</span><br><strong>القناة:</strong> ${esc(c.channelName || c.channelId || 'محلي')}<br><strong>آخر تفاعل:</strong> ${fmt(d.lastInteractionAt)}${c.notes ? `<br><strong>ملاحظات:</strong> ${esc(c.notes)}` : ''}</div>
+    <div><strong>الذاكرة:</strong><br>اللغة: ${esc(m.language || '—')} · طريقة الدفع المفضلة: ${esc(m.preferredPaymentMethod || '—')}<br>مشتريات سابقة: ${esc(m.purchaseHistory?.ordersCount ?? 0)} طلب · إجمالي ${money(m.purchaseHistory?.totalSpent)}<br>منتجات سأل عنها: ${esc((m.askedAboutProductIds || []).join('، ') || '—')}<br>سلال متروكة: ${esc(m.abandonedCartCount ?? 0)}${m.lastCartAt ? ` · آخرها ${fmt(m.lastCartAt)}` : ''}<br>استفسارات حديثة: ${esc((m.recentQueries || []).slice(0, 5).join('؛ ') || '—')}</div>
+  </div>
+  ${si ? `<p class="small"><strong>رؤى المتجر:</strong> ${esc(si.ordersCount ?? 0)} طلب · إجمالي الإنفاق ${money(si.totalSpent)} · متوسط الطلب ${money(si.avgOrderValue)} · سلال متروكة ${esc(si.abandonedCartCount ?? 0)}${si.lastOrderAt ? ` · آخر طلب ${fmt(si.lastOrderAt)}` : ''}</p>` : '<p class="small muted">لا رؤى متجر لهذا العميل بعد.</p>'}
+  <h4 style="margin-top:12px">المحادثات</h4>${convs}
+  <h4 style="margin-top:12px">طلبات المتجر</h4><div class="table-wrap"><table><thead><tr><th>المعرّف</th><th>الحالة</th><th>الإجمالي</th><th>التاريخ</th></tr></thead><tbody>${orders || '<tr><td colspan="4" class="empty">لا طلبات متجر</td></tr>'}</tbody></table></div>
+  <h4 style="margin-top:12px">مسودات الطلبات</h4><div class="table-wrap"><table><thead><tr><th>المعرّف</th><th>الحالة</th><th>الإجمالي</th><th>الدفع</th><th>التحديث</th></tr></thead><tbody>${drafts || '<tr><td colspan="5" class="empty">لا مسودات</td></tr>'}</tbody></table></div>
+  <p class="small muted" style="margin-top:10px">عرض للقراءة فقط — لا يُغيّر أي حالة.</p>`;
 }
 
 function bindCustomerButtons() {
@@ -1207,6 +1224,14 @@ function bindCustomerButtons() {
         <label class="field">ملاحظات<textarea name="notes">${esc(c.notes || '')}</textarea></label>
       `, async (data) => { await api(`/api/customers/${c.id}`, { method: 'PATCH', body: data }); toast('تم الحفظ', 'ok'); renderCustomers(); });
     };
+  });
+  $$('[data-customer-360]').forEach((btn) => {
+    btn.onclick = guard(async () => {
+      const d = await api(`/api/customers/${btn.dataset.customer360}/360`);
+      modal(`ملف العميل — ${d.customer?.name || ''}`, customer360Html(d), async () => {}, { wide: true });
+      const saveBtn = $('#modal-form .btn.primary');
+      if (saveBtn) saveBtn.textContent = 'إغلاق';
+    });
   });
 }
 
@@ -2566,7 +2591,7 @@ async function renderMarketing() {
       unavailable: !statsOk
     };
   }
-  const tabs = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير', audience: 'الجمهور والمجموعات', reminders: 'التذكيرات', events: 'المناسبات والمصادر', calendar: 'التقويم', templates: 'القوالب', ops: 'المخزون والتقويم الرسمي', ai: 'الذكاء التسويقي', tasks: 'سجل التنفيذ' };
+  const tabs = { quick: 'إرسال سريع', campaign: 'حملة', occasion: 'مناسبة', reminder: 'تذكير', audience: 'الجمهور والمجموعات', reminders: 'التذكيرات', events: 'المناسبات والمصادر', calendar: 'التقويم', templates: 'القوالب', ops: 'المخزون والتقويم الرسمي', ai: 'الذكاء التسويقي', automation: 'الأتمتة (مسودات)', tasks: 'سجل التنفيذ' };
   const channelCards = marketingState.channels.map((channel) => `<div class="card stat"><div><div class="num">${channel.status === 'ready' ? '✓' : '!'}</div><div class="lbl">${esc(channel.label)}<br><span class="small muted">${esc(marketingChannelStatusLabel(channel.status))}</span>${marketingChannelRequirementsHtml(channel)}</div></div><div class="ico">${channel.code === 'firebase' ? '🔔' : channel.code === 'whatsapp' ? '💬' : '📩'}</div></div>`).join('');
   const showBuilder = marketingTab === 'audience';
   const showTasks = marketingTab === 'tasks';
@@ -2576,6 +2601,7 @@ async function renderMarketing() {
   const showTemplates = marketingTab === 'templates';
   const showOps = marketingTab === 'ops';
   const showAi = marketingTab === 'ai';
+  const showAutomation = marketingTab === 'automation';
   const showQuick = marketingTab === 'quick';
   const showMessageForm = marketingTab === 'campaign' || marketingTab === 'occasion';
   const serviceType = marketingTab === 'occasion' ? 'occasion' : 'campaign';
@@ -2583,7 +2609,15 @@ async function renderMarketing() {
     <div class="tabs" style="display:flex;gap:8px;margin:16px 0">${Object.entries(tabs).map(([key, label]) => `<button class="btn sm ${marketingTab === key ? 'primary' : ''}" data-mkt-tab="${key}">${label}</button>`).join('')}</div>
     ${showQuick ? quickSendHtml() : ''}
     ${showAi ? marketingAiHtml() : ''}
-    ${(showTasks || showReminders || showEvents || showCalendar || showTemplates || showOps || showAi || showQuick) ? '' : `<div class="card"><h3>${showBuilder ? 'بناء الجمهور والمجموعات' : 'الرسالة والقناة'}</h3>
+    ${showAutomation ? `<div class="card"><h3>أتمتة التسويق — مسودات Dry Run فقط</h3><p class="small muted">إنشاء مسودة مهمة (جمهور + فحص ما قبل الإرسال + مهمة Dry Run) عبر مسار الموافقة الحالي. لا يُرسَل شيء من هنا؛ المراجعة والاعتماد تتم من «سجل التنفيذ».</p>
+      <div class="form-grid">
+        <label class="field">القناة<select id="mauto-channel"><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option><option value="firebase">FCM</option></select></label>
+        <label class="field">عنوان الرسالة (اختياري)<input id="mauto-title" maxlength="120"></label>
+      </div>
+      <label class="field" style="margin-top:10px">نص الرسالة<textarea id="mauto-body" rows="3" maxlength="4096" placeholder="نص تذكير السلة المتروكة / استرجاع العميل غير النشط"></textarea></label>
+      <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="mauto-abandoned">مسودة تذكير السلة المتروكة</button><button class="btn" id="mauto-winback">مسودة استرجاع غير النشطين</button></div>
+      <div id="mauto-result" style="margin-top:12px"></div></div>` : ''}
+    ${(showTasks || showReminders || showEvents || showCalendar || showTemplates || showOps || showAi || showAutomation || showQuick) ? '' : `<div class="card"><h3>${showBuilder ? 'بناء الجمهور والمجموعات' : 'الرسالة والقناة'}</h3>
       ${showBuilder ? `
       <div class="form-grid">
         <label class="field">طريقة الاختيار<select id="mkt-mode">${[['all', 'كل العملاء'], ['customers', 'المسجلون فقط'], ['guests', 'الضيوف فقط'], ['segment', 'شريحة ديناميكية'], ['group', 'مجموعة محفوظة'], ['selected', 'أرقام عملاء محددة'], ['product_buyers', 'مشترو منتج محدد'], ['inactive', 'غير نشطين'], ['repeat', 'متكررون'], ['cart_abandoners', 'أصحاب سلال متروكة'], ['high_value', 'حسب قيمة المشتريات']].map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
@@ -2701,6 +2735,18 @@ async function renderMarketing() {
         renderMarketing();
       });
     });
+  }
+  if (showAutomation) {
+    const runAutomation = async (path, label) => {
+      const body = $('#mauto-body').value.trim();
+      if (!body) throw new Error('اكتب نص الرسالة أولًا');
+      if (!confirm(`${label}؟ سيُنشأ جمهور وفحص ما قبل الإرسال ومهمة Dry Run فقط — لن يُرسَل شيء.`)) return;
+      const result = await api(path, { method: 'POST', body: { channel: $('#mauto-channel').value, title: $('#mauto-title').value.trim(), body } });
+      $('#mauto-result').innerHTML = `<div class="note">أُنشئت مسودة المهمة #${esc(result.taskId)} (الجمهور: ${esc(result.audienceTotal ?? 0)}) بحالة ${esc(result.taskStatus || '')} — لم يُرسَل شيء وبانتظار الموافقة من «سجل التنفيذ».</div>`;
+      toast('أُنشئت مسودة Dry Run؛ لم يُرسل شيء', 'ok');
+    };
+    $('#mauto-abandoned').onclick = guard(() => runAutomation('/api/marketing/automation/abandoned-cart', 'إنشاء مسودة تذكير السلة المتروكة'));
+    $('#mauto-winback').onclick = guard(() => runAutomation('/api/marketing/automation/win-back', 'إنشاء مسودة استرجاع غير النشطين'));
   }
   if (showQuick) bindQuickSend();
   if (showReminders) {
@@ -4647,13 +4693,47 @@ function logRows(items) {
 async function renderReports() {
   const days = S.reportDays || 7;
   const data = await api(`/api/reports/summary?days=${days}`);
+  // Phase 6: monthly local report + inventory/finance basics (read-only).
+  // Each section degrades independently if its source is unavailable.
+  const safeGet = async (path) => { try { return await api(path); } catch { return null; } };
+  const [monthly, lowStock, costCoverage, profit] = await Promise.all([
+    safeGet(`/api/reports/monthly?days=${Math.min(90, Math.max(1, days))}`),
+    safeGet('/api/inventory/low-stock?threshold=5&limit=20'),
+    safeGet('/api/inventory/cost-coverage'),
+    safeGet(`/api/finance/profit-summary?days=${days}`)
+  ]);
   const max = Math.max(1, ...data.daily.map((d) => d.messages));
   $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>آخر ${data.days} أيام</h3><div><select id="report-days"><option value="7">7 أيام</option><option value="14">14 يومًا</option><option value="30">30 يومًا</option></select> <button class="btn sm" id="download-report">تنزيل CSV</button></div></div>
     <div class="table-wrap"><table><thead><tr><th>اليوم</th><th>محادثات</th><th>رسائل</th><th>ردود آلية</th><th>عملاء جدد</th><th>الكثافة</th></tr></thead><tbody>
     ${data.daily.map((d) => `<tr><td>${esc(d.date)}</td><td>${d.conversations}</td><td>${d.messages}</td><td>${d.aiReplies}</td><td>${d.customers}</td><td style="min-width:120px"><div class="bar"><i style="width:${Math.round(d.messages / max * 100)}%"></i></div></td></tr>`).join('')}
     </tbody></table></div></div>
     <div class="two-col" style="margin-top:16px"><div class="card"><h3>حسب القناة</h3>${data.channels.map((c) => `<div class="list-item"><span>${esc(c.name)}</span><strong>${c.conversations}</strong></div>`).join('') || '<div class="empty">لا بيانات</div>'}</div>
-    <div class="card"><h3>حسب الموظف</h3>${data.employees.map((e) => `<div class="list-item"><span>${esc(e.name)}</span><strong>${e.assigned}</strong></div>`).join('') || '<div class="empty">لا بيانات</div>'}</div></div>`;
+    <div class="card"><h3>حسب الموظف</h3>${data.employees.map((e) => `<div class="list-item"><span>${esc(e.name)}</span><strong>${e.assigned}</strong></div>`).join('') || '<div class="empty">لا بيانات</div>'}</div></div>
+    <div class="card" style="margin-top:16px"><h3>التقرير الشهري المحلي</h3>
+    ${monthly ? `<div class="stats-grid">
+      <div class="card stat"><div><div class="num">${esc(String(monthly.conversations ?? 0))}</div><div class="lbl">محادثات الفترة</div></div></div>
+      <div class="card stat"><div><div class="num">${esc(String(monthly.cartConversion?.drafts ?? 0))}</div><div class="lbl">مسودات طلبات</div></div></div>
+      <div class="card stat"><div><div class="num">${esc(String(monthly.cartConversion?.confirmed ?? 0))}</div><div class="lbl">مؤكدة/معتمدة</div></div></div>
+      <div class="card stat"><div><div class="num">${esc(String(Math.round((monthly.cartConversion?.rate || 0) * 100)))}%</div><div class="lbl">تحويل للسلة</div></div></div>
+    </div>
+    <div class="small muted" style="margin-top:8px">ساعات الذروة: ${esc((monthly.peakHours || []).map((p) => `${String(p.hour).padStart(2, '0')}:00 (${p.count})`).join('، ') || '—')} · مبيعات المتجر: ${monthly.sales ? `${esc(String(monthly.sales.orders ?? '—'))} طلب · ${money(monthly.sales.revenue ?? 0)}` : 'غير متاح'}</div>
+    <div class="note" style="margin-top:8px">تقرير محلي فقط — بلا ذكاء اصطناعي خارجي وبلا إرسال.</div>` : '<div class="empty">تعذر تحميل التقرير الشهري</div>'}
+    </div>
+    <div class="two-col" style="margin-top:16px">
+      <div class="card"><h3>تنبيهات المخزون المنخفض</h3>
+      ${lowStock ? `<div class="table-wrap"><table><thead><tr><th>المنتج</th><th>المخزون</th><th>التكلفة</th></tr></thead><tbody>
+      ${(lowStock.items || []).map((item) => `<tr><td>${esc(item.name || '—')}</td><td>${item.stock == null ? '—' : esc(String(item.stock))}</td><td>${item.costPrice == null ? 'غير مسجلة' : money(item.costPrice)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا نواقص عند الحد الحالي</td></tr>'}
+      </tbody></table></div>
+      <div class="small muted" style="margin-top:6px">الإجمالي: ${esc(String(lowStock.total ?? (lowStock.items || []).length))} · لا تُطبق أي تغييرات أسعار تلقائيًا</div>` : '<div class="empty">تعذر تحميل تنبيهات المخزون</div>'}
+      </div>
+      <div class="card"><h3>المالية والتكلفة</h3>
+      ${profit ? `<div class="list-item"><span>طلبات الفترة</span><strong>${esc(String(profit.totals?.orders ?? profit.orders ?? '—'))}</strong></div>
+      <div class="list-item"><span>إيراد الفترة (فعلي من المتجر)</span><strong>${money(profit.totals?.revenue ?? profit.revenue ?? 0)}</strong></div>
+      <div class="list-item"><span>صافي الربح</span><strong>${profit.profit == null ? 'غير قابل للحساب' : money(profit.profit)}</strong></div>
+      <div class="note" style="margin-top:8px">${esc(profit.limitation || '')}</div>` : '<div class="empty">تعذر تحميل ملخص المالية</div>'}
+      ${costCoverage ? `<div class="small muted" style="margin-top:8px">تغطية التكلفة: ${esc(String(costCoverage.withCost ?? 0))} من ${esc(String(costCoverage.sampled ?? 0))} منتج بعينة الفحص. ${esc(costCoverage.limitation || '')}</div>` : ''}
+      </div>
+    </div>`;
   $('#report-days').value = String(days);
   $('#report-days').onchange = (event) => { S.reportDays = Number(event.target.value); renderReports(); };
   $('#download-report').onclick = async () => {
@@ -4817,14 +4897,37 @@ async function renderAiReplies() {
 
 const DRAFT_STATUS_LABEL = { draft: 'مسودة', confirmed: 'بانتظار الاعتماد', approved: 'معتمدة', canceled: 'ملغاة' };
 
+const PAYMENT_STATE_LABEL = {
+  awaiting_payment: 'بانتظار الدفع (جيب)', paid: 'مدفوعة', failed: 'فشل الدفع', cod_pending: 'دفع عند الاستلام'
+};
+
+const JEEB_REVIEW_REASON_LABEL = {
+  amount_not_extractable: 'تعذر استخراج المبلغ من الإشعار',
+  no_matching_awaiting_payment: 'لا توجد مسودة بانتظار الدفع بهذا المبلغ',
+  ambiguous_amount_match: 'أكثر من مسودة مطابقة للمبلغ'
+};
+
 async function renderOrderDrafts() {
   S.orderDraftStatus = S.orderDraftStatus || '';
   const query = `limit=100${S.orderDraftStatus ? `&status=${encodeURIComponent(S.orderDraftStatus)}` : ''}`;
   const data = await api(`/api/order-drafts?${query}`);
   const items = Array.isArray(data.items) ? data.items : [];
+  // Phase 6: Jeeb payment review queue (read-only listing; resolution below
+  // uses the existing guarded payment endpoints — no auto state change).
+  let reviewItems = [];
+  try {
+    const review = await api('/api/order-drafts/payment-review?limit=100');
+    reviewItems = Array.isArray(review.items) ? review.items : [];
+  } catch { reviewItems = []; }
+  const payBtn = (item) => {
+    if (item.status === 'approved') return `<button class="btn sm" data-pay-awaiting="${item.id}">بانتظار دفع جيب</button>`;
+    if (item.status === 'awaiting_payment') return `<button class="btn sm primary" data-pay-paid="${item.id}">تأكيد الدفع</button><button class="btn sm" data-pay-failed="${item.id}">فشل الدفع</button>`;
+    if (item.status === 'failed') return `<button class="btn sm" data-pay-awaiting="${item.id}">إعادة المحاولة</button>`;
+    return '';
+  };
   $('#content').innerHTML = `<div class="card"><div class="toolbar"><h3>مسودات الطلبات من المحادثة</h3>
-    <select id="draft-filter">${[['', 'كل الحالات'], ['draft', 'مسودة'], ['confirmed', 'بانتظار الاعتماد'], ['approved', 'معتمدة'], ['canceled', 'ملغاة']].map(([value, label]) => `<option value="${value}" ${S.orderDraftStatus === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
-    <div class="note">الإجماليات محسوبة برمجيًا من أسعار المتجر وقت الإنشاء. لا تُعتمد أي مسودة قبل تأكيد العميل ومراجعة الموظف، والدفع عند الاستلام فقط.</div>
+    <select id="draft-filter">${[['', 'كل الحالات'], ['draft', 'مسودة'], ['confirmed', 'بانتظار الاعتماد'], ['approved', 'معتمدة'], ['awaiting_payment', 'بانتظار دفع جيب'], ['paid', 'مدفوعة'], ['failed', 'فشل الدفع'], ['canceled', 'ملغاة']].map(([value, label]) => `<option value="${value}" ${S.orderDraftStatus === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+    <div class="note">الإجماليات محسوبة برمجيًا من أسعار المتجر وقت الإنشاء. لا تُعتمد أي مسودة قبل تأكيد العميل ومراجعة الموظف. الدفع عند الاستلام افتراضيًا، أو عبر محفظة جيب بعد اعتماد الموظف — وتأكيد الدفع يدوي هنا أو تلقائيًا بمطابقة إشعار جيب الفريدة (dry-run افتراضيًا).</div>
     <div class="table-wrap"><table><thead><tr><th>#</th><th>العميل</th><th>الهاتف</th><th>المدينة</th><th>القطع</th><th>الإجمالي</th><th>الدفع</th><th>الحالة</th><th>التاريخ</th><th></th></tr></thead><tbody>
     ${items.map((item) => `<tr>
       <td>${item.id}</td>
@@ -4834,12 +4937,37 @@ async function renderOrderDrafts() {
       <td title="${esc((item.items || []).map((line) => `${line.name} × ${line.quantity}`).join(' | '))}">${(item.items || []).length}</td>
       <td>${money(item.total)} ${esc(item.currency || '')}</td>
       <td>${item.paymentMethod === 'cod' ? 'عند الاستلام' : esc(item.paymentMethod || '—')}</td>
-      <td><span class="badge">${esc(DRAFT_STATUS_LABEL[item.status] || item.status)}</span>${item.checkoutLink ? ` <a href="${esc(safeHttpUrl(item.checkoutLink) || '#')}" target="_blank" rel="noopener noreferrer">سلة المتصفح</a>` : ''}</td>
+      <td><span class="badge">${esc(DRAFT_STATUS_LABEL[item.status] || PAYMENT_STATE_LABEL[item.status] || item.status)}</span>${item.checkoutLink ? ` <a href="${esc(safeHttpUrl(item.checkoutLink) || '#')}" target="_blank" rel="noopener noreferrer">سلة المتصفح</a>` : ''}</td>
       <td>${fmt(item.createdAt)}</td>
-      <td class="actions">${item.status === 'approved' || item.status === 'canceled' ? '' : `<button class="btn sm primary" data-approve-draft="${item.id}">اعتماد</button><button class="btn sm" data-cancel-draft="${item.id}">إلغاء</button>`}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">لا مسودات مطابقة</td></tr>'}
+      <td class="actions">${payBtn(item)}${item.status === 'approved' || item.status === 'canceled' || item.status === 'paid' || item.status === 'awaiting_payment' ? '' : `<button class="btn sm primary" data-approve-draft="${item.id}">اعتماد</button>`}${item.status === 'paid' ? '' : `<button class="btn sm" data-cancel-draft="${item.id}">إلغاء</button>`}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">لا مسودات مطابقة</td></tr>'}
+    </tbody></table></div></div>
+    <div class="card" style="margin-top:16px"><h3>مراجعة دفع جيب</h3>
+    <div class="note">إشعارات جيب التي لم تُطابَق تلقائيًا (مبلغ غامض أو بلا مسودة مطابقة) تظهر هنا للمراجعة اليدوية. الحلّ يكون بتأكيد الدفع على المسودة المعنية من الجدول أعلاه — لا يتغير أي طلب تلقائيًا من هذه القائمة.</div>
+    <div class="table-wrap"><table><thead><tr><th>الوقت</th><th>السبب</th><th>المبلغ</th><th>آخر الهاتف</th><th>المسودة المرشحة</th><th>حالة المرشحة</th></tr></thead><tbody>
+    ${reviewItems.map((row) => `<tr>
+      <td>${fmt(row.createdAt)}</td>
+      <td>${esc(JEEB_REVIEW_REASON_LABEL[row.reason] || row.reason)}</td>
+      <td>${row.amount == null ? '—' : money(row.amount)}</td>
+      <td dir="ltr">${esc(row.phoneLast9 || '—')}</td>
+      <td>${row.draft ? `#${esc(String(row.draft.id))} · ${esc(row.draft.customerName || '—')} · ${money(row.draft.total)}` : ((row.candidateDraftIds || []).length ? (row.candidateDraftIds || []).map((id) => `#${esc(String(id))}`).join('، ') : '—')}</td>
+      <td>${row.draft ? esc(PAYMENT_STATE_LABEL[row.draft.status] || DRAFT_STATUS_LABEL[row.draft.status] || row.draft.status) : '—'}</td>
+    </tr>`).join('') || '<tr><td colspan="6" class="empty">لا عناصر تحتاج مراجعة</td></tr>'}
     </tbody></table></div></div>`;
 
   $('#draft-filter').onchange = (event) => { S.orderDraftStatus = event.target.value; renderOrderDrafts(); };
+  const payAction = (selector, path, label) => $$(selector).forEach((btn) => {
+    btn.onclick = async () => {
+      if (!confirm(`${label}؟ سيُسجَّل هذا الإجراء في سجل تدقيق المسودة.`)) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/order-drafts/${btn.dataset[path]}/${path === 'payAwaiting' ? 'payment/awaiting' : path === 'payPaid' ? 'payment/paid' : 'payment/failed'}`, { method: 'POST', body: { source: 'dashboard' } });
+        toast('تم تحديث حالة الدفع', 'ok'); renderOrderDrafts();
+      } catch (error) { toast(error.message, 'error'); btn.disabled = false; }
+    };
+  });
+  payAction('[data-pay-awaiting]', 'payAwaiting', 'نقل المسودة إلى بانتظار دفع جيب');
+  payAction('[data-pay-paid]', 'payPaid', 'تأكيد استلام الدفع');
+  payAction('[data-pay-failed]', 'payFailed', 'تسجيل فشل الدفع');
   $$('[data-approve-draft]').forEach((btn) => {
     btn.onclick = async () => {
       if (!confirm('اعتماد هذه المسودة؟ سيتم تحويلها إلى طلب في المتجر.')) return;
