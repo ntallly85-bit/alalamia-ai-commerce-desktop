@@ -51,6 +51,10 @@ function validateParams(spec, params) {
     } else if (rule.type === 'object') {
       if (typeof raw !== 'object' || Array.isArray(raw)) throw badRequest(`الحقل ${name} يجب أن يكون كائنًا`);
       output[name] = raw;
+    } else if (rule.type === 'array') {
+      if (!Array.isArray(raw) || raw.length === 0) throw badRequest(`الحقل ${name} يجب أن يكون مصفوفة غير فارغة`);
+      if (raw.length > (rule.maxItems || 50)) throw badRequest(`الحقل ${name} أطول من المسموح`);
+      output[name] = raw;
     } else if (rule.type === 'package') {
       const value = String(raw).trim();
       if (!/^[a-zA-Z][a-zA-Z0-9._]{2,100}$/.test(value)) throw badRequest('اسم حزمة التطبيق غير صالح');
@@ -957,12 +961,83 @@ const CAPABILITIES = [
       ]);
       return { generatedAt: new Date().toISOString(), periodDays: params.days, sales, orders: { total: orders.total, items: orders.orders }, lowStock: { total: lowStock.total, items: lowStock.items, threshold: lowStock.threshold }, readOnly: true };
     }
+  },
+  {
+    // Phase 3 Task 4 (draft tier): creates a local order DRAFT only. It never
+    // confirms, approves, or sends anything; the existing human approval flow
+    // (order-drafts approve) and customer confirmation stay mandatory.
+    id: 'orders.create_draft',
+    scope: 'desktop',
+    name: 'إنشاء مسودة طلب (دون اعتماد)',
+    description: 'ينشئ مسودة طلب محلية بحالة draft فقط عبر خدمة مسودات الطلبات القائمة. لا يؤكد ولا يعتمد ولا يرسل للعميل؛ الاعتماد البشري والتأكيد منفصلان دائمًا.',
+    risk: 'medium',
+    approval: true,
+    inputs: {
+      customerName: { type: 'string', required: true, max: 120 },
+      phone: { type: 'string', required: true, max: 30 },
+      city: { type: 'string', required: true, max: 80 },
+      district: { type: 'string', max: 80 },
+      address: { type: 'string', max: 300 },
+      paymentMethod: { type: 'enum', values: ['cod', 'jeeb', 'transfer', 'card'], default: 'cod' },
+      items: { type: 'array', required: true }
+    },
+    plan: ['التحقق من الحقول والمنتجات عبر خدمة المسودات', 'إنشاء المسودة بحالة draft', 'إرجاع الملخص دون تأكيد أو اعتماد'],
+    verify: (result) => Boolean(result && result.draft && result.draft.status === 'draft'),
+    async execute({ params, services }) {
+      if (!services.orderDrafts?.startOrUpdate) throw badRequest('خدمة مسودات الطلبات غير متاحة');
+      const created = await services.orderDrafts.startOrUpdate({
+        customerName: params.customerName,
+        phone: params.phone,
+        city: params.city,
+        district: params.district,
+        address: params.address,
+        paymentMethod: params.paymentMethod,
+        items: params.items
+      });
+      return { draft: created.draft, created: created.created, duplicate: created.duplicate, summary: created.summary, sendAttempted: false, approved: false };
+    }
+  },
+  {
+    // Phase 3 Task 4 (draft tier): builds audience + preflight and creates a
+    // dry-run marketing task awaiting human approval. Reuses the exact path of
+    // marketing.campaign.prepare without ever sending or scheduling live.
+    id: 'campaigns.create_draft',
+    scope: 'desktop',
+    name: 'إنشاء مسودة حملة (Dry Run)',
+    description: 'يبني الجمهور وPreflight وينشئ مهمة Dry Run بانتظار الموافقة البشرية. لا يرسل ولا يجدول إرسالًا حيًا.',
+    risk: 'medium',
+    approval: true,
+    inputs: {
+      audienceMode: { type: 'enum', values: ['all', 'customers', 'guests', 'product_buyers', 'inactive', 'repeat', 'cart_abandoners', 'high_value'], default: 'all' },
+      productId: { type: 'integer', min: 1, max: 1000000000 },
+      minSpend: { type: 'number', min: 0, max: 1000000000 },
+      channel: { type: 'enum', values: ['sms', 'whatsapp', 'firebase'], default: 'sms' },
+      title: { type: 'string', max: 120 },
+      body: { type: 'string', required: true, max: 2000 },
+      templateKey: { type: 'string', max: 80 }
+    },
+    plan: ['بناء الجمهور', 'تشغيل Preflight', 'إنشاء مهمة Dry Run بانتظار الموافقة دون إرسال'],
+    verify: (result) => Boolean(result && result.taskId && result.sendAttempted === false),
+    async execute({ params, services }) {
+      if (!services.audience || !services.marketingPreflight || !services.marketingTasks) throw badRequest('خدمات التسويق غير متاحة');
+      const template = params.templateKey ? services.templates?.getByKey(params.templateKey) : null;
+      const body = template?.body || params.body;
+      const channel = template?.channel || params.channel;
+      const audienceData = await services.audience.build({ mode: params.audienceMode, productId: params.productId, minSpend: params.minSpend, limit: 5000 });
+      if (audienceData.summary.matchingTotal > audienceData.summary.pageCount) {
+        throw badRequest(`الجمهور المطابق ${audienceData.summary.matchingTotal} أكبر من حد التجهيز ${audienceData.summary.pageCount}؛ ضيّق الفلاتر أولًا`);
+      }
+      const preflightData = await services.marketingPreflight.build({ audience: audienceData, channel, message: { title: params.title || '', body } });
+      if (preflightData.readiness?.ready !== true) throw badRequest(`Preflight غير جاهز: ${preflightData.readiness.blockers.join('، ')}`);
+      const task = await services.marketingTasks.create({ preflightId: preflightData.id, serviceType: 'campaign', mode: 'dry_run' });
+      return { taskId: task.id, taskStatus: task.status, preflightId: preflightData.id, audienceTotal: audienceData.summary.matchingTotal, sendAttempted: false, approved: false };
+    }
   }
 ];
 
-function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh, scheduler }) {
+function createCapabilitiesService({ db, key, logs, events, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh, scheduler, orderDrafts }) {
   const byId = new Map(CAPABILITIES.map((item) => [item.id, item]));
-  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh, scheduler };
+  const services = { db, store, messaging, channels, purchaseSegments, fcmCampaigns, audience, reminders, eventCalendar, templates, marketingPreflight, marketingTasks, ssh, scheduler, orderDrafts };
 
   function list() {
     return CAPABILITIES.map((item) => ({

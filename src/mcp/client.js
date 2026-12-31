@@ -11,8 +11,8 @@ const CLIENT_INFO = Object.freeze({ name: 'alalamia-backend', version: '0.1.0' }
  * No port is opened and no second copy of the services is created: both sides use
  * the capability registry passed in by the backend.
  */
-async function createInMemoryMcpClient({ capabilities, logs, config, timeoutMs, exposed, clientInfo, execute, rateLimit } = {}) {
-  const bundle = createMcpServer({ capabilities, logs, config, timeoutMs, exposed, execute, rateLimit });
+async function createInMemoryMcpClient({ capabilities, logs, config, timeoutMs, exposed, clientInfo, execute, rateLimit, gateway, clients, clientTokens } = {}) {
+  const bundle = createMcpServer({ capabilities, logs, config, timeoutMs, exposed, execute, rateLimit, gateway, clients, clientTokens });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client(clientInfo || CLIENT_INFO, { capabilities: {} });
 

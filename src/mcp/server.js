@@ -10,6 +10,7 @@ const {
   GetPromptRequestSchema
 } = require('@modelcontextprotocol/sdk/types.js');
 const { buildToolRegistry } = require('./tool-map');
+const { createMcpGateway } = require('./gateway');
 
 const SERVER_INFO = Object.freeze({ name: 'alalamia-ops', version: '0.1.0' });
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -134,21 +135,34 @@ function normalizeExecution(value) {
 }
 
 /**
- * Creates the MCP server that exposes a curated, read-only slice of the existing
- * capability registry. The backend injects `execute` so every call goes through
+ * Creates the MCP server that exposes a curated slice of the existing capability
+ * registry (read-only tier by default, plus the approval-gated draft tier).
+ * The backend injects `execute` so every call goes through
  * commandCenter.submitCapability (audit + approvals); the standalone STDIO server
  * falls back to capabilities.dispatch for read-only use.
+ *
+ * Phase 3 Task 2 (gateway): every call is authorized per client (read vs draft
+ * scopes) and audited. Draft-tier tools additionally require the existing
+ * human-approval path — this server never approves anything itself, and when
+ * no approving `execute` path is wired it refuses draft calls outright.
  */
-function createMcpServer({ capabilities, logs, config = {}, exposed, timeoutMs, execute, rateLimit } = {}) {
+function createMcpServer({ capabilities, logs, config = {}, exposed, timeoutMs, execute, rateLimit, gateway, clients, clientTokens } = {}) {
   const registry = buildToolRegistry({ capabilities, exposed });
   const toolTimeout = Number(timeoutMs ?? config?.mcp?.timeoutMs ?? process.env.ALALAMIA_MCP_TOOL_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS);
   const rateLimiter = createRateLimiter({
     windowMs: rateLimit?.windowMs ?? config?.mcp?.rateLimit?.windowMs ?? process.env.ALALAMIA_MCP_RATE_WINDOW_MS,
     maxCalls: rateLimit?.maxCalls ?? config?.mcp?.rateLimit?.maxCalls ?? process.env.ALALAMIA_MCP_RATE_MAX_CALLS
   });
+  const mcpGateway = gateway || createMcpGateway({
+    clients: clients || config?.mcp?.clients,
+    tokens: clientTokens || config?.mcp?.clientTokens,
+    logs,
+    audit: (entry) => logs?.info?.('mcp-audit', 'قرار بوابة MCP', entry)
+  });
   const run = typeof execute === 'function'
     ? execute
     : ({ capability, params, employeeId }) => capabilities.dispatch({ capability, params, employeeId });
+  const hasApprovingExecute = typeof execute === 'function';
 
   const server = new Server(SERVER_INFO, { capabilities: { tools: {}, resources: {}, prompts: {} } });
 
@@ -164,10 +178,26 @@ function createMcpServer({ capabilities, logs, config = {}, exposed, timeoutMs, 
       logs?.warn?.('mcp', 'رفض استدعاء أداة غير مسجلة', { tool: String(name || '') });
       return errorResult('UNKNOWN_TOOL', `الأداة غير مسجلة: ${String(name || '')}`);
     }
-    // The registry already refuses approval-gated capabilities; re-check so a future
-    // registry change can never turn an approval into an implicit execution.
-    if (entry.capability.approval === true) {
-      return errorResult('APPROVAL_REQUIRED', 'هذه العملية تتطلب موافقة إدارية ولا تُنفذ عبر MCP', { capability: entry.capability.id });
+    const isDraftTier = entry.capability.approval === true;
+    const tier = isDraftTier ? 'draft' : 'read';
+    // Phase 3 Task 2: per-client authorization + audit for every call.
+    const meta = request?.params?._meta || {};
+    const clientId = String(meta.clientId || 'alalamia-backend');
+    const auth = mcpGateway.authenticate({ clientId, token: meta.clientToken });
+    if (!auth.ok) {
+      return errorResult('UNAUTHORIZED', 'بيانات اعتماد عميل MCP غير صالحة', { capability: entry.capability.id });
+    }
+    const decision = mcpGateway.authorize({ client: auth.client, tool: name, tier });
+    if (!decision.allowed) {
+      return errorResult(decision.code, `صلاحية العميل لا تسمح بهذه الطبقة (${tier})`, {
+        capability: entry.capability.id,
+        reason: decision.reason
+      });
+    }
+    // Draft tier: listing is not execution. Without the backend approving
+    // execute path (commandCenter), refuse instead of dispatching directly.
+    if (isDraftTier && !hasApprovingExecute) {
+      return errorResult('APPROVAL_REQUIRED', 'أدوات المسودات تتطلب مسار موافقة بشرية مستقلًا ولا تُنفذ دون بوابة اعتماد', { capability: entry.capability.id });
     }
     if (!rateLimiter.tryAcquire(entry.capability.id)) {
       logs?.warn?.('mcp', 'تجاوز حد استدعاء أداة MCP', { tool: name, capability: entry.capability.id });
@@ -267,6 +297,7 @@ function createMcpServer({ capabilities, logs, config = {}, exposed, timeoutMs, 
     server,
     registry,
     rateLimiter,
+    gateway: mcpGateway,
     resources: RESOURCE_DEFINITIONS.map(({ uri, name, mimeType, description }) => ({ uri, name, mimeType, description })),
     prompts: PROMPT_DEFINITIONS.map(({ name, description, arguments: args }) => ({ name, description, arguments: args })),
     toolNames: [...registry.keys()],
