@@ -163,3 +163,15 @@ test('من التطبيق: جهاز قديم يُمنع من الإرسال ال
   assert.equal(deviceView.capabilities.whatsappSend.supported, false);
   assert.equal(deviceView.appVersion, '1.2.0');
 });
+
+test('/health يعلن علامة فحص إصدار التطبيق ليكشف الخادم القديم', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'health-gate-'));
+  process.env.ALALAMIA_HOST = '127.0.0.1';
+  process.env.ALALAMIA_ADMIN_PASSWORD = 'HealthGate1!';
+  const app = await start({ dataDir: dir, port: 0, backgroundEnabled: false });
+  t.after(() => { app.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const payload = await (await fetch(`http://127.0.0.1:${app.address.port}/health`)).json();
+  const health = payload.data || payload;
+  assert.ok(Array.isArray(health.features), 'features مطلوبة لكشف النسخة');
+  assert.ok(health.features.includes('app-version-gate'), 'علامة فحص الإصدار موجودة');
+});

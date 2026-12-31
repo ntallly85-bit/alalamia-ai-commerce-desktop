@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseArgs } = require('../scripts/quick-send-test');
+const { parseArgs, diagnoseVerdict } = require('../scripts/quick-send-test');
 
 test('سكربت اختبار الإرسال السريع يتحقق من المدخلات', () => {
   assert.throws(() => parseArgs([]), /--phone أو --name/);
@@ -33,4 +33,19 @@ test('سكربت اختبار الإرسال السريع يتحقق من الم
   assert.equal(diagnose.diagnose, true, 'الفحص لا يحتاج مستلمًا');
   // لا يوجد خيار لتفعيل Firebase live من السكربت: التفعيل قرار بشري من اللوحة.
   assert.throws(() => parseArgs(['--channel=firebase', '--name=x', '--enable-fcm-live']), /خيار غير معروف/);
+});
+
+test('حكم التشخيص لا يدّعي التوافق عند تعذّر فحص الأجهزة', () => {
+  // خادم قديم بلا فحص إصدار
+  assert.match(diagnoseVerdict({ serverFeatures: [], serverHasVersionGate: false, whatsappDeviceChannel: true, fcmSettingsRoute: true }), /الخادم المشغّل قديم/);
+  // تعذّر قراءة الأجهزة
+  assert.match(diagnoseVerdict({ serverFeatures: ['app-version-gate'], serverHasVersionGate: true, whatsappDeviceChannel: true, fcmSettingsRoute: true, devicesError: 'المسار غير موجود' }), /تعذّر فحص الأجهزة/);
+  // جهاز قديم
+  assert.match(diagnoseVerdict({ serverFeatures: ['app-version-gate'], serverHasVersionGate: true, whatsappDeviceChannel: true, fcmSettingsRoute: true, devices: [{ id: 8 }], outdatedDevices: [{ id: 8, whatsappSend: { supported: false, minAppVersion: '1.3.0' } }] }), /#8/);
+  // لا جهاز مسجّل
+  assert.match(diagnoseVerdict({ serverFeatures: ['app-version-gate'], serverHasVersionGate: true, whatsappDeviceChannel: true, fcmSettingsRoute: true, devices: [] }), /لا يوجد جهاز/);
+  // إصدار غير مُبلَّغ
+  assert.match(diagnoseVerdict({ serverFeatures: ['app-version-gate'], serverHasVersionGate: true, whatsappDeviceChannel: true, fcmSettingsRoute: true, devices: [{ id: 8, whatsappSend: { supported: 'unknown' } }], outdatedDevices: [] }), /غير مُبلَّغ/);
+  // كل شيء سليم
+  assert.match(diagnoseVerdict({ serverFeatures: ['app-version-gate'], serverHasVersionGate: true, whatsappDeviceChannel: true, fcmSettingsRoute: true, devices: [{ id: 8, whatsappSend: { supported: true } }], outdatedDevices: [] }), /محدّثة والأجهزة متوافقة/);
 });

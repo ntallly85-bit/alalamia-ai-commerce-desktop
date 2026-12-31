@@ -56,6 +56,8 @@ function createApiServer({ config, db, services, logs, events }) {
       status: 'ok',
       app: 'Alalamia AI Commerce System',
       version: APP_VERSION,
+      // علامات الميزات تسمح للسكربت بمعرفة هل الخادم المشغّل يشمل الإصلاحات الحديثة.
+      features: ['app-version-gate', 'quick-send-lifecycle'],
       time: new Date().toISOString(),
       bridgeConfigured
     };

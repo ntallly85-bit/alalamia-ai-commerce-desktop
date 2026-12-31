@@ -83,6 +83,27 @@ async function request(base, route, { method = 'GET', token = '', body } = {}) {
   return payload.data ?? payload;
 }
 
+// حكم التشخيص: لا ندّعي التوافق إن تعذّر فحص الأجهزة أو كان الخادم قديمًا.
+function diagnoseVerdict(report = {}) {
+  const minVersion = report.outdatedDevices?.[0]?.whatsappSend?.minAppVersion || '1.3.0';
+  if (report.outdatedDevices?.length) {
+    return `تطبيق الهاتف أقدم من ${minVersion} على الأجهزة: ${report.outdatedDevices.map((device) => `#${device.id}`).join(', ')} — ثبّت APK ${minVersion} أو أحدث`;
+  }
+  if (report.devicesError) {
+    return `تعذّر فحص الأجهزة (${report.devicesError}); تحقق من صلاحية اللوحة ومسار /api/android/devices`;
+  }
+  if (report.serverFeatures && !report.serverHasVersionGate) {
+    return 'الخادم المشغّل قديم: لا يوجد فحص توافق إصدار التطبيق — أوقف كل نسخ الخادم ثم شغّلها من جديد بعد git pull';
+  }
+  if (!report.whatsappDeviceChannel || !report.fcmSettingsRoute) {
+    return 'النسخة المشغّلة قديمة — أغلق التطبيق بالكامل وأعد تشغيله بعد git pull';
+  }
+  const unknown = (report.devices || []).filter((device) => device.whatsappSend && device.whatsappSend.supported === 'unknown');
+  if (report.devices && !report.devices.length) return 'لا يوجد جهاز أندرويد مسجّل؛ اربط الهاتف أولًا';
+  if (unknown.length) return `إصدار التطبيق غير مُبلَّغ على الأجهزة: ${unknown.map((device) => `#${device.id}`).join(', ')} — افتح التطبيق ليرسل إصداره`;
+  return 'النسخة المشغّلة محدّثة والأجهزة متوافقة';
+}
+
 async function run(argv, { log = console.log, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   const options = parseArgs(argv);
   if (options.help) { usage(); return { help: true }; }
@@ -165,8 +186,14 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
   }
 
   if (options.diagnose) {
-    // فحص النسخة المشغّلة: هل تعرف القناة الجديدة ومسار إعدادات FCM؟
+    // فحص النسخة المشغّلة والتوافق قبل أي إرسال حقيقي.
     const report = {};
+    try {
+      const health = await request(base, '/health', { token: null });
+      report.serverVersion = health.version || null;
+      report.serverFeatures = health.features || [];
+      report.serverHasVersionGate = (health.features || []).includes('app-version-gate');
+    } catch (error) { report.healthError = error.message; }
     try {
       const channels = await request(base, '/api/marketing/channels', { token });
       const codes = (channels.items || []).map((item) => item.code);
@@ -180,23 +207,17 @@ async function run(argv, { log = console.log, sleep = (ms) => new Promise((resol
       report.fcmSettingsRoute = true;
     } catch (error) { report.fcmSettingsRoute = false; report.fcmSettingsError = error.message; }
     try {
-      // توافق إصدار تطبيق الأندرويد مع قدرة device.send_whatsapp.
-      const devices = await request(base, '/api/devices', { token });
+      const devices = await request(base, '/api/android/devices', { token });
       report.devices = (devices.items || []).map((device) => ({
         id: device.id,
         name: device.deviceName,
+        status: device.status,
         appVersion: device.appVersion,
         whatsappSend: device.capabilities?.whatsappSend || null
       }));
       report.outdatedDevices = report.devices.filter((device) => device.whatsappSend && device.whatsappSend.supported === false);
     } catch (error) { report.devicesError = error.message; }
-    if (report.outdatedDevices?.length) {
-      report.verdict = `تطبيق الهاتف أقدم من ${report.outdatedDevices[0].whatsappSend.minAppVersion} على الأجهزة: ${report.outdatedDevices.map((device) => `#${device.id}`).join(', ')} — ثبّت APK 1.3.0 أو أحدث`;
-    } else if (!report.whatsappDeviceChannel || !report.fcmSettingsRoute) {
-      report.verdict = 'النسخة المشغّلة قديمة — أغلق التطبيق بالكامل وأعد تشغيله بعد git pull';
-    } else {
-      report.verdict = 'النسخة المشغّلة محدّثة والأجهزة متوافقة';
-    }
+    report.verdict = diagnoseVerdict(report);
     log(JSON.stringify(report, null, 2));
     return report;
   }
@@ -264,4 +285,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run, parseArgs };
+module.exports = { run, parseArgs, diagnoseVerdict };
