@@ -8,7 +8,7 @@ Status: **review only — production untouched (read-only SSH)**. Branch:
 
 - The saved patch `./patches/prod-changes-2026-12-31.patch` did **not** exist in
   the repo or locally. It was generated read-only from production vs `develop`
-  and stored here (350 lines, `bridge/ai-agent-bridge.php` only).
+  and stored here (312 lines, `bridge/ai-agent-bridge.php` only; regenerated after the `payment.receipt_status` removal below).
 - Production server is a **Laravel store repo** (`master@73ae8d3`), *not* the
   desktop repo. Its dirty tree (37 modified + untracked modules) cannot be
   reconciled file-by-file into the desktop `develop` — those paths don't exist
@@ -26,11 +26,11 @@ Status: **review only — production untouched (read-only SSH)**. Branch:
 
 | file | change type | already-in-develop? | risk | decision |
 |---|---|---|---|---|
-| `bridge/ai-agent-bridge.php` v1.0.4→v1.0.9 (275 added / 9 removed, 7 hunks) | feature + security-relevant writes | no | High | needs-approval (adopted onto review branch only; merge to `develop` awaits owner approval) |
-| `ai-agent-bridge.php.backup-20261216T200943Z` (v1.0.x, Dec 16) | backup in web root | n/a | High — web-readable PHP source in `public_html` | needs-approval (remediation plan below; execution not done) |
-| `ai-agent-bridge.php.backup-20261216T201934Z` / `…201941Z` (identical pair) | backup in web root | n/a | High | needs-approval |
-| `ai-agent-bridge.php.backup-before-products-sales-20261216T180354Z` | backup in web root | n/a | High | needs-approval |
-| `ai-agent-bridge.php.bak-1798634248504` (v1.0.4 = develop) | backup in web root | yes (= develop) | High (exposure), Low (content) | needs-approval |
+| `bridge/ai-agent-bridge.php` v1.0.4→v1.0.9 minus `payment.receipt_status` (see finding #7) | feature + security-relevant writes | no | Medium (High item removed) | **adopt** (owner-approved 2026-12-31; PR to `develop` opened and held for owner review/merge) |
+| `ai-agent-bridge.php.backup-20261216T200943Z` (v1.0.x, Dec 16) | backup in web root | n/a | High — web-readable PHP source in `public_html` | accepted-risk (see Accepted Risk below; production untouched) |
+| `ai-agent-bridge.php.backup-20261216T201934Z` / `…201941Z` (identical pair) | backup in web root | n/a | High | accepted-risk |
+| `ai-agent-bridge.php.backup-before-products-sales-20261216T180354Z` | backup in web root | n/a | High | accepted-risk |
+| `ai-agent-bridge.php.bak-1798634248504` (v1.0.4 = develop) | backup in web root | yes (= develop) | High (exposure), Low (content) | accepted-risk |
 | `ai-agent-bridge.php.backup-20261230T191202Z` (v1.0.8) | backup in web root | no | High | needs-approval |
 | Production Laravel tree: 37 modified files on `master@73ae8d3` (ManualPayment ×9, NotificationCenter ×7, Payment trait, database/notification config, views/CSS/lang, `error_log`, `modules_statuses.json`, …) + untracked `Modules/Marketing/`, `ManualOrderService.php`, notification services, one migration `2026_12_17_000007…` | unauthorized drift in a different repo | n/a (paths absent from desktop repo) | High | defer — needs its own store-side reconciliation; **never** feed into desktop `develop` |
 
@@ -39,12 +39,16 @@ Status: **review only — production untouched (read-only SSH)**. Branch:
 1. Version strings 1.0.4 → 1.0.9; `alamia_limit` bound raises (above).
 2. New dispatch actions (all behind the existing HMAC gate): `orders.cancel`
    (releases stock), `orders.confirm_cod`, `products.related`,
-   `cart.add_bundle`, `payment.receipt_status`, `marketing.status`,
+   `cart.add_bundle`, `marketing.status`,
    `marketing.list`, `meta.leads.list`, `meta.leads.mark`; matching test-mode
    fixtures added.
-3. `alamia_payment_receipt_status()` (~L832): sets order `payment_status`
+3. `payment.receipt_status` — **removed from this branch (decision: defer)**.
+   The production v1.0.9 handler (~L832) set order `payment_status`
    (`verified→paid`, `rejected→unpaid`, else `pending`) and
-   `payment_method = gateway` (default `bank`) from caller-supplied payload.
+   `payment_method` from the caller payload. It was stripped from the dispatch,
+   capabilities list, handler, and test fixture before the PR. Future
+   prerequisites (Phase 3 re-review): independent permission (dedicated
+   `key_id`/scope), full audit log (who/when/old→new), human-approval path.
 4. New separate marketing MySQL DB layer (`alamia_marketing_db()`, ~L882):
    config file must resolve **outside** `DOCUMENT_ROOT` (enforced), PDO with
    `ERRMODE_EXCEPTION` + native prepares. `marketing.list` does
@@ -64,39 +68,35 @@ Status: **review only — production untouched (read-only SSH)**. Branch:
 | 4 | AES-256-GCM | N/A — verified absent | No `openssl_*`/sodium AES-GCM in the bridge. The only encryption is Laravel's `app('encrypter')->encrypt(..., false)` for the guest session cookie (L1522), which delegates IV/tag handling to Laravel's encrypter (random IV per call). No hand-rolled IV reuse possible. | None here; if raw AES-GCM is ever added, enforce 12-byte random IV + tag verify + 32-byte key per spec. |
 | 5 | `alamia_audience_normalize()` (L359) | Low | Bounds enforced: `limit` clamped 1..5000 (L364), `pageSize` 1..5000 (L366), slicing only when no upstream pagination (L375). Recipients pass through with caller fields (phone/email etc. come from the authenticated desktop caller's own query — the bridge adds only `provenance` metadata, L385-395). Memory: upstream result is already materialized before normalize; no new unbounded load introduced. | None blocking. Optional: strip unexpected recipient keys if a strict allow-list is desired later. |
 | 6 | Exception mapping | OK w/ note | Global handler (L39) and dispatch catch (L327-338) return generic Arabic errors; details go to `error_log` only. Note: `HttpException` (L330), `InvalidArgumentException` (L332) and `RuntimeException` (L334) echo `$e->getMessage()` to the client — these are bridge-thrown validation/upstream messages (e.g. audience rules), not stack traces. | Optional hardening: map `RuntimeException` to a fixed message and log details server-side. |
-| 7 | **NEW: `payment.receipt_status` (L832-862)** | **High** | Any holder of the bridge HMAC secret can mark **any** order `paid`/`unpaid` and overwrite `payment_method` by order id, with no amount/receipt verification and no audit trail. This is a financial-state write reachable from the desktop client. | Needs explicit owner decision before `develop`: confirm this is intended, restrict to a dedicated `key_id`/permission, add audit logging (who/when/old→new), and never expose to lower-trust clients. |
+| 7 | **`payment.receipt_status` (prod L832-862) — REMOVED, decision: defer** | **High (mitigated by removal)** | Any holder of the bridge HMAC secret could mark **any** order `paid`/`unpaid` and overwrite `payment_method` by order id, with no amount/receipt verification and no audit trail. **Action taken:** handler, dispatch case, capabilities entry, and test fixture all removed from this branch; not in the PR. | Revisit in **Phase 3** only with: (1) independent permission (dedicated `key_id`/scope, never the general bridge secret), (2) full audit log (actor, timestamp, old→new values, receipt reference), (3) human-approval path before any `paid` transition. |
 | 8 | **NEW: `marketing.list` SELECT \* (L938-962)** | Medium | Returns full rows of allow-listed marketing tables (campaigns, audiences, segments, templates, quick_sends, reminders, ai_plans, tasks) to the HMAC-authenticated caller. Table names are allow-listed and `status` filter is column-checked + prepared; `LIMIT` bounded (default 20, max 100). Risk is data exposure to the desktop client, not injection. | Confirm intended; consider column allow-list per entity if rows contain secrets/PII beyond need. |
 | 9 | **NEW: `orders.cancel` releases stock (dispatch L753)** | Medium | Write action on orders/inventory reachable via bridge; implemented in the same reviewed file (guarded by HMAC). | Confirm intended for the desktop client; ensure idempotent/stock-release logic is covered by store-side tests. |
 | 10 | `meta.leads.mark` (L988) | Low | Prepared `UPDATE`, status allow-list `new/contacted/converted/ignored`; missing table swallowed → `table_ready:false` (no SQL leak). | None. |
 | 11 | `alamia_marketing_db()` config guard (L882-913) | OK (good) | Refuses config inside web root; `require`d config outside `public_html` (`../alalamia-ai-db.php`, 0600 — verified present). PDO errors logged by class only. | None. |
-| 12 | Secrets in backups | **STOP-condition check: PASS with caveat** | Bridge copies contain **no** secret literals (pattern-verified). Real secret files are outside web root with `0600`. **Caveat:** 6 backup copies sit in `public_html` (web-readable, `0644`); `.htaccess` denies only `.env`. Anyone can fetch the bridge *source* (not the secret). Per instructions this is a consult-the-owner item, not an auto-rotate trigger — but see remediation plan. | Execute remediation plan below on owner approval; rotate bridge secret if owner wants defense-in-depth. |
+| 12 | Secrets in backups | **STOP-condition check: PASS with caveat** | Bridge copies contain **no** secret literals (pattern-verified). Real secret files are outside web root with `0600`. **Caveat:** 6 backup copies sit in `public_html` (web-readable, `0644`); `.htaccess` denies only `.env`. Anyone can fetch the bridge *source* (not the secret). Owner decision 2026-12-31: accepted risk (see below); no rotation, no file moves in this task. | None now; mandatory review within 14 days (by 2027-01-14). |
 
-## SECURITY REMEDIATION PREP (plan only — NOT executed)
+## Accepted Risk (owner decision 2026-12-31) — security remediation CANCELLED for this task
 
-1. Move all 6 `ai-agent-bridge.php.*` backups out of `public_html` to a
-   non-web directory (e.g. `~/backups/bridge/`), preserving timestamps; or, if
-   they must stay, add an `.htaccess` `<FilesMatch>` deny for
-   `ai-agent-bridge\.php\.(backup|bak)` plus deny for `*.php.bak*`. Preferred:
-   move (deny rules alone have failed before on this stack).
-2. Rotate `ALAMIA_BRIDGE_SECRET` (in `../alalamia-bridge-secret.php`) and
-   update the desktop client's configured secret in the same window; old
-   secret stops working immediately. Do this if any backup is confirmed to
-   have been fetched by unknown parties, or as scheduled hygiene.
-3. Apply the same treatment to other web-root backups seen during inventory
-   (`composer.json.backup-*`, `*.sql` dumps, `backup.json`) — separate owner
-   approval per group.
-4. Verify after the move: `GET /ai-agent-bridge.php.backup-…` returns 404,
-   live bridge health check still passes.
+> مخاطر مقبولة مؤقتًا: 6 نسخ احتياطية مكشوفة في public_html + السر لم يُدرّ.
+> السبب: نسخة عمل محلية مرتبطة بالسر الحالي.
+> إجراء التعويض: لا شيء الآن.
+> تاريخ المراجعة الإلزامي: خلال 14 يومًا من اليوم (الموعد الأخير: 2027-01-14).
+
+Security remediation is **cancelled in full** for this task: no files moved,
+none deleted, no `.htaccess` changes, no bridge-secret rotation. Production is
+closed — no further commands against it in this task. The earlier remediation
+plan is withdrawn; any future remediation needs a new explicit owner approval.
 
 ## Tests
 
-- `php -l bridge/ai-agent-bridge.php` — pass (PHP 8.3.6 CLI, local).
-- Desktop test suite (562 tests): **not run** — this branch changes only the
-  PHP bridge + docs; `tests/bridge-php.test.js` may need fixture updates for
-  the new actions/bounds before merge. Run before any PR.
+- `php -l bridge/ai-agent-bridge.php` — pass (PHP 8.3.6 CLI, local), re-run
+  after the `payment.receipt_status` removal.
+- Desktop test suite: full `npm test` run 2026-12-31 — **708 tests, 707 pass,
+  0 fail, 1 skipped** (exit 0). Note: the suite has grown beyond the 562-test
+  Phase-0 baseline; the 1 skip is pre-existing and unrelated to this change.
 
 ## Next step
 
-Owner decision on findings #7/#8/#9 (intended capabilities?) and on the
-remediation plan. Only then: merge review branch → `develop` via one PR.
-Production remains read-only until each named change is approved.
+PR to `develop` opened and **held for owner review/merge** (not auto-merged).
+Production remains untouched/closed for this task.
+

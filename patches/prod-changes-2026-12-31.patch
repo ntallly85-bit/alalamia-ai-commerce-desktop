@@ -18,7 +18,7 @@
  const ALAMIA_API_VERSION = 'v1';
  const ALAMIA_MAX_BODY = 1048576;
  const ALAMIA_CLOCK_SKEW = 300;
-@@ -750,11 +750,263 @@
+@@ -750,11 +750,226 @@
          case 'orders.update_status':
              return alamia_orders_update_status($payload);
  
@@ -34,8 +34,6 @@
 +        case 'cart.add_bundle':
 +            return alamia_cart_add_bundle($payload);
 +
-+        case 'payment.receipt_status':
-+            return alamia_payment_receipt_status($payload);
 +
 +        case 'marketing.status':
 +            return alamia_marketing_status();
@@ -95,41 +93,6 @@
 +        $added[] = alamia_cart_add(['product_id' => $pid, 'quantity' => $qty, 'session_id' => $payload['session_id'] ?? null]);
 +    }
 +    return ['bundle_id' => $payload['bundle_id'] ?? null, 'added_count' => count($added), 'items' => $added];
-+}
-+
-+/** Update local-payment receipt verification status for an order. */
-+function alamia_payment_receipt_status(array $payload): array
-+{
-+    $orderId = (int) ($payload['order_id'] ?? 0);
-+    if ($orderId <= 0) {
-+        alamia_error(400, 'INVALID_ORDER_ID', 'معرّف الطلب غير صالح');
-+    }
-+    $receiptStatus = (string) ($payload['status'] ?? 'verified');
-+    $gateway = (string) ($payload['gateway'] ?? 'bank');
-+    $orderPaymentStatus = $receiptStatus === 'verified' ? 'paid' : ($receiptStatus === 'rejected' ? 'unpaid' : 'pending');
-+    $updated = false;
-+    $orderModel = \App\Models\Order::class;
-+    if (class_exists($orderModel)) {
-+        $order = $orderModel::find($orderId);
-+        if (!$order) {
-+            alamia_error(404, 'ORDER_NOT_FOUND', 'الطلب غير موجود');
-+        }
-+        $order->payment_status = $orderPaymentStatus;
-+        if (isset($order->payment_method) || array_key_exists('payment_method', $order->getAttributes())) {
-+            $order->payment_method = $gateway;
-+        }
-+        $order->save();
-+        $updated = true;
-+    }
-+    return [
-+        'ok' => true,
-+        'updated' => $updated,
-+        'order_id' => $orderId,
-+        'gateway' => $gateway,
-+        'status' => $receiptStatus,
-+        'payment_status' => $orderPaymentStatus,
-+        'receipt_ref' => $payload['receipt_ref'] ?? null,
-+    ];
 +}
 +
 +/* ------------------------------------------------------------------------- */
@@ -282,7 +245,7 @@
  function alamia_capabilities(): array
  {
      $classes = [
-@@ -790,9 +1042,14 @@
+@@ -790,9 +1005,14 @@
              'health', 'capabilities', 'products.search', 'products.get', 'products.similar',
              'catalog.categories', 'catalog.vendors', 'catalog.brands', 'catalog.offers',
              'cart.create', 'cart.get', 'cart.add', 'cart.update', 'cart.remove', 'checkout.link',
@@ -292,14 +255,14 @@
 +            'crm.customers.insights', 'crm.customers.notification_targets', 'crm.audience.query', 'crm.reminders.query', 'notifications.fcm.send',
              'integration.orders.list', 'integration.orders.get', 'integration.store.list', 'integration.firebase.status', 'integration.firebase.validate',
 -            'products.update', 'products.archive', 'orders.update_status',
-+            'products.update', 'products.archive', 'payment.receipt_status',
++            'products.update', 'products.archive',
 +            'marketing.status', 'marketing.list',
 +            'meta.leads.list',
 +            'meta.leads.mark',
          ],
          'local_shopping_engine_used' => false,
          'api_version' => ALAMIA_API_VERSION,
-@@ -882,7 +1139,7 @@
+@@ -882,7 +1102,7 @@
          query: $query,
          category: isset($payload['category']) ? trim((string) $payload['category']) : null,
          attributes: is_array($payload['attributes'] ?? null) ? $payload['attributes'] : [],
@@ -308,7 +271,7 @@
          maxPriceUsd: $maxPriceUsd,
          hasVariation: $hasVariation,
          sort: $sort,
-@@ -930,20 +1187,20 @@
+@@ -930,20 +1150,20 @@
  function alamia_vendors(array $payload): array
  {
      return ['vendors' => app(\Modules\AI\app\Contracts\ProductSuggestionInterface::class)
@@ -332,7 +295,7 @@
      $query = isset($payload['query']) ? trim((string) $payload['query']) : null;
      $maxPriceUsd = isset($payload['max_price']) ? alamia_convert_to_usd((float) $payload['max_price'], (string) ($payload['currency_code'] ?? '')) : null;
  
-@@ -1981,6 +2238,15 @@
+@@ -1981,6 +2201,14 @@
          'products.update' => ['updated' => true, 'product' => ['id' => (int) ($payload['id'] ?? 1), 'name' => 'منتج محدث'], 'changed' => array_keys(is_array($payload['fields'] ?? null) ? $payload['fields'] : [])],
          'products.archive' => ['archived' => true, 'id' => (int) ($payload['id'] ?? 1)],
          'orders.update_status' => ['updated' => true, 'order_id' => (int) ($payload['order_id'] ?? 10), 'status' => (string) ($payload['status'] ?? 'processing')],
@@ -340,7 +303,6 @@
 +        'orders.confirm_cod' => ['updated' => true, 'order_id' => (int) ($payload['order_id'] ?? 10), 'status' => 'processing', 'action' => 'orders.confirm_cod'],
 +        'products.related' => ['total' => 1, 'products' => [['id' => 1, 'name' => 'منتج اختبار', 'unit_price' => 10]]],
 +        'cart.add_bundle' => ['result' => ['status' => 'success'], 'cart' => ['items' => [], 'count' => 0, 'subtotal' => 0]],
-+        'payment.receipt_status' => ['status' => 'pending', 'order_id' => (int) ($payload['order_id'] ?? 10), 'source' => 'fixture:test-mode'],
 +        'marketing.status' => ['database' => 'platform_marketing', 'tables' => ['campaigns' => ['table' => 'marketing_campaigns', 'rows' => 0, 'last_updated_at' => null]], 'total_rows' => 0],
 +        'marketing.list' => ['entity' => (string) ($payload['entity'] ?? 'campaigns'), 'table' => 'marketing_campaigns', 'items' => [], 'total' => 0, 'limit' => 20, 'source' => 'fixture:test-mode'],
 +        'meta.leads.list' => ['items' => [], 'total' => 0, 'counts' => [], 'table_ready' => true, 'source' => 'fixture:test-mode'],
