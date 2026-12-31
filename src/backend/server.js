@@ -632,6 +632,13 @@ function createApiServer({ config, db, services, logs, events }) {
     level: query.level, source: query.source, limit: Number(query.limit) || 100, offset: Number(query.offset) || 0
   }));
   route('GET', /^\/api\/reports\/summary$/, PERMISSIONS.REPORTS_VIEW, ({ query }) => services.admin.reportSummary(Math.min(90, Math.max(1, Number(query.days) || 7))));
+  // Phase 4: monthly marketing report (local-only, no external AI) +
+  // inventory/finance basics (read-only). Draft flows stay behind the
+  // existing approval-gated capability/MCP paths — no direct send routes.
+  route('GET', /^\/api\/reports\/monthly$/, PERMISSIONS.REPORTS_VIEW, ({ query }) => services.marketingAutomation.monthlyReport({ days: Number(query.days) || 30 }));
+  route('GET', /^\/api\/inventory\/low-stock$/, PERMISSIONS.STORE_VIEW, ({ query }) => services.inventoryFinance.lowStockAlerts({ threshold: Number(query.threshold) || 5, limit: Number(query.limit) || 20 }));
+  route('GET', /^\/api\/inventory\/cost-coverage$/, PERMISSIONS.STORE_VIEW, () => services.inventoryFinance.costCoverage({}));
+  route('GET', /^\/api\/finance\/profit-summary$/, PERMISSIONS.REPORTS_VIEW, ({ query }) => services.inventoryFinance.profitSummary({ days: Number(query.days) || 7 }));
   route('GET', /^\/api\/reports\/summary\.csv$/, PERMISSIONS.REPORTS_VIEW, ({ query, res }) => {
     const csv = services.admin.reportCsv(Math.min(90, Math.max(1, Number(query.days) || 7)));
     res.writeHead(200, {
