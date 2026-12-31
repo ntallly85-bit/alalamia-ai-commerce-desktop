@@ -44,7 +44,7 @@ function metaWarnings(config) {
   return warnings;
 }
 
-function createChannelsService({ db, key, logs, events }) {
+function createChannelsService({ db, key, logs, events, waha }) {
   // الأسرار تُفكّ عند القراءة الداخلية فقط، وتُشفّر عند الحفظ. القيم القديمة غير المشفرة تُقرأ كما هي.
   function decryptValue(value) {
     if (value === undefined || value === null || value === '') return '';
@@ -237,7 +237,10 @@ function createChannelsService({ db, key, logs, events }) {
       }
     }
     if (channel.type === 'whatsapp_web') {
-      return { ok: false, message: 'قناة WhatsApp Web تتطلب تشغيل مكوّن الربط المنفصل وموافقتك الصريحة قبل التفعيل' };
+      if (!waha) return { ok: false, message: 'خدمة WAHA غير مهيأة في هذا التثبيت' };
+      const status = await waha.status();
+      if (!status.up) return { ok: false, message: 'عملية WAHA غير مشغّلة' };
+      return { ok: status.status === 'WORKING', message: status.status === 'WORKING' ? 'WAHA متصلة (WORKING)' : `حالة جلسة WAHA: ${status.status}${status.needsQr ? ' — يلزم مسح QR' : ''}` };
     }
     if (channel.type === 'sms') {
       const devices = db.all("SELECT id, device_name, last_seen_at FROM android_devices WHERE status='active' AND approval_status='approved' ORDER BY id ASC");
@@ -258,7 +261,13 @@ function createChannelsService({ db, key, logs, events }) {
       return sendWhatsAppCloud(full, toPhone, text);
     }
     if (channel.type === 'whatsapp_web') {
-      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'قناة WhatsApp Web غير مفعّلة بعد موافقة المستخدم', 503);
+      // Phase 7.2 — WAHA reply-only: this branch is reached only from
+      // channelManager replies to inbound messages (owner policy 2027-01-01).
+      // Marketing initiation must never route here; it stays on Cloud API.
+      if (!waha) throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'خدمة WAHA غير مهيأة في هذا التثبيت', 503);
+      const chatId = String(channel.config?.wahaChatId || toPhone || '');
+      if (!chatId) throw new AppError(ERROR_CODES.VALIDATION, 'معرّف محادثة WAHA (chatId) مطلوب للرد', 400);
+      return waha.sendText(chatId, text);
     }
     throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'نوع القناة لا يدعم الإرسال', 503);
   }

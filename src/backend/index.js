@@ -13,6 +13,7 @@ const { createEnvironmentsService } = require('./services/environments');
 const { createSshConnectionsService } = require('./services/ssh-connections');
 const { createMessagingService } = require('./services/messaging');
 const { createChannelsService } = require('./services/channels');
+const { createWahaService } = require('./services/waha');
 const { createConversionsApiService } = require('./services/conversions-api');
 const { createMetaAdsService } = require('./services/meta-ads');
 const { createMetaLeadsService } = require('./services/meta-leads');
@@ -108,7 +109,14 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   const sshConnections = createSshConnectionsService({ db, key, logs });
   const sync = createSyncService({ db });
   const messaging = createMessagingService({ db, logs, events, sync });
-  const channels = createChannelsService({ db, key, logs, events });
+  const waha = createWahaService({
+    baseUrl: process.env.ALALAMIA_WAHA_BASE_URL || config.waha?.baseUrl || 'http://127.0.0.1:3000',
+    apiKey: process.env.ALALAMIA_WAHA_API_KEY || config.waha?.apiKey || '',
+    webhookSecret: process.env.ALALAMIA_WAHA_WEBHOOK_SECRET || config.waha?.webhookSecret || '',
+    session: process.env.ALALAMIA_WAHA_SESSION || config.waha?.session || 'main',
+    logs
+  });
+  const channels = createChannelsService({ db, key, logs, events, waha });
   const conversionsApi = createConversionsApiService({ db, key, logs });
   const metaAds = createMetaAdsService({ db, key, logs });
   const backup = createBackupService({ db, dataDir: resolvedDataDir, logs, keep: config.maintenance.backupKeep });
@@ -241,7 +249,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     mcp,
     mcpSelector,
     provisioning,
-    channelManager,
+    channelManager, waha,
     async aiProviderModels(providerId) {
       const row = admin.listAiProviders(true).find((item) => item.id === Number(providerId));
       if (!row) throw notFound('المزود غير موجود');
