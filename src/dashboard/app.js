@@ -1773,6 +1773,9 @@ async function renderCampaigns() {
   bindCampaignAction('simulate', async (id) => {
     if (confirm('إدراج اختبار Dry Run فقط؟ لن يرسل إشعار لأجهزة العملاء.')) await fcmPlanRequest(id, 'queue-simulation');
   });
+  bindCampaignAction('cancel', async (id) => {
+    if (confirm(`إلغاء خطة FCM #${id}؟ لن تُرسل، وستُزال من منع التكرار، ويبقى سجلها محفوظًا.`)) await fcmPlanRequest(id, 'cancel');
+  });
 }
 
 /* -------------------------- command center -------------------------- */
@@ -2960,6 +2963,7 @@ function fcmPlanHtml(plan) {
   const approved = plan.approvalStatus === 'approved';
   const locked = id == null;
   const mode = plan.mode || plan.providerMode;
+  const cancellable = !locked && ['awaiting_approval', 'approved', 'simulated'].includes(plan.status);
   return `<div class="approval-card"><div class="approval-title">خطة FCM #${esc(id)} · ${esc(plan.campaignName || plan.title)}</div>
     <dl class="kv"><dt>العنوان</dt><dd class="dialogue-copy">${esc(plan.title)}</dd><dt>المحتوى</dt><dd class="dialogue-copy">${esc(plan.body)}</dd>
     <dt>عدد العملاء</dt><dd>${esc(plan.customerCount ?? '—')}</dd><dt>عدد الأجهزة المستهدفة (tokens)</dt><dd>${esc(plan.tokenCount ?? '—')}</dd>
@@ -2973,7 +2977,8 @@ function fcmPlanHtml(plan) {
     <button type="button" class="btn sm primary" data-fcm-approve="${esc(id)}" data-locked="${locked || approved || plan.status !== 'awaiting_approval'}" ${locked || approved || plan.status !== 'awaiting_approval' ? 'disabled' : ''}>موافقة الخطة فقط</button>
     <button type="button" class="btn sm" data-fcm-confirm="${esc(id)}" data-locked="${locked}" ${locked ? 'disabled' : ''}>مراجعة وتأكيد الإرسال الحقيقي فقط</button>
     <button type="button" class="btn sm" data-fcm-schedule="${esc(id)}" data-locked="${locked || !approved}" ${locked || !approved ? 'disabled' : ''}>جدولة منفصلة (افتراضيًا Dry Run)</button>
-    <button type="button" class="btn sm" data-fcm-simulate="${esc(id)}" data-locked="${locked || !approved}" ${locked || !approved ? 'disabled' : ''}>إدراج اختبار Dry Run فقط</button></div></div>`;
+    <button type="button" class="btn sm" data-fcm-simulate="${esc(id)}" data-locked="${locked || !approved}" ${locked || !approved ? 'disabled' : ''}>إدراج اختبار Dry Run فقط</button>
+    <button type="button" class="btn sm danger" data-fcm-cancel="${esc(id)}" data-locked="${!cancellable}" ${cancellable ? '' : 'disabled'}>إلغاء الخطة</button></div></div>`;
 }
 
 function fcmPlansHtml(plans, unavailable = false) {
@@ -2987,7 +2992,7 @@ async function fcmPlanRequest(id, action, body, token = S.token) {
   try {
     await api(`/api/notifications/fcm/plans/${encodeURIComponent(id)}/${action}`, { method: 'POST', body });
     if (S.token !== token || !isAdmin()) return false;
-    toast({ approve: 'تمت موافقة الخطة فقط؛ لم يرسل إشعار', 'confirm-live': 'تم تسجيل التأكيد فقط؛ لم يرسل أو يجدول إشعار', schedule: 'تم حفظ الجدولة المنفصلة؛ لا يعني ذلك تسليم إشعار', 'queue-simulation': 'تم إدراج اختبار Dry Run بلا إرسال لأجهزة العملاء' }[action], 'ok');
+    toast({ approve: 'تمت موافقة الخطة فقط؛ لم يرسل إشعار', 'confirm-live': 'تم تسجيل التأكيد فقط؛ لم يرسل أو يجدول إشعار', schedule: 'تم حفظ الجدولة المنفصلة؛ لا يعني ذلك تسليم إشعار', 'queue-simulation': 'تم إدراج اختبار Dry Run بلا إرسال لأجهزة العملاء', cancel: 'أُلغيت الخطة؛ لن تمنع إرسالًا لاحقًا ولن يُرسل أي إشعار' }[action], 'ok');
   } finally { setAdminChatBusy(false); }
   if (S.view === 'command-center' || S.view === 'campaigns') {
     try { await (S.view === 'campaigns' ? renderCampaigns() : renderCommandCenter()); }
@@ -4086,6 +4091,9 @@ async function renderCommandCenter() {
   });
   bindFcmAction('simulate', async (id) => {
     if (confirm('إدراج اختبار Dry Run فقط؟ لن يرسل إشعار لأجهزة العملاء.')) await fcmPlanRequest(id, 'queue-simulation');
+  });
+  bindFcmAction('cancel', async (id) => {
+    if (confirm(`إلغاء خطة FCM #${id}؟ لن تُرسل، وستُزال من منع التكرار، ويبقى سجلها محفوظًا.`)) await fcmPlanRequest(id, 'cancel');
   });
 }
 

@@ -269,3 +269,32 @@ test('legacy pending FCM task gets honest display label without any persisted re
   assert.deepEqual(f.db.get('SELECT * FROM scheduler_tasks WHERE id=?', [task.id]), before);
   await assert.rejects(f.service.send(p.id), /تأكيدًا صريحًا مستقلًا/);
 });
+
+test('approved plan can be cancelled and clears live fingerprint', async (t) => {
+  const f = await fixture(t, { sender: { liveEnabled: true } });
+  const p = await approved(f);
+  liveConfirmed(f, p.id);
+  assert.ok(f.service.get(p.id).liveFingerprint);
+  const cancelled = f.service.cancel(p.id, 1);
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.approvalStatus, 'cancelled');
+  assert.equal(cancelled.liveFingerprint, null);
+  assert.equal(cancelled.liveConfirmedAt, null);
+  assert.throws(() => f.service.cancel(p.id, 1), /ليست قابلة للإلغاء/);
+});
+
+test('plan with a recorded attempt cannot be cancelled', async (t) => {
+  const f = await fixture(t, { sender: { liveEnabled: true, send: async () => ({ provider: 'fixture', successes: 1, failures: 0 }) } });
+  const p = await approved(f);
+  liveConfirmed(f, p.id);
+  await f.service.send(p.id);
+  assert.throws(() => f.service.cancel(p.id, 1), /ليست قابلة للإلغاء|محاولة إرسال/);
+});
+
+test('awaiting-approval plan can be cancelled before approval', async (t) => {
+  const f = await fixture(t);
+  const p = await f.service.plan({ title: 'خطة انتظار', body: 'نص', customerIds: [7] }, 1);
+  assert.equal(p.status, 'awaiting_approval');
+  const cancelled = f.service.cancel(p.id, 1);
+  assert.equal(cancelled.status, 'cancelled');
+});

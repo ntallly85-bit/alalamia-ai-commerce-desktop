@@ -81,6 +81,19 @@ function createAndroidDataService({ db, logs, events, jeebPayments }) {
               logs?.warn?.('jeeb_payments', 'فشل معالجة إشعار جيب', { error: error.message });
             }
           }
+          // Jaib SMS: only newly inserted messages whose sender ID is Jaib.
+          // Duplicates/re-syncs never re-trigger a payment confirmation.
+          if (jeebPayments && kind === 'messages' && typeof jeebPayments.handleSms === 'function') {
+            try {
+              const byColumn = Object.fromEntries(spec.columns.map((column, index) => [column, values[index]]));
+              const outcome = jeebPayments.handleSms({ sender: byColumn.address, address: byColumn.address, body: byColumn.body });
+              Promise.resolve(outcome).then((resolved) => {
+                if (resolved?.outcome && resolved.outcome !== 'ignored_not_jaib_sms') jeebOutcomes.push(resolved);
+              }).catch((error) => logs?.warn?.('jeeb_payments', 'فشل معالجة SMS جيب', { error: error.message }));
+            } catch (error) {
+              logs?.warn?.('jeeb_payments', 'فشل معالجة SMS جيب', { error: error.message });
+            }
+          }
         }
       }
     }

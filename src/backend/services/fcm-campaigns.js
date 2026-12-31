@@ -138,6 +138,21 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender, 
     logs?.info('fcm_approval', 'اعتماد محتوى وجمهور الخطة؛ ليس إذنًا للإرسال الحقيقي', { planId: current.id, campaignId: current.id, employeeId: employee, approvedAt: at, approvalFingerprint: hash });
     return get(id);
   }
+  // إلغاء خطة معتمدة لم تُنفذ بعد: يزيلها من منع التكرار دون حذف سجلها أو
+  // المساس بأي محاولة إرسال مسجلة. الخطط المنفذة/الجارية لا تُلغى هنا.
+  function cancel(id, employeeId) {
+    const current = get(id);
+    const employee = requireEmployee(employeeId);
+    const cancellable = ['awaiting_approval', 'approved', 'simulated'].includes(current.status);
+    if (!cancellable) throw badRequest('الخطة ليست قابلة للإلغاء في حالتها الحالية');
+    const attempt = db.get('SELECT id FROM notification_campaign_attempts WHERE plan_id=?', [current.id]);
+    if (attempt) throw badRequest('الخطة لها محاولة إرسال مسجلة؛ لا تُلغى');
+    const at = now();
+    db.run("UPDATE notification_campaign_plans SET status='cancelled', approval_status='cancelled', live_fingerprint=NULL, live_confirmed_by=NULL, live_confirmed_at=NULL, updated_at=? WHERE id=?", [at, current.id]);
+    db.flush?.();
+    logs?.info('fcm_approval', 'إلغاء خطة إشعار FCM قبل التنفيذ', { planId: current.id, campaignId: current.id, previousStatus: current.status, employeeId: employee });
+    return get(id);
+  }
   function requireApproval(current) {
     if (current.approvalStatus !== 'approved' || !current.approvedBy || current.approvedFingerprint !== binding(current)) throw badRequest('موافقة الخطة غير موجودة أو تغير محتوى الحملة أو الجمهور؛ أعد الموافقة');
   }
@@ -297,7 +312,7 @@ function createFcmCampaignsService({ db, store, purchaseSegments, logs, sender, 
       liveConfirmedBy: row.live_confirmed_by || null, liveConfirmedAt: row.live_confirmed_at || null,
       providerMode: row.provider_mode, result: JSON.parse(row.result_json || '{}'), createdAt: row.created_at, updatedAt: row.updated_at };
   }
-  return { preview, plan, approve, confirmation, confirmLive, preflight, schedule, simulate, send, get, list };
+  return { preview, plan, approve, cancel, confirmation, confirmLive, preflight, schedule, simulate, send, get, list };
 }
 
 module.exports = { createFcmCampaignsService };
