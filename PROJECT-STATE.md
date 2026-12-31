@@ -171,3 +171,15 @@ Dry-run only; no production access, no live sends, no purchases.
 - **Pending owner inputs** inventoried in the same doc: `JEEB_POINT`, Jeeb
   sample notification, Meta test credentials (encrypted config only),
   external HTTPS decision, code-signing budget, real-device validation slots.
+
+---
+
+## Phase 6 — Dashboard UI completion (2027-01-01, branch `feat/phase6-dashboard-ui`)
+
+Made merged backend capabilities visible in the dashboard (no new nav views, no live actions):
+Jeeb payment review queue (`GET /api/order-drafts/payment-review` + orders-page card and
+payment-state buttons), Customer 360 modal on local customers (`GET /api/customers/:id/360`),
+reports page sections (monthly report, low-stock, cost coverage, profit summary — profit stays
+honestly non-computable), and a marketing "الأتمتة (مسودات)" tab creating dry-run drafts only
+(`POST /api/marketing/automation/abandoned-cart|win-back`, `AI_MANAGE`).
+Tests: full suite 754 tests / 753 pass / 0 fail / 1 skipped; E2E 7/7. Details: `PHASE6_EXECUTION.md`.
