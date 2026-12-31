@@ -150,3 +150,8 @@ Dry-run everywhere; no live action without explicit per-action owner approval.
 - Still pending owner inputs: `JEEB_POINT`, Jeeb sample notification, Meta
   test credentials (encrypted config), external HTTPS decision, signing
   budget decision. Accepted-risk review: 2027-01-14.
+- **Merged**: PR #12 into `develop` on 2026-12-31 (merge `bd2094f`), after
+  expert review under owner delegation. CI: Node tests pass, k6 pass, Windows
+  installer pass; Dashboard E2E fail is pre-existing (also failed at PR #10/#11
+  merges; Phase 4 touched no dashboard files). Local suite: 749 tests,
+  748 pass, 0 fail, 1 skipped.
