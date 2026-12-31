@@ -101,12 +101,18 @@ class FirebaseAdapter {
     return { ok: true, message: { title, body, data: message?.data || {} } };
   }
 
-  async sendTest({ recipient, message, confirmTest }) {
+  async sendTest({ recipient, message, confirmTest, employeeId }) {
     if (confirmTest !== true) throw badRequest('إرسال اختبار FCM يتطلب تأكيدًا صريحًا');
     if (this.fcmSender?.liveEnabled !== true) return { sent: false, dryRun: true, provider: 'fcm', reason: 'fcm_live_disabled' };
     const customerId = Number(recipient?.customerId);
     if (!Number.isSafeInteger(customerId) || customerId <= 0) throw badRequest('اختبار FCM يتطلب عميل اختبار معتمدًا صراحةً');
-    return this.sendBatch({ recipients: [{ customerId, customerKey: `user:${customerId}` }], message, task: null });
+    // مسار الخطط يشترط هوية الموظف الموافق؛ الاختبار الصريح بموافقة AI_MANAGE يمرّرها هنا
+    // (sendBatch يقرأها من message.approvedBy).
+    const approvedBy = Number(employeeId);
+    const testMessage = Number.isSafeInteger(approvedBy) && approvedBy > 0 && message?.approvedBy == null
+      ? { ...message, approvedBy }
+      : message;
+    return this.sendBatch({ recipients: [{ customerId, customerKey: `user:${customerId}` }], message: testMessage, task: null });
   }
 
   async sendBatch({ recipients, message }) {
