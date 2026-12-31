@@ -67,7 +67,7 @@ async function fixture(t) {
   const execution = createExecutionEngine({ db, logs, handlers: {} });
   const quickSend = createQuickSendService({ db, audience, preflight, adapters, execution, logs });
   const stamp = new Date().toISOString();
-  db.run('INSERT INTO android_devices (device_uuid, device_name, platform, app_version, status, approval_status, registered_at, last_seen_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', ['uuid-8', 'هاتف 8', 'android', '1.3.0', 'active', 'approved', stamp, stamp, stamp, stamp]);
+  db.run('INSERT INTO android_devices (device_uuid, device_name, platform, app_version, status, approval_status, registered_at, last_seen_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', ['uuid-8', 'هاتف 8', 'android', '1.3.2', 'active', 'approved', stamp, stamp, stamp, stamp]);
   const deviceId = Number(db.get("SELECT id FROM android_devices WHERE device_uuid='uuid-8'").id);
   const employeeId = Number(db.get("SELECT id FROM employees WHERE username='admin'").id);
   t.after(() => { execution.stop(); db.close(); fs.rmSync(dir, { recursive: true, force: true }); });

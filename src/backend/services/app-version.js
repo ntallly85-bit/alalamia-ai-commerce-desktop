@@ -3,10 +3,11 @@
 // توافق إصدارات تطبيق الأندرويد مع قدرات الخادم:
 // يمنع إدراج أمر سيفشل لاحقًا على الهاتف بالخطأ UNSUPPORTED_CAPABILITY.
 const MIN_APP_VERSIONS = Object.freeze({
-  'device.send_whatsapp': '1.3.0'
+  // 1.3.0 و1.3.1 تحملان الأمر لكن قائمة التحقق الموقّعة ترفضه؛ أول إصدار يعمل فعليًا 1.3.2.
+  'device.send_whatsapp': '1.3.2'
 });
 
-const DEFAULT_MIN_VERSION = '1.3.0';
+const DEFAULT_MIN_VERSION = '1.3.2';
 
 function parse(value) {
   const match = String(value || '').trim().match(/^v?(\d+)\.(\d+)(?:\.(\d+))?/);

@@ -182,8 +182,8 @@ const CAPABILITIES = [
     // واتساب التطبيق (من الهاتف) منفصل عن WhatsApp Business API: يُرسل من رقم الهاتف نفسه.
     id: 'device.send_whatsapp',
     scope: 'android',
-    // إرسال واتساب من الهاتف متاح في APK 1.3.0 وما بعده فقط؛ يُفحص قبل إدراج الأمر.
-    minAppVersion: '1.3.0',
+    // الحد الأدنى يُقرأ من خريطة app-version لتفادي تكرار الرقم في مكانين؛ يُفحص قبل إدراج الأمر.
+    minAppVersion: appVersion.minVersionFor('device.send_whatsapp'),
     name: 'إرسال واتساب من الهاتف (التطبيق)',
     description: 'يفتح واتساب على الهاتف برقم المستلم ونص جاهز، بلا علاقة بـ WhatsApp Business API.',
     risk: 'high',

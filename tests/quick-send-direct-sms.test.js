@@ -31,7 +31,7 @@ test('quick send direct: SMS queued on the selected android device without appro
   const token = login.token;
 
   const uuid = crypto.randomUUID();
-  const registered = services.devices.register({ deviceUuid: uuid, deviceName: 'samsung SM-G998U', appVersion: '1.3.0', platform: 'android' });
+  const registered = services.devices.register({ deviceUuid: uuid, deviceName: 'samsung SM-G998U', appVersion: '1.3.2', platform: 'android' });
   const approved = services.devices.approve(registered.device.id, { id: 1, type: 'test' });
   services.devices.pair(uuid, approved.pairingCode);
   services.capabilities.rotateCommandKey(registered.device.id);

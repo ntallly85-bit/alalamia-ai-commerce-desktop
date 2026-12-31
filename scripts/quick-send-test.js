@@ -85,7 +85,7 @@ async function request(base, route, { method = 'GET', token = '', body } = {}) {
 
 // حكم التشخيص: لا ندّعي التوافق إن تعذّر فحص الأجهزة أو كان الخادم قديمًا.
 function diagnoseVerdict(report = {}) {
-  const minVersion = report.outdatedDevices?.[0]?.whatsappSend?.minAppVersion || '1.3.0';
+  const minVersion = report.outdatedDevices?.[0]?.whatsappSend?.minAppVersion || '1.3.2';
   if (report.outdatedDevices?.length) {
     return `تطبيق الهاتف أقدم من ${minVersion} على الأجهزة: ${report.outdatedDevices.map((device) => `#${device.id}`).join(', ')} — ثبّت APK ${minVersion} أو أحدث`;
   }

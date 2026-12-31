@@ -40,7 +40,7 @@ test('قناتا واتساب منفصلتان، وإرسال التطبيق ي�
   assert.notEqual(cloud.code, device.code);
 
   const uuid = crypto.randomUUID();
-  const registered = services.devices.register({ deviceUuid: uuid, deviceName: 'samsung SM-G998U', appVersion: '1.3.0', platform: 'android' });
+  const registered = services.devices.register({ deviceUuid: uuid, deviceName: 'samsung SM-G998U', appVersion: '1.3.2', platform: 'android' });
   const approved = services.devices.approve(registered.device.id, { id: 1, type: 'test' });
   services.devices.pair(uuid, approved.pairingCode);
   services.capabilities.rotateCommandKey(registered.device.id);
@@ -79,7 +79,7 @@ test('حالة إمكانية الوصول تُقبل لواتساب العاد�
   t.after(() => { app.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
   const { services } = app;
   const uuid = crypto.randomUUID();
-  const registered = services.devices.register({ deviceUuid: uuid, deviceName: 'phone', appVersion: '1.3.0', platform: 'android' });
+  const registered = services.devices.register({ deviceUuid: uuid, deviceName: 'phone', appVersion: '1.3.2', platform: 'android' });
   const approved = services.devices.approve(registered.device.id, { id: 1, type: 'test' });
   services.devices.pair(uuid, approved.pairingCode);
   const security = require('../src/backend/security');
@@ -91,7 +91,7 @@ test('حالة إمكانية الوصول تُقبل لواتساب العاد�
   const rows = [];
   for (const pkg of ['com.whatsapp', 'com.whatsapp.w4b']) {
     const deviceUuid = crypto.randomUUID();
-    const device = services.devices.register({ deviceUuid, deviceName: `phone-${pkg}`, appVersion: '1.3.0', platform: 'android' });
+    const device = services.devices.register({ deviceUuid, deviceName: `phone-${pkg}`, appVersion: '1.3.2', platform: 'android' });
     const approvedDevice = services.devices.approve(device.device.id, { id: 1, type: 'test' });
     services.devices.pair(deviceUuid, approvedDevice.pairingCode);
     const sessionToken = `tok-${pkg}`;

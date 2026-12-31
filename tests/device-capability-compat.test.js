@@ -41,9 +41,10 @@ test('مقارنة إصدارات التطبيق دقيقة ولا تتأثر ب
   assert.equal(appVersion.compare('v1.2', '1.2.0'), 0);
   assert.equal(appVersion.compare('termux-worker/1.0', '1.0.0'), null);
   assert.equal(appVersion.supports('1.2.0'), false);
-  assert.equal(appVersion.supports('1.3.0'), true);
+  assert.equal(appVersion.supports('1.3.1'), false, '1.3.1 يحمل الأمر لكنه يرفضه في التحقق الموقّع');
+  assert.equal(appVersion.supports('1.3.2'), true);
   assert.equal(appVersion.supports(null), 'unknown');
-  assert.equal(appVersion.minVersionFor('device.send_whatsapp'), '1.3.0');
+  assert.equal(appVersion.minVersionFor('device.send_whatsapp'), '1.3.2');
   assert.equal(appVersion.minVersionFor('device.send_sms'), null, 'القدرات القديمة بلا حد إصدار');
 });
 
@@ -59,17 +60,17 @@ test('الخادم يرفض إدراج device.send_whatsapp لجهاز بإصد�
   assert.equal(error.status, 409);
   assert.equal(error.details.code, 'APP_VERSION_TOO_OLD');
   assert.equal(error.details.appVersion, '1.2.0');
-  assert.equal(error.details.minAppVersion, '1.3.0');
-  assert.match(error.message, /1\.3\.0/);
+  assert.equal(error.details.minAppVersion, '1.3.2');
+  assert.match(error.message, /1\.3\.2/);
   assert.equal(Number(f.db.get('SELECT COUNT(*) AS n FROM android_commands').n), 0, 'لا يُدرج أمر سيفشل على الهاتف');
 });
 
 test('الخادم يدرج الأمر لجهاز مطابق ويعلّم الإصدار متحققًا', async (t) => {
-  const f = await capabilityFixture(t, '1.3.0');
+  const f = await capabilityFixture(t, '1.3.2');
   const queued = await f.capabilities.dispatch({ capability: 'device.send_whatsapp', params: { to: '967777255617', text: 'مرحبا', mode: 'intent' }, deviceId: f.device.id, employeeId: 1 });
   assert.equal(queued.status, 'queued');
   assert.equal(queued.versionVerified, true);
-  assert.equal(queued.appVersion, '1.3.0');
+  assert.equal(queued.appVersion, '1.3.2');
   assert.equal(Number(f.db.get('SELECT COUNT(*) AS n FROM android_commands').n), 1);
 });
 
@@ -90,9 +91,9 @@ test('قناة واتساب الهاتف تُعلن عدم التوافق وتش
   assert.equal(status.status, 'outdated_app');
   assert.equal(status.configured, true, 'المعاينة والتجريبي يبقيان متاحين');
   assert.equal(status.requirements.find((item) => item.code === 'whatsapp_app_version').ok, false);
-  assert.match(status.detail, /1\.3\.0/);
+  assert.match(status.detail, /1\.3\.2/);
   assert.ok(status.errors.includes('android_app_outdated'));
-  db.run("UPDATE android_devices SET app_version='1.3.0' WHERE device_uuid='d8'");
+  db.run("UPDATE android_devices SET app_version='1.3.2' WHERE device_uuid='d8'");
   assert.equal(adapter.status(1).status, 'ready', 'بعد التحديث تصبح القناة جاهزة');
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 });
@@ -106,7 +107,7 @@ test('رفض الهاتف للقدرة يُترجم إلى إجراء واضح �
   });
   const mapped = adapter.mapCommand({ status: 'failed', error: 'UNSUPPORTED_CAPABILITY: القدرة غير مدعومة على هذا الإصدار', result: { error: { code: 'UNSUPPORTED_CAPABILITY' } } });
   assert.equal(mapped.status, 'failed');
-  assert.match(mapped.error, /1\.3\.0/);
+  assert.match(mapped.error, /1\.3\.2/);
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -151,7 +152,7 @@ test('من التطبيق: جهاز قديم يُمنع من الإرسال ال
     audience: { mode: 'single', customerKeys: ['guest:+967777255617'] }, message: { body: 'رسالة اختبار' }
   };
   await assert.rejects(services.quickSend.send({ ...base, mode: 'live' }, 1), (error) => {
-    assert.match(String(error.message), /1\.3\.0|غير مهيأة|channel_outdated_app/);
+    assert.match(String(error.message), /1\.3\.2|غير مهيأة|channel_outdated_app/);
     return true;
   });
   assert.equal(Number(services.db.get('SELECT COUNT(*) AS n FROM android_commands').n), 0, 'لا أمر مُدرج لجهاز قديم');
@@ -174,4 +175,17 @@ test('/health يعلن علامة فحص إصدار التطبيق ليكشف ا
   const health = payload.data || payload;
   assert.ok(Array.isArray(health.features), 'features مطلوبة لكشف النسخة');
   assert.ok(health.features.includes('app-version-gate'), 'علامة فحص الإصدار موجودة');
+});
+
+test('إصدار 1.3.1 مرفوض: الأمر موجود في التطبيق لكن قائمة التحقق الموقّعة ترفضه', async (t) => {
+  const f = await capabilityFixture(t, '1.3.1');
+  await assert.rejects(
+    () => f.capabilities.dispatch({ deviceId: f.device.id, capability: 'device.send_whatsapp', params: { to: '+967777255617', text: 'اختبار' } }),
+    (error) => {
+      assert.equal(error.details.code, 'APP_VERSION_TOO_OLD');
+      assert.equal(error.details.minAppVersion, '1.3.2');
+      return true;
+    }
+  );
+  assert.equal(f.db.get("SELECT COUNT(*) AS n FROM android_commands WHERE capability='device.send_whatsapp'").n, 0);
 });
