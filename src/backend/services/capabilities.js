@@ -297,6 +297,29 @@ const CAPABILITIES = [
     }
   },
   {
+    // Phase 3 Task 1 (read-only): revenue from the store bridge only. No cost
+    // fields exist anywhere in the bridge/store data, so net profit cannot be
+    // computed honestly — the result says so explicitly instead of inventing it.
+    id: 'finance.profit_summary',
+    scope: 'desktop',
+    name: 'ملخص الإيرادات والربحية (تقديري)',
+    description: 'إيرادات فعلية من مصدر المتجر مع إعلان صريح: لا توجد بيانات تكلفة شراء، فصافي الربح غير قابل للحساب.',
+    risk: 'low',
+    approval: false,
+    inputs: { days: { type: 'integer', min: 1, max: 90, default: 7 } },
+    plan: ['قراءة ملخص مبيعات المتجر', 'عرض الإيراد اليومي', 'إعلان غياب بيانات التكلفة صراحة'],
+    verify: (result) => Boolean(result && Array.isArray(result.daily)),
+    async execute({ params, services }) {
+      const summary = await services.store.salesSummary(params);
+      return {
+        ...summary,
+        profit: null,
+        profitComputable: false,
+        limitation: 'لا توجد حقول تكلفة شراء (cost_price) في بيانات الجسر/المتجر، لذا لا يمكن حساب صافي الربح. الإيراد المعروض فعلي من المتجر، وأي رقم ربح سيكون مخترعًا.'
+      };
+    }
+  },
+  {
     id: 'notifications.fcm.preview',
     scope: 'desktop',
     name: 'معاينة إشعار FCM للعملاء',

@@ -11,6 +11,7 @@ const EXPOSED_CAPABILITIES = Object.freeze([
   'store.orders.today',
   'store.orders.get',
   'store.sales.summary',
+  'finance.profit_summary',
   'composite.low_stock_report',
   'crm.customers.search',
   'crm.customers.get',
@@ -46,11 +47,19 @@ const STANDALONE_EXPOSED_CAPABILITIES = Object.freeze([
   'store.orders.today',
   'store.orders.get',
   'store.sales.summary',
+  'finance.profit_summary',
   'composite.low_stock_report'
 ]);
 
 const TOOL_NAME_PATTERN = /^[a-z0-9_]{1,64}$/;
 const EXPOSABLE_SCOPES = new Set(['desktop']);
+
+// Phase 3 Task 1: prompt-named aliases for capabilities that already exist.
+// inventory_check is the same read-only low-stock check (store.products.low_stock);
+// the alias is only a second registry name, never a second execution path.
+const TOOL_ALIASES = Object.freeze({
+  store_products_low_stock: 'inventory_check'
+});
 
 function capabilityToToolName(id) {
   return String(id || '')
@@ -143,6 +152,10 @@ function buildToolRegistry({ capabilities, exposed = EXPOSED_CAPABILITIES } = {}
     if (!TOOL_NAME_PATTERN.test(definition.name)) throw new Error(`اسم أداة MCP غير صالح: ${definition.name}`);
     if (registry.has(definition.name)) throw new Error(`اسم أداة MCP مكرر: ${definition.name}`);
     registry.set(definition.name, { capability, definition });
+    const alias = TOOL_ALIASES[definition.name];
+    if (alias && !registry.has(alias)) {
+      registry.set(alias, { capability, definition: { ...definition, name: alias }, aliasOf: definition.name });
+    }
   }
   return registry;
 }
@@ -150,6 +163,7 @@ function buildToolRegistry({ capabilities, exposed = EXPOSED_CAPABILITIES } = {}
 module.exports = {
   EXPOSED_CAPABILITIES,
   STANDALONE_EXPOSED_CAPABILITIES,
+  TOOL_ALIASES,
   capabilityToToolName,
   ruleToJsonSchema,
   buildInputSchema,

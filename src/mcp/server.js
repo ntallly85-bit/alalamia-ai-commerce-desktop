@@ -1,11 +1,90 @@
 'use strict';
 
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
-const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
+const {
+  ListToolsRequestSchema,
+  CallToolRequestSchema,
+  ListResourcesRequestSchema,
+  ReadResourceRequestSchema,
+  ListPromptsRequestSchema,
+  GetPromptRequestSchema
+} = require('@modelcontextprotocol/sdk/types.js');
 const { buildToolRegistry } = require('./tool-map');
 
 const SERVER_INFO = Object.freeze({ name: 'alalamia-ops', version: '0.1.0' });
 const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_RATE_LIMIT = Object.freeze({ windowMs: 60000, maxCalls: 60 });
+
+// Phase 3 Task 1 (read-only resources): fixed URIs backed only by existing
+// read-only capabilities, executed through the same audited path as tools.
+// No new data access is introduced here.
+const RESOURCE_DEFINITIONS = Object.freeze([
+  { uri: 'alalamia://system/health', name: 'system_health', capabilityId: 'system.health', mimeType: 'application/json', description: 'صحة النظام والأجزاء الداخلية' },
+  { uri: 'alalamia://store/sales-summary', name: 'store_sales_summary', capabilityId: 'store.sales.summary', mimeType: 'application/json', description: 'ملخص مبيعات المتجر (آخر 7 أيام)' },
+  { uri: 'alalamia://inventory/low-stock', name: 'inventory_low_stock', capabilityId: 'store.products.low_stock', mimeType: 'application/json', description: 'قائمة المنتجات منخفضة المخزون' },
+  { uri: 'alalamia://operations/daily-report', name: 'operations_daily_report', capabilityId: 'operations.daily_report', mimeType: 'application/json', description: 'تقرير العمليات اليومي' }
+]);
+
+// Phase 3 Task 1 (prompt templates): fixed Arabic templates that only instruct
+// a model to call existing read-only tools. They execute nothing by themselves.
+const PROMPT_DEFINITIONS = Object.freeze([
+  {
+    name: 'sales_analysis',
+    description: 'تحليل المبيعات من أدوات المتجر للقراءة فقط',
+    arguments: [{ name: 'days', description: 'عدد الأيام (1-90)', required: false }],
+    template: (a) => `استخدم أداة store_sales_summary لأآخر ${a.days || 7} يومًا ثم أداة store_products_sales إن لزم. لخّص الإيردات والاتجاه، واذكر أن صافي الربح غير قابل للحساب لغياب بيانات التكلفة. لا تقترح أي إجراء كتابي.`
+  },
+  {
+    name: 'inventory_analysis',
+    description: 'تحليل المخزون المنخفض من أداة الفحص للقراءة فقط',
+    arguments: [{ name: 'threshold', description: 'حد المخزون المنخفض', required: false }],
+    template: (a) => `استخدم أداة inventory_check بحد ${a.threshold || 5}. صنّف المنتجات حسب الخطورة واقترح إعادة طلب دون تنفيذ أي تعديل.`
+  },
+  {
+    name: 'customer_analysis',
+    description: 'تحليل العملاء من أدوات CRM للقراءة فقط',
+    arguments: [{ name: 'query', description: 'اسم أو رقم العميل (اختياري)', required: false }],
+    template: (a) => `استخدم أدوات crm_customers_search وcrm_customers_insights${a.query ? ` مع بحث «${a.query}»` : ''}. لخّص الأنماط دون إرسال أي رسائل ودون كشف بيانات حساسة زائدة.`
+  },
+  {
+    name: 'management_report',
+    description: 'تقرير إداري يومي من الموارد للقراءة فقط',
+    arguments: [],
+    template: () => 'اجمع موارد alalamia://system/health وalalamia://store/sales-summary وalalamia://operations/daily-report واكتب تقريرًا إداريًا موجزًا بالعربية: الصحة، المبيعات، المهام الفاشلة، وأي مخاطر. لا تنفّذ أي إجراء.'
+  },
+  {
+    name: 'campaign_draft_prep',
+    description: 'تحضير مسودة حملة (إعداد فقط، بلا إرسال)',
+    arguments: [{ name: 'segment', description: 'شريحة الجمهور المقترحة', required: false }],
+    template: (a) => `استخدم أدوات marketing_audience_preview وmarketing_templates_list${a.segment ? ` لشريحة «${a.segment}»` : ''} لاقتراح مسودة حملة للمراجعة البشرية فقط. ممنوع الإرسال أو الجدولة في هذه المرحلة.`
+  }
+]);
+
+/**
+ * Fixed-window per-tool limiter. Returns true when the call may proceed.
+ * Counters are keyed by the resolved capability id so a tool alias shares the
+ * same budget as its canonical tool.
+ */
+function createRateLimiter({ windowMs, maxCalls } = {}) {
+  const window = Number(windowMs) > 0 ? Number(windowMs) : DEFAULT_RATE_LIMIT.windowMs;
+  const max = Number(maxCalls) > 0 ? Math.floor(Number(maxCalls)) : DEFAULT_RATE_LIMIT.maxCalls;
+  const buckets = new Map();
+  return {
+    windowMs: window,
+    maxCalls: max,
+    tryAcquire(capabilityId, now = Date.now()) {
+      const key = String(capabilityId);
+      const bucket = buckets.get(key);
+      if (!bucket || now - bucket.startedAt >= window) {
+        buckets.set(key, { startedAt: now, count: 1 });
+        return true;
+      }
+      if (bucket.count >= max) return false;
+      bucket.count += 1;
+      return true;
+    }
+  };
+}
 
 function errorResult(code, message, extra = {}) {
   return {
@@ -60,14 +139,18 @@ function normalizeExecution(value) {
  * commandCenter.submitCapability (audit + approvals); the standalone STDIO server
  * falls back to capabilities.dispatch for read-only use.
  */
-function createMcpServer({ capabilities, logs, config = {}, exposed, timeoutMs, execute } = {}) {
+function createMcpServer({ capabilities, logs, config = {}, exposed, timeoutMs, execute, rateLimit } = {}) {
   const registry = buildToolRegistry({ capabilities, exposed });
   const toolTimeout = Number(timeoutMs ?? config?.mcp?.timeoutMs ?? process.env.ALALAMIA_MCP_TOOL_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS);
+  const rateLimiter = createRateLimiter({
+    windowMs: rateLimit?.windowMs ?? config?.mcp?.rateLimit?.windowMs ?? process.env.ALALAMIA_MCP_RATE_WINDOW_MS,
+    maxCalls: rateLimit?.maxCalls ?? config?.mcp?.rateLimit?.maxCalls ?? process.env.ALALAMIA_MCP_RATE_MAX_CALLS
+  });
   const run = typeof execute === 'function'
     ? execute
     : ({ capability, params, employeeId }) => capabilities.dispatch({ capability, params, employeeId });
 
-  const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
+  const server = new Server(SERVER_INFO, { capabilities: { tools: {}, resources: {}, prompts: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [...registry.values()].map((entry) => entry.definition)
@@ -85,6 +168,14 @@ function createMcpServer({ capabilities, logs, config = {}, exposed, timeoutMs, 
     // registry change can never turn an approval into an implicit execution.
     if (entry.capability.approval === true) {
       return errorResult('APPROVAL_REQUIRED', 'هذه العملية تتطلب موافقة إدارية ولا تُنفذ عبر MCP', { capability: entry.capability.id });
+    }
+    if (!rateLimiter.tryAcquire(entry.capability.id)) {
+      logs?.warn?.('mcp', 'تجاوز حد استدعاء أداة MCP', { tool: name, capability: entry.capability.id });
+      return errorResult('RATE_LIMITED', `تم تجاوز حد الاستدعاء للأداة ${entry.capability.id}. حاول بعد انتهاء النافذة الحالية`, {
+        capability: entry.capability.id,
+        limit: rateLimiter.maxCalls,
+        windowMs: rateLimiter.windowMs
+      });
     }
 
     try {
@@ -128,13 +219,69 @@ function createMcpServer({ capabilities, logs, config = {}, exposed, timeoutMs, 
     }
   });
 
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+    resources: RESOURCE_DEFINITIONS
+      .filter((resource) => registry.has(resource.capabilityId.replace(/\./g, '_')) || [...registry.values()].some((e) => e.capability.id === resource.capabilityId))
+      .map(({ uri, name, mimeType, description }) => ({ uri, name, mimeType, description }))
+  }));
+
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    const uri = String(request?.params?.uri || '');
+    const resource = RESOURCE_DEFINITIONS.find((entry) => entry.uri === uri);
+    if (!resource) throw Object.assign(new Error(`المورد غير موجود: ${uri}`), { code: 'RESOURCE_NOT_FOUND' });
+    if (!rateLimiter.tryAcquire(resource.capabilityId)) {
+      throw Object.assign(new Error('تم تجاوز حد الاستدعاء للمورد'), { code: 'RATE_LIMITED' });
+    }
+    const outcome = normalizeExecution(await withTimeout(
+      run({ capability: resource.capabilityId, params: {}, employeeId: null }),
+      toolTimeout,
+      () => Object.assign(new Error('انتهت مهلة قراءة مورد MCP'), { code: 'MCP_TOOL_TIMEOUT' })
+    ));
+    if (outcome.status !== 'succeeded') {
+      throw Object.assign(new Error(outcome.error || 'فشلت قراءة المورد'), { code: 'MCP_RESOURCE_FAILED' });
+    }
+    return {
+      contents: [{
+        uri: resource.uri,
+        mimeType: resource.mimeType,
+        text: JSON.stringify(outcome.result ?? null)
+      }]
+    };
+  });
+
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+    prompts: PROMPT_DEFINITIONS.map(({ name, description, arguments: args }) => ({ name, description, arguments: args }))
+  }));
+
+  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    const name = String(request?.params?.name || '');
+    const prompt = PROMPT_DEFINITIONS.find((entry) => entry.name === name);
+    if (!prompt) throw Object.assign(new Error(`القالب غير موجود: ${name}`), { code: 'PROMPT_NOT_FOUND' });
+    return {
+      description: prompt.description,
+      messages: [{ role: 'user', content: { type: 'text', text: prompt.template(request?.params?.arguments || {}) } }]
+    };
+  });
+
   return {
     server,
     registry,
+    rateLimiter,
+    resources: RESOURCE_DEFINITIONS.map(({ uri, name, mimeType, description }) => ({ uri, name, mimeType, description })),
+    prompts: PROMPT_DEFINITIONS.map(({ name, description, arguments: args }) => ({ name, description, arguments: args })),
     toolNames: [...registry.keys()],
     definitions: [...registry.values()].map((entry) => entry.definition),
     async close() { await server.close(); }
   };
 }
 
-module.exports = { createMcpServer, normalizeExecution, SERVER_INFO, DEFAULT_TIMEOUT_MS };
+module.exports = {
+  createMcpServer,
+  createRateLimiter,
+  normalizeExecution,
+  SERVER_INFO,
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_RATE_LIMIT,
+  RESOURCE_DEFINITIONS,
+  PROMPT_DEFINITIONS
+};
