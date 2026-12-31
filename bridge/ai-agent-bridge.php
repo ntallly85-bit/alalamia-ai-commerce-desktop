@@ -2139,6 +2139,12 @@ function alamia_customer_notification_targets(array $payload): array
         }
 
         $state = $eligibility->evaluate($customerId, $phone);
+        $optOutStatus = (string) ($state['opt_out']['status'] ?? 'unknown');
+        $optOutBoolean = $state['opt_out_boolean'] ?? null;
+        // غياب سجل تفضيلات (opt_out_boolean = null وحالة unknown) يعني عدم وجود
+        // انسحاب صريح من العميل، لا حالة غير معروفة مانعة. الانسحاب الصريح
+        // (opted_out / true) يبقى مانعًا كما هو، وبقية شروط الأهلية لا تتغير.
+        $optOut = is_bool($optOutBoolean) ? $optOutBoolean : ($optOutStatus !== 'opted_out' ? false : true);
         $targets[] = [
             'customer_id' => $customerId,
             'token_count' => (int) ($state['token_count'] ?? 0),
@@ -2146,8 +2152,8 @@ function alamia_customer_notification_targets(array $payload): array
             'eligible' => (bool) ($state['eligible'] ?? false),
             'token_status' => (string) ($state['token_status'] ?? 'unknown'),
             'token_active_verified' => (bool) ($state['token_active_verified'] ?? false),
-            'opt_out' => $state['opt_out_boolean'] ?? null,
-            'opt_out_status' => (string) ($state['opt_out']['status'] ?? 'unknown'),
+            'opt_out' => $optOut,
+            'opt_out_status' => $optOutStatus,
             'opt_out_source' => $state['opt_out']['source'] ?? null,
             'opt_out_changed_at' => $state['opt_out']['changed_at'] ?? null,
             'token_states' => (array) ($state['token_states'] ?? []),
@@ -2188,7 +2194,7 @@ function alamia_test_action(string $action, array $payload): array
             ['customer_id' => 2, 'name' => 'عميل سلة تجريبي', 'phone' => '0507654321', 'orders_count' => 1, 'total_spent' => 25, 'last_order_at' => gmdate('c'), 'first_order_at' => gmdate('c'), 'avg_order_value' => 25, 'product_ids' => [101], 'product_names' => ['منتج اختبار'], 'abandoned_cart_count' => 1, 'last_cart_at' => gmdate('c')]
         ], 'total' => 2, 'from' => $payload['from'] ?? null, 'to' => $payload['to'] ?? null, 'currency' => 'USD', 'source' => 'fixture:test-mode'],
         'crm.customers.notification_targets' => ['targets' => [
-            ['customer_id' => 1, 'token_count' => 2, 'eligible' => true],
+            ['customer_id' => 1, 'token_count' => 2, 'eligible' => true, 'opt_out' => false],
             ['customer_id' => 2, 'token_count' => 0, 'eligible' => false]
         ], 'customer_count' => 2, 'eligible_customer_count' => 1, 'token_count' => 2, 'token_status' => 'registered_unverified', 'registry_enabled' => true, 'source' => 'fixture:test-mode'],
         'crm.audience.query' => ['mode' => $payload['mode'] ?? 'all', 'filters' => $payload['filters'] ?? [], 'recipients' => [

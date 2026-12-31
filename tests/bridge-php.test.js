@@ -103,6 +103,8 @@ test('PHP bridge enforces HMAC, replay protection and idempotency', { skip: !php
   assert.equal(targets.json.data.source, 'fixture:test-mode');
   assert.equal(targets.json.data.eligible_customer_count, 1);
   assert.equal(targets.json.data.token_count, 2);
+  // العميل المؤهل دون سجل انسحاب صريح: opt_out=false (لا null/unknown مانعة).
+  assert.equal(targets.json.data.targets.find((t) => t.customer_id === 1)?.opt_out, false);
 
   const audience = await request(port, 'crm.audience.query', { mode: 'all', filters: { spend_min: 100 } });
   assert.equal(audience.status, 200);
