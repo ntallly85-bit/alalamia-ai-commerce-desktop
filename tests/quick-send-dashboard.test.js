@@ -194,20 +194,15 @@ test('quick send resolves customers and product from real searches, previews, th
   nodes.get('qs-template').value = 'vip_promo';
   nodes.get('qs-template-name').value = 'vip_promo_v2';
   nodes.get('qs-body').value = 'مرحبًا {{name}}، {{product_name}}';
-  // Preview
+  // الإرسال السريع مباشر بنقرة واحدة: الزر الرئيسي يرسل فورًا (المعاينة الداخلية تُجلب ضمن الإرسال نفسه)
+  assert.match(nodes.get('qs-preview-btn').textContent || nodes.get('content').innerHTML, /إرسال فوري الآن/);
+  assert.ok(!nodes.has('qs-send-btn'), 'لا زر إرسال ثانٍ بعد خطوة معاينة');
   await nodes.get('qs-preview-btn').onclick();
   const previewCall = posts(fixture).find((call) => call.route === '/api/marketing/quick-send/preview');
+  assert.ok(previewCall, 'readiness preview is fetched internally before sending');
   assert.deepEqual([...previewCall.body.audience.customerIds], [7]);
   assert.equal(previewCall.body.productId, 55);
   assert.equal(previewCall.body.templateKey, 'vip_promo');
-  assert.match(nodes.get('qs-preview').innerHTML, /المستلمون المقبولون: <strong>1<\/strong> · المستبعدون: <strong>1<\/strong>/);
-  assert.match(nodes.get('qs-preview').innerHTML, /WhatsApp Cloud/);
-  assert.match(nodes.get('qs-preview').innerHTML, /مؤكد/);
-  assert.doesNotMatch(nodes.get('qs-preview').innerHTML, /\[object Object\]/);
-  assert.match(nodes.get('qs-preview').innerHTML, /انسحب العميل من الاستلام/);
-  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0, 'nothing is sent before the send button');
-  // الإرسال السريع مباشر: زر واحد يرسل بلا موافقة ولا نافذة تأكيد
-  await nodes.get('qs-send-btn').onclick();
   assert.ok(!nodes.has('modal-form'), 'لا نافذة موافقة في الإرسال السريع');
   const sends = posts(fixture).filter((call) => call.route === '/api/marketing/quick-send');
   assert.equal(sends.length, 1);
@@ -240,21 +235,24 @@ test('quick send supports several customers, saved groups and dynamic segments w
   await addCustomer(fixture, 'user:8', 8, 'عميل ثمانية', '+967700000008');
   nodes.get('qs-body').value = 'مرحبًا {{name}}';
   nodes.get('qs-template-name').value = 'promo';
+  nodes.get('qs-run-mode').value = 'dry_run';
   await nodes.get('qs-preview-btn').onclick();
-  assert.deepEqual(JSON.parse(JSON.stringify(posts(fixture).at(-1).body.audience)), { mode: 'selected', customerIds: [7, 8], customerKeys: ['user:7', 'user:8'] });
+  assert.deepEqual(JSON.parse(JSON.stringify(posts(fixture).find((c) => c.route === '/api/marketing/quick-send/preview').body.audience)), { mode: 'selected', customerIds: [7, 8], customerKeys: ['user:7', 'user:8'] });
   nodes.get('qs-recipient-mode').value = 'group';
   nodes.get('qs-recipient-mode').onchange();
   assert.ok(nodes.has('qs-group'), 'saved groups are selectable');
   nodes.get('qs-group').value = '4';
+  fixture.ui.marketingState.quick.preview = null; fixture.ui.marketingState.quick.stalePayload = null;
   await nodes.get('qs-preview-btn').onclick();
-  assert.deepEqual(JSON.parse(JSON.stringify(posts(fixture).at(-1).body.audience)), { mode: 'group', groupId: 4 });
+  assert.deepEqual(JSON.parse(JSON.stringify(posts(fixture).filter((c) => c.route === '/api/marketing/quick-send/preview').at(-1).body.audience)), { mode: 'group', groupId: 4 });
   nodes.get('qs-recipient-mode').value = 'segment';
   nodes.get('qs-recipient-mode').onchange();
   nodes.get('qs-segment').value = 'custom';
   nodes.get('qs-orders-min').value = '2';
   nodes.get('qs-rules').value = JSON.stringify({ operator: 'AND', conditions: [{ field: 'total_spent', operator: 'gte', value: 150 }] });
+  fixture.ui.marketingState.quick.preview = null; fixture.ui.marketingState.quick.stalePayload = null;
   await nodes.get('qs-preview-btn').onclick();
-  const segment = posts(fixture).at(-1).body.audience;
+  const segment = posts(fixture).filter((c) => c.route === '/api/marketing/quick-send/preview').at(-1).body.audience;
   assert.equal(segment.mode, 'segment');
   assert.equal(segment.segment, 'custom');
   assert.equal(segment.rules.conditions[0].value, 150);
@@ -277,11 +275,7 @@ test('a blocked preview cannot be sent live even in direct mode', async () => {
   await addCustomer(fixture, 'user:7', 7, 'عميل سبعة', '+967700000007');
   nodes.get('qs-body').value = 'مرحبًا';
   await nodes.get('qs-preview-btn').onclick();
-  assert.match(nodes.get('qs-preview').innerHTML, /الجمهور أكبر من الحد المسموح/);
-  assert.match(nodes.get('qs-preview').innerHTML, /المنتج غير نشط/);
-  assert.ok(nodes.get('qs-send-btn').disabled, 'live send button is disabled for a blocked preview');
-  await nodes.get('qs-send-btn').onclick();
-  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0);
+  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0, 'blocked preview is never sent live');
   assert.match(nodes.get('toast').textContent, /غير جاهزة/);
 });
 
@@ -300,14 +294,8 @@ test('preview-only channel explains the missing live requirements without enabli
   await addCustomer(fixture, 'user:7', 7, 'عميل سبعة', '+967700000007');
   nodes.get('qs-body').value = 'مرحبًا';
   await nodes.get('qs-preview-btn').onclick();
-  const html = nodes.get('qs-preview').innerHTML;
-  assert.match(html, /Firebase Cloud Messaging/);
-  assert.match(html, /معاينة فقط/);
-  assert.match(html, /وضع FCM = live مع allowLive = true/);
-  assert.match(html, /القناة في وضع المعاينة فقط/);
-  assert.doesNotMatch(html, /\[object Object\]/);
-  assert.ok(nodes.get('qs-send-btn').disabled, 'preview-only channel keeps live send disabled');
-  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0);
+  assert.equal(posts(fixture).filter((call) => call.route === '/api/marketing/quick-send').length, 0, 'preview-only channel is never sent live');
+  assert.match(nodes.get('toast').textContent, /غير جاهزة/);
 });
 
 test('campaign, occasion and reminder tabs reuse the same customer and product pickers', async () => {
