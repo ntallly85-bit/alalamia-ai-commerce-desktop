@@ -29,6 +29,13 @@ function createOfflineEngine({ tools, store, readOnly = false }) {
       await tools('handoff_to_employee', { reason: 'طلب العميل التحويل لموظف' });
       return { text: 'تم تحويل محادثتك إلى أحد الموظفين، وسيتواصل معك في أقرب وقت.', handoff: true, products: [] };
     }
+    if (intent === 'complaint') {
+      if (readOnly) {
+        return { text: 'هذه شكوى، وفي المحادثة الفعلية أحوّلها فورًا إلى موظف بشري مع ملخص. هذه معاينة فقط فلم يتم التحويل بعد.', products: [] };
+      }
+      await tools('handoff_to_employee', { reason: `شكوى العميل: ${message.slice(0, 400)}` });
+      return { text: 'نعتذر عن الإزعاج. حوّلنا شكواك إلى موظف بشري ليتابعها معك شخصيًا في أقرب وقت.', handoff: true, products: [] };
+    }
     if (intent === 'order') {
       return { text: 'حالة الطلبات تحتاج التحقق من هويتك أولًا، وهذه الخدمة غير مفعّلة بعد. تحب أحوّلك لموظف يتابع طلبك؟', products: [] };
     }

@@ -101,3 +101,28 @@ Physical-device test plan (NOT yet executed — listed, not claimed):
    dashboard without any token value being exposed.
 
 Status: implemented locally, **not committed** — awaiting owner approval.
+
+## Task 5 — AI Engine activation (offline-first) (2026-12-31, no cloud calls)
+
+Verified already in place (no rebuild):
+- Local Ollama seeded by default (`qwen2.5:1.5b`, `127.0.0.1:11434`, priority 1);
+  OpenAI-compatible provider optional. Disabled providers are never used.
+- Reply chain in `agent.js`: store grounding → providers in priority order →
+  deterministic Arabic offline engine. Replies are Arabic-verified; invented
+  numbers are rejected and corrected once, then grounded text is used.
+- No raw SQL anywhere in `ai-engine`: the model only calls service tools
+  (`search_products`, cart, checkout link, order draft, handoff...).
+- RAG: SQLite knowledge (`knowledge-loader`) + grounded product facts.
+
+Added in Task 5 (the one gap found):
+- `complaint` intent in `grounding.detectIntent` (Arabic/English patterns:
+  شكوى/تأخر الطلب/لم يصل/مكسور...). Clear complaints now take the same
+  immediate human-handoff path as explicit handoff requests — in `gather`,
+  in the agent direct-reply list, and in the deterministic offline engine —
+  with the complaint text passed as the handoff reason (summary). Preview
+  mode (`readOnly`) never performs a real transfer. Simple questions
+  (price/stock/search) are unaffected.
+- Tests: 3 new cases in `tests/offline.test.js` (complaint → handoff with
+  summary, complaint preview → no transfer, price question → no handoff).
+
+Status: implemented locally, **not committed** — awaiting owner approval.

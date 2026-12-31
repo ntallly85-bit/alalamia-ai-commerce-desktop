@@ -36,3 +36,37 @@ test('offline engine explains empty cart and handoff', async () => {
   const handoff = await engine.reply('أريد موظف');
   assert.equal(handoff.handoff, true);
 });
+
+test('offline engine routes clear complaints to a human with a summary', async () => {
+  const calls = [];
+  const tools = async (name, args) => {
+    calls.push({ name, args });
+    if (name === 'handoff_to_employee') return { status: 'handed_off' };
+    return { echo: { name, args } };
+  };
+  const engine = createOfflineEngine({ tools, store: {} });
+  const reply = await engine.reply('عندي شكوى، الطلب تأخر ولم يصل');
+  assert.equal(reply.handoff, true);
+  assert.match(reply.text, /شكواك/);
+  const handoffCall = calls.find((c) => c.name === 'handoff_to_employee');
+  assert.ok(handoffCall, 'expected a handoff tool call');
+  assert.match(handoffCall.args.reason, /شكوى العميل/);
+});
+
+test('offline engine complaint preview does not perform a real handoff', async () => {
+  let handoffs = 0;
+  const tools = async (name) => {
+    if (name === 'handoff_to_employee') { handoffs += 1; return { status: 'handed_off' }; }
+    return {};
+  };
+  const engine = createOfflineEngine({ tools, store: {}, readOnly: true });
+  const reply = await engine.reply('تجربة سيئة جدا، المنتج مكسور');
+  assert.equal(handoffs, 0);
+  assert.match(reply.text, /معاينة/);
+});
+
+test('offline engine simple price question is not treated as a complaint', async () => {
+  const engine = createOfflineEngine({ tools: fakeTools(), store: {} });
+  const reply = await engine.reply('كم سعر العسل؟');
+  assert.notEqual(reply.handoff, true);
+});
