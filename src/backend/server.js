@@ -697,6 +697,36 @@ function createApiServer({ config, db, services, logs, events }) {
     return { received: messages.length };
   });
 
+  // Phase 7.2 — WAHA webhook (reply-only channel). HMAC-SHA512 over raw body;
+  // ACK 200 fast after verification, process async (WAHA retries non-2xx).
+  route('POST', /^\/webhooks\/waha$/, null, async ({ req, rawBody, res }) => {
+    services.waha.verifyWebhook({ rawBody, signature: req.headers['x-webhook-hmac'] });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    let envelope;
+    try { envelope = JSON.parse(rawBody || '{}'); } catch { return undefined; }
+    const parsed = services.waha.parseWebhook(envelope);
+    if (!parsed) return undefined;
+    // Auto-provision the local WAHA channel on first inbound message.
+    let channel = services.channels.listChannels({ includeSecrets: true })
+      .find((c) => c.type === 'whatsapp_web');
+    if (!channel) {
+      channel = services.channels.createChannel({ type: 'whatsapp_web', name: 'WhatsApp Web (WAHA)', config: { session: services.waha.session } });
+    }
+    if (parsed.meta.messageIds?.length) {
+      services.waha.sendSeen(parsed.meta.chatId, parsed.meta.messageIds).catch(() => {});
+    }
+    await services.channelManager.handleInbound({
+      channelId: channel.id, phone: parsed.phone, name: parsed.name, text: parsed.text, meta: parsed.meta
+    });
+    return undefined;
+  });
+  route('GET', /^\/api\/waha\/status$/, PERMISSIONS.CHANNELS_VIEW, async () => services.waha.status());
+  route('GET', /^\/api\/waha\/qr$/, PERMISSIONS.CHANNELS_VIEW, async () => {
+    const qr = await services.waha.getQrBase64();
+    return { mimetype: qr.mimetype, data: qr.data };
+  });
+
   function findWhatsAppChannel(phoneNumberId) {
     if (!phoneNumberId) return null;
     // البحث يحتاج appSecret/verifyToken، لذا تُقرأ الأسرار داخليًا فقط.
