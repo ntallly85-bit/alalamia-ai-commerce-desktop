@@ -99,13 +99,17 @@ function relayRawBody(): string
 /** Meta subscription handshake: GET ?hub.mode=subscribe&hub.verify_token=...&hub.challenge=... */
 function relayHandleMetaVerify(array $cfg): void
 {
-    if (($_GET['hub.mode'] ?? '') === 'subscribe'
-        && hash_equals((string) $cfg['verify_token'], (string) ($_GET['hub.verify_token'] ?? ''))
+    // PHP converts dots in query keys to underscores ($_GET['hub_mode']).
+    $mode = (string) ($_GET['hub_mode'] ?? $_GET['hub.mode'] ?? '');
+    $token = (string) ($_GET['hub_verify_token'] ?? $_GET['hub.verify_token'] ?? '');
+    $challenge = (string) ($_GET['hub_challenge'] ?? $_GET['hub.challenge'] ?? '');
+    if ($mode === 'subscribe'
+        && hash_equals((string) $cfg['verify_token'], $token)
     ) {
         http_response_code(200);
         header('Content-Type: text/plain; charset=utf-8');
         header('Cache-Control: no-store');
-        echo (string) ($_GET['hub.challenge'] ?? '');
+        echo $challenge;
         exit;
     }
     relayFail(403, 'VERIFY_FAILED', 'فشل التحقق من Webhook');
@@ -241,7 +245,9 @@ function relayMain(): void
         $cfg = relayConfig();
 
         // Meta verification handshake (GET, no signature).
-        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['hub.mode'])) {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
+            && (isset($_GET['hub_mode']) || isset($_GET['hub.mode']))
+        ) {
             relayHandleMetaVerify($cfg);
         }
 
