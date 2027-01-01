@@ -15,6 +15,7 @@ const { createEnvironmentsService } = require('./services/environments');
 const { createSshConnectionsService } = require('./services/ssh-connections');
 const { createMessagingService } = require('./services/messaging');
 const { createChannelsService } = require('./services/channels');
+const { createWhatsAppNumbersService } = require('./services/whatsapp-numbers');
 const { createWahaService } = require('./services/waha');
 const { createConversionsApiService } = require('./services/conversions-api');
 const { createMetaAdsService } = require('./services/meta-ads');
@@ -165,6 +166,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   })();
   waha.manager = wahaManager;
   const channels = createChannelsService({ db, key, logs, events, waha });
+  const whatsappNumbers = createWhatsAppNumbersService({ channels, logs });
   const conversionsApi = createConversionsApiService({ db, key, logs });
   const metaAds = createMetaAdsService({ db, key, logs });
   const backup = createBackupService({ db, dataDir: resolvedDataDir, logs, keep: config.maintenance.backupKeep });
@@ -264,7 +266,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   }));
   const dialogueStore = createDialogueStore({ db });
   const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks, mcp, mcpSelector });
-  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter, orderDrafts });
+  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter, orderDrafts, whatsappNumbers });
   let aiStatusRefreshTimer = null;
   aiStatusShim.__refresh = () => {
     try {
@@ -280,7 +282,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   aiStatusRefreshTimer.unref?.();
   const automation = createAutomationCenter({ db, logs, commandCenter });
   commandCenter.attachAutomation(automation);
-  const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events, config });
+  const channelManager = createChannelManager({ db, channels, messaging, agent, logs, events, config, whatsappNumbers });
   const androidMessages = createAndroidMessagesService({ db, messaging, logs });
   // Jeeb wallet confirmation (Phase 2 Task 3): live customer notifications stay
   // OFF until the owner enables them; default is dry-run previews only.
@@ -297,7 +299,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     mcp,
     mcpSelector,
     provisioning,
-    channelManager, waha,
+    channelManager, waha, whatsappNumbers,
     async aiProviderModels(providerId) {
       const row = admin.listAiProviders(true).find((item) => item.id === Number(providerId));
       if (!row) throw notFound('المزود غير موجود');
