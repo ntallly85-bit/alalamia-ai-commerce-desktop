@@ -391,6 +391,39 @@ function createChannelsService({ db, key, logs, events, waha }) {
     return true;
   }
 
+  // Interactive list reply (Meta). Reply-only phase: callers must only invoke
+  // this inside the 24h customer-service window opened by an inbound message;
+  // outside that window Meta would require a paid template, which this phase
+  // deliberately never sends without the owner's explicit approval.
+  async function sendInteractiveList(channel, toPhone, payload) {
+    const full = (channel?.id ? getChannel(channel.id, { includeSecrets: true }) : null) || channel;
+    if (!full || full.type !== 'whatsapp_cloud') throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, 'القائمة التفاعلية متاحة لقنوات WhatsApp Cloud فقط', 503);
+    const cfg = normalizeMetaConfig(full.config || {});
+    if (!cfg.phoneNumberId || !cfg.accessToken) {
+      throw new AppError(ERROR_CODES.BRIDGE_CONFIG, 'بيانات WhatsApp Cloud غير مكتملة', 503);
+    }
+    if (!payload || payload.type !== 'interactive' || !payload.interactive) {
+      throw badRequest('حمولة قائمة تفاعلية صالحة مطلوبة');
+    }
+    const res = await fetch(`https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.accessToken}` },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: String(toPhone).replace(/[^\d]/g, ''),
+        recipient_type: 'individual',
+        ...payload
+      }),
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      logs.error('channels', 'فشل إرسال قائمة WhatsApp التفاعلية', { status: res.status, error: data?.error?.message });
+      throw new AppError(ERROR_CODES.UPSTREAM_UNAVAILABLE, data?.error?.message || 'فشل إرسال القائمة التفاعلية', 502);
+    }
+    return { sent: true, provider: 'whatsapp_cloud', messageId: data?.messages?.[0]?.id || null };
+  }
+
   function verifyWebhookSignature(rawBody, signature, appSecret) {
     if (!signature || !appSecret) return false;
     const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
@@ -424,7 +457,7 @@ function createChannelsService({ db, key, logs, events, waha }) {
 
   return {
     listChannels, getChannel, createChannel, updateChannel, deleteChannel,
-    addAccount, updateAccount, deleteAccount, testChannel, sendText, listTemplates, sendTemplate,
+    addAccount, updateAccount, deleteAccount, testChannel, sendText, sendInteractiveList, listTemplates, sendTemplate,
     verifyWebhookSignature, verifyWebhookRequest, parseWhatsAppWebhook
   };
 }

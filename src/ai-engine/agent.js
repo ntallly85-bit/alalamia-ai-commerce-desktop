@@ -64,7 +64,7 @@ function verifyReplyText({ text, userText = '', facts = '', verifyPrices = true 
   return { ok: true };
 }
 
-function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore, orderDrafts }) {
+function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore, orderDrafts, whatsappNumbers }) {
   const customerDialogue = createCustomerDialogue({ store, messaging, logs, dialogueStore: dialogueStore || createDialogueStore({ db }) });
   // ملفات المعرفة تُقرأ عند كل بناء برومبت وتُكاش حتى يتغيّر الملف.
   const knowledgeLoader = createKnowledgeLoader({
@@ -101,6 +101,14 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     const custom = admin.getActiveAiPrompt?.() || '';
     const persona = admin.getAiPersona?.() || {};
     const agentInstruction = commandCenter?.agents?.().find?.((item) => item.key === 'customer_service')?.instructions;
+    // Per-number WhatsApp profile (general/custom): the same single bot serves
+    // every number; a custom number only adds its persona/services overlay.
+    let numberOverlay = '';
+    try {
+      if (whatsappNumbers?.profileForChannelId && conversation?.channelId) {
+        numberOverlay = whatsappNumbers.promptOverlay(whatsappNumbers.profileForChannelId(conversation.channelId));
+      }
+    } catch { numberOverlay = ''; }
     const localKnowledge = store.searchLocalKnowledge?.(userText, 5) || [];
     const knowledgeLine = localKnowledge.length
       ? `\nمعلومات موثوقة من قاعدة معرفة المتجر (استخدمها عند انطباقها):\n${localKnowledge.map((doc) => `### ${doc.title}\n${doc.content}`).join('\n').slice(0, 8000)}`
@@ -114,6 +122,7 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
       custom ? `\n=== تعليمات إضافية من إدارة المتجر (مكمّلة ولا تلغي القواعد الإلزامية) ===\n${custom}` : '',
       `\nإعدادات الشخصية: اللغة العربية، اللهجة ${persona.dialect || 'fusha'}، الأسلوب ${persona.tone || 'professional'}، مستوى التفصيل ${persona.verbosity || 'concise'}.\nقاعدة العملاء: ${persona.customerRules || 'لا تخترع الأسعار أو المخزون.'}`,
       agentInstruction ? `\nتعليمات وكيل خدمة العملاء:\n${agentInstruction}` : '',
+      numberOverlay,
       knowledgeLine,
       fileKnowledge ? `\n${fileKnowledge}` : '',
       customerLine,

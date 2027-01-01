@@ -1543,6 +1543,9 @@ async function renderWhatsapp() {
     <div class="table-wrap"><table><thead><tr><th>القناة</th><th>الرقم</th><th>التسمية</th><th>الحالة</th></tr></thead><tbody>
     ${whatsapp.flatMap((c) => c.accounts.map((a) => `<tr><td>${esc(c.name)}</td><td dir="ltr">${esc(a.phone)}</td><td>${esc(a.label || '—')}</td><td><span class="badge ${esc(a.status)}">${channelStatus(a.status)}</span></td></tr>`)).join('') || '<tr><td colspan="4" class="empty">لا حسابات مرتبطة</td></tr>'}
     </tbody></table></div></div>
+    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>أرقام WhatsApp Business — البوت الموحد</h3></div>
+    <div class="note">بوت واحد لجميع الأرقام: الوضع العام يقدم كل الخدمات، والوضع المخصص يحدد خدمات وشخصية وترحيب وقائمة كل رقم. الرد دائمًا من نفس الرقم المستقبِل، وداخل نافذة خدمة العملاء المجانية فقط — لا حملات ولا قوالب مدفوعة في هذه المرحلة.</div>
+    <div id="wa-numbers-box" class="note">جارٍ تحميل الأرقام…</div></div>
     <div class="card" style="margin-top:14px"><div class="toolbar"><h3>جسر واتساب (Relay)</h3><button class="btn" id="relay-poll">سحب رسالة الآن</button>
       <button class="btn" id="relay-poller-toggle">تشغيل السحب التلقائي</button></div>
     <div id="relay-status" class="note">جارٍ فحص الإعداد…</div>
@@ -1553,6 +1556,7 @@ async function renderWhatsapp() {
     <div id="waha-qr" style="margin-top:10px"></div></div>`;
   $('#open-whatsapp-web').onclick = openWhatsappWebManually;
   loadWahaStatus();
+  loadWhatsappNumbers();
   $('#waha-ensure').onclick = async () => {
     try {
       // Electron IPC إن وُجد، وإلا مسار الخادم (Termux/Headless) — نفس السلوك.
@@ -1591,6 +1595,118 @@ async function renderWhatsapp() {
     loadRelayPoller();
   };
   loadRelayPoller();
+}
+
+const WA_SERVICE_LABELS = { products: 'المنتجات والأسعار', suggestions: 'اقتراح المنتجات', new_order: 'إنشاء طلب جديد', order_tracking: 'متابعة الطلبات والشحن', payment_help: 'الاستفسار عن الدفع', returns: 'الاستبدال والاسترجاع', employee: 'التحدث مع موظف' };
+
+async function loadWhatsappNumbers() {
+  const box = $('#wa-numbers-box');
+  if (!box) return;
+  try {
+    const data = await api('/api/whatsapp/numbers');
+    const items = data.items || [];
+    if (!items.length) {
+      box.innerHTML = 'لا أرقام WhatsApp Business مهيأة بعد. أضف قناة WhatsApp Cloud من القنوات وسيظهر رقمها هنا جاهزًا للربط لاحقًا.';
+      return;
+    }
+    box.innerHTML = items.map((n) => waNumberCardHtml(n)).join('');
+    items.forEach((n) => bindWaNumberCard(n));
+  } catch (error) {
+    box.textContent = error.message;
+  }
+}
+
+function waNumberCardHtml(n) {
+  const p = n.profile || {};
+  const custom = p.mode === 'custom';
+  const services = p.services || Object.keys(WA_SERVICE_LABELS);
+  const menu = p.menu || [];
+  return `<div class="approval-card" data-wa-number="${esc(n.channelId)}" style="margin-top:10px">
+    <div class="approval-title">#${esc(n.channelId)} · ${esc(n.name)} · <span dir="ltr">${esc(n.displayPhoneNumber || n.phoneNumberId || 'بدون رقم ظاهر')}</span> · ${esc(n.status)}</div>
+    <label class="field">الوضع<select data-wa-mode>
+      <option value="general" ${!custom ? 'selected' : ''}>عام — كل خدمات البوت</option>
+      <option value="custom" ${custom ? 'selected' : ''}>مخصص — خدمات وشخصية هذا الرقم فقط</option></select></label>
+    <div data-wa-custom ${custom ? '' : 'hidden'}>
+      <label class="field">رسالة الترحيب<textarea data-wa-welcome rows="2" placeholder="تُستخدم عند بدء محادثة جديدة على هذا الرقم">${esc(p.welcomeText || '')}</textarea></label>
+      <div class="form-grid">
+        <label class="field">اللهجة<input data-wa-dialect value="${esc(p.persona?.dialect || '')}" placeholder="مثال: يمنية"></label>
+        <label class="field">الأسلوب<input data-wa-tone value="${esc(p.persona?.tone || '')}" placeholder="مثال: ودود ومختصر"></label>
+        <label class="field">مستوى التفصيل<input data-wa-verbosity value="${esc(p.persona?.verbosity || '')}" placeholder="مثال: concise"></label>
+      </div>
+      <label class="field">قواعد إضافية لهذا الرقم<textarea data-wa-rules rows="2">${esc(p.persona?.customerRules || '')}</textarea></label>
+      <div><strong>خدمات هذا الرقم:</strong> ${Object.entries(WA_SERVICE_LABELS).map(([key, label]) => `<label style="display:inline-block;margin:4px 8px"><input type="checkbox" data-wa-service="${esc(key)}" ${services.includes(key) ? 'checked' : ''}> ${esc(label)}</label>`).join('')}</div>
+      <div><strong>قائمة الخدمات داخل واتساب:</strong>
+        <label style="display:inline-block;margin:4px 8px"><input type="checkbox" data-wa-menu-enabled ${p.menuEnabled !== false ? 'checked' : ''}> إظهار القائمة</label>
+        <label style="display:inline-block;margin:4px 8px"><input type="checkbox" data-wa-free-text ${p.allowFreeText !== false ? 'checked' : ''}> السماح بالكتابة الحرة دائمًا</label>
+        ${menu.map((item, i) => `<div style="display:flex;gap:6px;align-items:center;margin:4px 0" data-wa-menu-row="${esc(item.key)}">
+          <input type="checkbox" data-wa-menu-on ${item.enabled !== false ? 'checked' : ''}>
+          <input data-wa-menu-title value="${esc(item.title)}" style="flex:1">
+          <input data-wa-menu-desc value="${esc(item.description || '')}" placeholder="وصف قصير" style="flex:1">
+          <button type="button" class="btn sm" data-wa-menu-up ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="btn sm" data-wa-menu-down ${i === menu.length - 1 ? 'disabled' : ''}>↓</button></div>`).join('')}
+      </div>
+    </div>
+    <div style="margin-top:8px"><button type="button" class="btn sm primary" data-wa-save>حفظ إعدادات الرقم</button>
+    <button type="button" class="btn sm" data-wa-preview>معاينة القائمة والشخصية</button></div>
+    <div class="note" data-wa-result hidden></div></div>`;
+}
+
+function readWaNumberCard(card) {
+  const mode = card.querySelector('[data-wa-mode]')?.value || 'general';
+  const services = [...card.querySelectorAll('[data-wa-service]:checked')].map((el) => el.dataset.waService);
+  const menu = [...card.querySelectorAll('[data-wa-menu-row]')].map((row) => ({
+    key: row.dataset.waMenuRow,
+    title: row.querySelector('[data-wa-menu-title]')?.value || '',
+    description: row.querySelector('[data-wa-menu-desc]')?.value || '',
+    enabled: row.querySelector('[data-wa-menu-on]')?.checked !== false
+  }));
+  return {
+    mode,
+    welcomeText: card.querySelector('[data-wa-welcome]')?.value || '',
+    persona: {
+      dialect: card.querySelector('[data-wa-dialect]')?.value || '',
+      tone: card.querySelector('[data-wa-tone]')?.value || '',
+      verbosity: card.querySelector('[data-wa-verbosity]')?.value || '',
+      customerRules: card.querySelector('[data-wa-rules]')?.value || ''
+    },
+    services,
+    menu,
+    menuEnabled: card.querySelector('[data-wa-menu-enabled]')?.checked !== false,
+    allowFreeText: card.querySelector('[data-wa-free-text]')?.checked !== false
+  };
+}
+
+function bindWaNumberCard(n) {
+  const card = document.querySelector(`[data-wa-number="${CSS.escape(String(n.channelId))}"]`);
+  if (!card) return;
+  const modeSel = card.querySelector('[data-wa-mode]');
+  const customBox = card.querySelector('[data-wa-custom]');
+  modeSel?.addEventListener('change', () => { if (customBox) customBox.hidden = modeSel.value !== 'custom'; });
+  card.querySelectorAll('[data-wa-menu-up],[data-wa-menu-down]').forEach((btn) => {
+    btn.onclick = () => {
+      const row = btn.closest('[data-wa-menu-row]');
+      if (!row) return;
+      if (btn.hasAttribute('data-wa-menu-up')) row.previousElementSibling?.before(row);
+      else row.nextElementSibling?.after(row);
+    };
+  });
+  const result = card.querySelector('[data-wa-result]');
+  card.querySelector('[data-wa-save]')?.addEventListener('click', async () => {
+    try {
+      await api(`/api/whatsapp/numbers/${encodeURIComponent(n.channelId)}/profile`, { method: 'PUT', body: readWaNumberCard(card) });
+      toast('تم حفظ إعدادات الرقم', 'ok');
+      loadWhatsappNumbers();
+    } catch (error) { toast(error.message, 'error'); }
+  });
+  card.querySelector('[data-wa-preview]')?.addEventListener('click', async () => {
+    try {
+      const preview = await api(`/api/whatsapp/numbers/${encodeURIComponent(n.channelId)}/menu-preview`, { method: 'POST', body: { profile: readWaNumberCard(card) } });
+      if (result) {
+        result.hidden = false;
+        result.innerHTML = `<strong>القائمة الفعالة:</strong> ${esc((preview.menu || []).map((m) => m.title).join('، ') || 'لا عناصر')}<br><strong>خدمات الرقم:</strong> ${esc((preview.profile?.services || []).join('، '))}${preview.promptOverlay ? `<br><span class="small muted">${esc(preview.promptOverlay.slice(0, 600))}</span>` : ''}`;
+      }
+    } catch (error) { toast(error.message, 'error'); }
+  });
 }
 
 async function loadRelayPoller() {

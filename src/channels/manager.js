@@ -7,7 +7,7 @@ const { createMessageDebouncer } = require('./message-debouncer');
 const FALLBACK_TEXT = 'تعذر تجهيز رد الآن بسبب مشكلة مؤقتة في المحرك الآلي. تحب أحوّلك لموظف بشري يكمل معك؟';
 const MAX_SUGGESTIONS = 200;
 
-function createChannelManager({ db, channels, messaging, agent, logs, events, config }) {
+function createChannelManager({ db, channels, messaging, agent, logs, events, config, whatsappNumbers }) {
   const debouncer = createMessageDebouncer({
     delayMs: config?.channels?.messageDebounceMs ?? config?.ai?.messageDebounceMs,
     maxWaitMs: config?.channels?.messageDebounceMaxMs ?? config?.ai?.messageDebounceMaxMs,
@@ -67,7 +67,14 @@ function createChannelManager({ db, channels, messaging, agent, logs, events, co
     if (!fresh || !fresh.aiEnabled || fresh.status === 'pending' || fresh.status === 'assigned') {
       return { replied: false, skipped: 'not_replyable' };
     }
-    const result = await agent.generateReply(conversationId, text);
+    // Interactive menu tap (list_reply id/title): answer with the number's own
+    // menu intent so the same bot continues from that service. Free text that
+    // is not a menu tap always falls through to the normal agent reply.
+    let profile = null;
+    try { profile = whatsappNumbers?.profileForChannelId?.(channelId) || null; } catch { profile = null; }
+    const menuKey = profile ? whatsappNumbers.menuIntentForText(text, profile) : null;
+    const effectiveText = menuKey ? `أريد خدمة: ${menuKey}` : text;
+    const result = await agent.generateReply(conversationId, effectiveText);
     const simulator = messaging.isSimulatorConversation?.(fresh) === true;
     if (replyMode() === 'copilot') {
       // وضع copilot: الرد اقتراح للموظف ولا يُرسل للعميل تلقائيًا.
@@ -109,19 +116,43 @@ function createChannelManager({ db, channels, messaging, agent, logs, events, co
     const { conversation, message } = inboundResult;
     events.emit('conversation.updated', { conversationId: conversation.id });
 
+    // First inbound on a WhatsApp Cloud number: reply from that same number
+    // with its interactive service list. This runs only because the customer
+    // just wrote (inside the free 24h service window) — never proactively,
+    // never as a paid template, and never outside WhatsApp Cloud.
+    let menuDelivery = null;
+    try {
+      const channel = channelId ? channels.getChannel?.(channelId) : null;
+      const profile = whatsappNumbers?.profileForChannelId?.(channelId) || null;
+      const isFirstInbound = (conversation.messages?.length || 0) <= 1;
+      if (channel?.type === 'whatsapp_cloud' && profile && whatsappNumbers.buildListMessage && isFirstInbound) {
+        const payload = whatsappNumbers.buildListMessage(profile);
+        if (payload && channels.sendInteractiveList) {
+          const withinWindow = whatsappNumbers.isWithinCustomerServiceWindow?.(message?.createdAt) !== false;
+          if (withinWindow) {
+            menuDelivery = await channels.sendInteractiveList(channel, phone, payload);
+            messaging.addMessage?.(conversation.id, 'assistant', 'قائمة خدمات المتجر', { menu: true, provider: 'whatsapp_cloud', messageId: menuDelivery?.messageId || null });
+          }
+        }
+      }
+    } catch (error) {
+      logs?.warn?.('channels', 'تعذر إرسال قائمة WhatsApp التفاعلية', { error: error.message, channelId });
+      menuDelivery = { sent: false, error: error.message };
+    }
+
     const fresh = messaging.getConversation(conversation.id);
     if (!autoReply || !fresh.aiEnabled || fresh.status === 'pending' || fresh.status === 'assigned') {
-      return { conversation, message, replied: false };
+      return { conversation, message, replied: false, menuDelivery };
     }
 
     const params = { conversationId: conversation.id, channelId, phone, text };
     if (debounce !== false && debouncer.isEnabled()) {
       const queued = debouncer.push(String(conversation.id), text, (merged) => safeRespond({ ...params, text: merged }));
       if (queued.buffered) {
-        return { conversation, message, replied: false, buffered: true, pending: queued.count, waitMs: queued.waitMs };
+        return { conversation, message, replied: false, buffered: true, pending: queued.count, waitMs: queued.waitMs, menuDelivery };
       }
     }
-    return { conversation, message, ...(await safeRespond(params)) };
+    return { conversation, message, menuDelivery, ...(await safeRespond(params)) };
   }
 
   async function sendFromEmployee(conversationId, employee, text) {

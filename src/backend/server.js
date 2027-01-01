@@ -493,6 +493,18 @@ function createApiServer({ config, db, services, logs, events }) {
   });
   route('POST', /^\/api\/channels\/(\d+)\/accounts$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.channels.addAccount(Number(params[0]), body));
 
+  // WhatsApp Business numbers: one bot, per-number general/custom profile.
+  // Reply-only phase — these routes only store profiles; nothing is sent
+  // proactively and no paid template is ever triggered from here.
+  route('GET', /^\/api\/whatsapp\/numbers$/, PERMISSIONS.CHANNELS_VIEW, () => ({ items: services.whatsappNumbers.listNumbers(), serviceKeys: services.whatsappNumbers.serviceKeys, defaultMenu: services.whatsappNumbers.defaultMenu }));
+  route('GET', /^\/api\/whatsapp\/numbers\/(\d+)$/, PERMISSIONS.CHANNELS_VIEW, ({ params }) => services.whatsappNumbers.getNumber(Number(params[0])));
+  route('PUT', /^\/api\/whatsapp\/numbers\/(\d+)\/profile$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.whatsappNumbers.updateNumberProfile(Number(params[0]), body || {}));
+  route('POST', /^\/api\/whatsapp\/numbers\/(\d+)\/menu-preview$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => {
+    const number = services.whatsappNumbers.getNumber(Number(params[0]));
+    const profile = body?.profile ? services.whatsappNumbers.updateNumberProfile(Number(params[0]), body.profile).profile : number.profile;
+    return { profile, menu: services.whatsappNumbers.activeMenuItems(profile), listMessage: services.whatsappNumbers.buildListMessage(profile), promptOverlay: services.whatsappNumbers.promptOverlay(profile) };
+  });
+
   route('GET', /^\/api\/ai\/providers$/, PERMISSIONS.AI_VIEW, () => ({ items: services.admin.listAiProviders() }));
   route('GET', /^\/api\/ai\/persona$/, PERMISSIONS.AI_VIEW, () => services.admin.getAiPersona());
   route('PUT', /^\/api\/ai\/persona$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.admin.saveAiPersona(body));
