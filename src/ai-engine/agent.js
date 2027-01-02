@@ -64,7 +64,7 @@ function verifyReplyText({ text, userText = '', facts = '', verifyPrices = true 
   return { ok: true };
 }
 
-function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore, orderDrafts, whatsappNumbers }) {
+function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore, orderDrafts, whatsappNumbers, kb }) {
   const customerDialogue = createCustomerDialogue({ store, messaging, logs, dialogueStore: dialogueStore || createDialogueStore({ db }) });
   // ملفات المعرفة تُقرأ عند كل بناء برومبت وتُكاش حتى يتغيّر الملف.
   const knowledgeLoader = createKnowledgeLoader({
@@ -113,6 +113,11 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     const knowledgeLine = localKnowledge.length
       ? `\nمعلومات موثوقة من قاعدة معرفة المتجر (استخدمها عند انطباقها):\n${localKnowledge.map((doc) => `### ${doc.title}\n${doc.content}`).join('\n').slice(0, 8000)}`
       : '';
+    // Knowledge-base admin entries (owner-curated, DB-backed) take priority
+    // over the file knowledge below but never override the anti-hallucination
+    // rules in SYSTEM_PROMPT/FINAL_RULES.
+    let kbBlock = '';
+    try { kbBlock = kb?.promptBlock ? kb.promptBlock(userText) : ''; } catch { kbBlock = ''; }
     const customerLine = conversation.customer?.name
       ? `\nاسم العميل: ${conversation.customer.name}.`
       : '\nاسم العميل غير معروف.';
@@ -124,6 +129,7 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
       agentInstruction ? `\nتعليمات وكيل خدمة العملاء:\n${agentInstruction}` : '',
       numberOverlay,
       knowledgeLine,
+      kbBlock,
       fileKnowledge ? `\n${fileKnowledge}` : '',
       customerLine,
       `\n${ground.facts}`,

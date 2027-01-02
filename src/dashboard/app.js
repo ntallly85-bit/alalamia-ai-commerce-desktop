@@ -4706,12 +4706,19 @@ async function renderMcp() {
 }
 
 async function renderKnowledge() {
-  const [status, documents] = await Promise.all([api('/api/knowledge/status'), api('/api/knowledge/documents')]);
+  const [status, documents, kbStats, kbList] = await Promise.all([
+    api('/api/knowledge/status'), api('/api/knowledge/documents'),
+    api('/api/kb/stats').catch(() => null), api('/api/kb/entries?limit=100').catch(() => ({ items: [] }))
+  ]);
+  const kbCategories = { product: 'منتج', usage: 'طريقة الاستخدام', contra: 'الموانع', ordering: 'الطلب', shipping: 'الشحن', payment: 'الدفع', policy: 'سياسات', faq: 'أسئلة شائعة', general: 'عام' };
+  const kbStatusLabel = (s) => s === 'published' ? 'منشور' : s === 'draft' ? 'مسودة' : 'مؤرشف';
   $('#content').innerHTML = `<div class="grid cards">
     <div class="card stat"><div><div class="num">${status.counts.category || 0}</div><div class="lbl">تصنيفات</div></div></div>
     <div class="card stat"><div><div class="num">${status.counts.brand || 0}</div><div class="lbl">علامات تجارية</div></div></div>
     <div class="card stat"><div><div class="num">${status.counts.vendor || 0}</div><div class="lbl">بائعون</div></div></div>
     <div class="card stat"><div><div class="num">${status.total + (status.documents || 0)}</div><div class="lbl">إجمالي عناصر المعرفة</div></div></div>
+    <div class="card stat"><div><div class="num">${kbStats?.total || 0}</div><div class="lbl">مدخلات قاعدة المعرفة (${kbStats?.published || 0} منشور)</div></div></div>
+    <div class="card stat"><div><div class="num">${kbStats?.questions || 0}</div><div class="lbl">صيغ أسئلة</div></div></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="toolbar"><h3>مزامنة معرفة المتجر</h3><button class="btn primary" id="sync-knowledge">مزامنة الآن</button></div>
     <p class="muted">آخر مزامنة: ${fmt(status.lastSync)}. المنتجات تُجلب مباشرة عند البحث، ولا يتم تخزين أسعار قديمة.</p>
@@ -4727,6 +4734,44 @@ async function renderKnowledge() {
     </form>
     <div id="knowledge-documents" style="margin-top:16px">${documents.items.map((doc) => `<div class="list-row"><div><strong>${esc(doc.title)}</strong><div class="muted small">${esc(doc.kind)} · ${fmt(doc.updatedAt)}</div><div class="small" style="white-space:pre-wrap;margin-top:4px">${esc(doc.content.slice(0, 300))}${doc.content.length > 300 ? '…' : ''}</div></div><button class="btn sm danger" data-delete-knowledge="${doc.id}">حذف</button></div>`).join('') || '<div class="empty">لا توجد مستندات محلية بعد</div>'}</div>
   </div>`;
+  $('#content').insertAdjacentHTML('beforeend', `
+  <div class="card" style="margin-top:16px">
+    <div class="toolbar"><h3>قاعدة معرفة البوت (مدخلات مُدارة)</h3>
+      <span class="muted">آخر تحديث: ${fmt(kbStats?.lastUpdatedAt)}</span>
+      <button class="btn" id="kb-export" type="button">تصدير JSON</button>
+      <label class="btn" style="cursor:pointer">استيراد JSON<input id="kb-import-file" type="file" accept=".json,application/json" hidden></label>
+    </div>
+    <p class="muted">معلومات لا يعرفها البوت (استخدام المنتجات، الموانع، الشحن، الدفع...). يستشيرها البوت عند الرد بأولوية عالية، ولا تلغي قواعد منع اختراع الأسعار أو المخزون.</p>
+    <form id="kb-form" class="grid" style="margin-top:12px">
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <label class="field">الفئة<select name="category" required>${Object.entries(kbCategories).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+        <label class="field">الحالة<select name="status"><option value="published">منشور</option><option value="draft">مسودة</option></select></label>
+      </div>
+      <div class="form-grid">
+        <label class="field">العنوان<input name="title" required maxlength="300" placeholder="شوكو — طريقة الاستخدام"></label>
+        <label class="field">الفئة الفرعية / المنتج<input name="subcategory" maxlength="120" placeholder="شوكو"></label>
+      </div>
+      <div class="form-grid">
+        <label class="field">صيغ السؤال (كل صيغة في سطر)<textarea name="questionVariants" rows="2" placeholder="كيف أستخدم شوكو؟"></textarea></label>
+        <label class="field">الكلمات المفتاحية (بفواصل)<input name="keywords" placeholder="شوكو، استخدام"></label>
+      </div>
+      <label class="field">الإجابة<textarea name="answer" required rows="5" placeholder="اكتب الإجابة الموثوقة التي سيعتمد عليها البوت..."></textarea></label>
+      <div class="form-grid">
+        <label class="field">SKU المنتج (اختياري)<input name="productSku" maxlength="80"></label>
+        <label class="field">الأولوية<input name="priority" type="number" value="0"></label>
+        <label class="field">من تاريخ<input name="effectiveFrom" type="date"></label>
+        <label class="field">إلى تاريخ<input name="effectiveTo" type="date"></label>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">حفظ المدخل</button><button class="btn" type="button" id="kb-reset">مدخل جديد</button></div>
+    </form>
+    <div class="toolbar" style="margin-top:16px">
+      <label class="field">بحث<input id="kb-q" placeholder="ابحث في العنوان أو الإجابة"></label>
+      <label class="field">الفئة<select id="kb-cat"><option value="">الكل</option>${Object.entries(kbCategories).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+      <label class="field">الحالة<select id="kb-status"><option value="">الكل</option><option value="published">منشور</option><option value="draft">مسودة</option><option value="archived">مؤرشف</option></select></label>
+    </div>
+    <div id="kb-list" style="margin-top:12px"></div>
+  </div>`);
   $('#knowledge-file').onchange = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -4747,6 +4792,97 @@ async function renderKnowledge() {
     const btn = $('#sync-knowledge'); btn.disabled = true; btn.textContent = 'جارٍ المزامنة…';
     try { const res = await api('/api/knowledge/sync', { method: 'POST' }); toast(`تمت المزامنة: ${res.categories} تصنيف، ${res.brands} علامة، ${res.vendors} بائع`, 'ok'); renderKnowledge(); }
     catch (error) { toast(error.message, 'error'); btn.disabled = false; btn.textContent = 'مزامنة الآن'; }
+  };
+  // --- قاعدة معرفة البوت (مدخلات مُدارة) ---
+  const kbForm = $('#kb-form');
+  const kbListEl = $('#kb-list');
+  const kbSplitLines = (v) => String(v || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  const kbSplitCsv = (v) => String(v || '').split(/[,،]/).map((s) => s.trim()).filter(Boolean);
+  function kbRowHtml(e) {
+    return `<div class="list-row"><div><strong>${esc(e.title)}</strong>
+      <div class="muted small">${esc(kbCategories[e.category] || e.category)} · ${esc(kbStatusLabel(e.status))} · إصدار ${esc(e.version)} · ${fmt(e.updatedAt)}</div>
+      <div class="small" style="white-space:pre-wrap;margin-top:4px">${esc(String(e.answer || '').slice(0, 300))}</div></div>
+      <div class="actions">
+        <button class="btn sm" data-kb-edit="${e.id}" type="button">تعديل</button>
+        ${e.status !== 'published' ? `<button class="btn sm primary" data-kb-publish="${e.id}" type="button">نشر</button>` : ''}
+        <button class="btn sm danger" data-kb-archive="${e.id}" type="button">أرشفة</button>
+      </div></div>`;
+  }
+  function renderKbList(items) {
+    kbListEl.innerHTML = items.map(kbRowHtml).join('') || '<div class="empty">لا توجد مدخلات مطابقة</div>';
+    kbListEl.querySelectorAll('[data-kb-edit]').forEach((b) => b.onclick = () => fillKbForm(b.dataset.kbEdit));
+    kbListEl.querySelectorAll('[data-kb-publish]').forEach((b) => b.onclick = async () => {
+      try { await api(`/api/kb/entries/${b.dataset.kbPublish}/publish`, { method: 'POST' }); toast('تم نشر المدخل', 'ok'); renderKnowledge(); }
+      catch (error) { toast(error.message, 'error'); }
+    });
+    kbListEl.querySelectorAll('[data-kb-archive]').forEach((b) => b.onclick = async () => {
+      try { await api(`/api/kb/entries/${b.dataset.kbArchive}`, { method: 'DELETE' }); toast('تمت أرشفة المدخل', 'ok'); renderKnowledge(); }
+      catch (error) { toast(error.message, 'error'); }
+    });
+  }
+  async function fillKbForm(id) {
+    try {
+      const e = await api(`/api/kb/entries/${id}`);
+      const f = kbForm.elements;
+      f.id.value = e.id; f.category.value = e.category; f.status.value = e.status === 'archived' ? 'draft' : e.status;
+      f.title.value = e.title || ''; f.subcategory.value = e.subcategory || '';
+      f.questionVariants.value = (e.questionVariants || []).join('\n');
+      f.keywords.value = (e.keywords || []).join('، ');
+      f.answer.value = e.answer || ''; f.productSku.value = e.product_sku || '';
+      f.priority.value = e.priority ?? 0;
+      f.effectiveFrom.value = e.effective_from ? String(e.effective_from).slice(0, 10) : '';
+      f.effectiveTo.value = e.effective_to ? String(e.effective_to).slice(0, 10) : '';
+      kbForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (error) { toast(error.message, 'error'); }
+  }
+  renderKbList(kbList.items || []);
+  kbForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const f = kbForm.elements;
+    const payload = {
+      category: f.category.value, status: f.status.value, title: f.title.value.trim(),
+      subcategory: f.subcategory.value.trim(), questionVariants: kbSplitLines(f.questionVariants.value),
+      keywords: kbSplitCsv(f.keywords.value), answer: f.answer.value.trim(),
+      productSku: f.productSku.value.trim(), priority: Number(f.priority.value) || 0,
+      effectiveFrom: f.effectiveFrom.value || null, effectiveTo: f.effectiveTo.value || null,
+    };
+    try {
+      if (f.id.value) await api(`/api/kb/entries/${f.id.value}`, { method: 'PUT', body: payload });
+      else await api('/api/kb/entries', { method: 'POST', body: payload });
+      toast('تم حفظ مدخل قاعدة المعرفة', 'ok'); renderKnowledge();
+    } catch (error) { toast(error.message, 'error'); }
+  };
+  $('#kb-reset').onclick = () => { kbForm.reset(); kbForm.elements.id.value = ''; };
+  async function reloadKbList() {
+    const q = new URLSearchParams();
+    if ($('#kb-q').value.trim()) q.set('q', $('#kb-q').value.trim());
+    if ($('#kb-cat').value) q.set('category', $('#kb-cat').value);
+    if ($('#kb-status').value) q.set('status', $('#kb-status').value);
+    q.set('limit', '100');
+    try { const res = await api(`/api/kb/entries?${q}`); renderKbList(res.items || []); }
+    catch (error) { toast(error.message, 'error'); }
+  }
+  ['kb-q', 'kb-cat', 'kb-status'].forEach((id) => { const el = document.getElementById(id); if (el) el.oninput = reloadKbList; });
+  $('#kb-export').onclick = async () => {
+    try {
+      const res = await api('/api/kb/export');
+      const blob = new Blob([JSON.stringify(res.items || [], null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'kb-entries.json'; a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (error) { toast(error.message, 'error'); }
+  };
+  $('#kb-import-file').onchange = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const items = Array.isArray(parsed) ? parsed : parsed.items;
+      const res = await api('/api/kb/import', { method: 'POST', body: { items } });
+      toast(`تم الاستيراد: ${res.created} مدخل${res.failed ? `، فشل ${res.failed}` : ''}`, res.failed ? 'error' : 'ok');
+      renderKnowledge();
+    } catch (error) { toast(error.message, 'error'); }
+    event.target.value = '';
   };
 }
 

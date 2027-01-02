@@ -219,6 +219,20 @@ function createApiServer({ config, db, services, logs, events }) {
     return services.channelManager.rejectSuggestion(params[0], employee, body?.reason);
   });
 
+  // قاعدة المعرفة: مدخلات يديرها مدير المتجر ويستشيرها البوت الحالي عند الرد.
+  route('GET', /^\/api\/kb\/entries$/, PERMISSIONS.AI_VIEW, ({ query }) => services.kb.listEntries({
+    category: query.category, status: query.status, q: query.q, page: query.page, limit: query.limit
+  }));
+  route('GET', /^\/api\/kb\/stats$/, PERMISSIONS.AI_VIEW, () => ({ ...services.kb.stats(), categories: services.kb.categories }));
+  route('POST', /^\/api\/kb\/entries$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.kb.createEntry(body || {}, employee));
+  route('GET', /^\/api\/kb\/entries\/(\d+)$/, PERMISSIONS.AI_VIEW, ({ params }) => services.kb.getEntry(Number(params[0])));
+  route('PUT', /^\/api\/kb\/entries\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.kb.updateEntry(Number(params[0]), body || {}));
+  route('DELETE', /^\/api\/kb\/entries\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.kb.archiveEntry(Number(params[0])));
+  route('POST', /^\/api\/kb\/entries\/(\d+)\/publish$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.kb.publishEntry(Number(params[0])));
+  route('POST', /^\/api\/kb\/import$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.kb.importEntries(body?.items || body));
+  route('GET', /^\/api\/kb\/export$/, PERMISSIONS.AI_MANAGE, ({ query }) => ({ items: services.kb.exportEntries({ status: query.status }) }));
+  route('POST', /^\/api\/kb\/search$/, PERMISSIONS.AI_VIEW, ({ body }) => ({ items: services.kb.retrieve(body?.q || body?.text || '', { limit: body?.limit || 3 }) }));
+
   // مسودات الطلبات المحادثية وإحصاءات البوت.
   route('GET', /^\/api\/order-drafts$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => services.orderDrafts.list({
     status: query.status, phone: query.phone, limit: query.limit
