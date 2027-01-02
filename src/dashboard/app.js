@@ -169,6 +169,7 @@ const TITLES = {
   logs: ['سجل الأخطاء', 'أحداث النظام والأخطاء'],
   reports: ['التقارير', 'ملخص الأداء اليومي'],
   backup: ['النسخ الاحتياطي', 'حفظ واستعادة قاعدة البيانات المحلية'],
+  services: ['الخدمات والتشغيل الموحد', 'حالة Backend وقاعدة البيانات وWAHA والبوت والطوابير — تشغيل وإيقاف وإعادة من مكان واحد'],
   settings: ['الإعدادات', 'إعدادات التطبيق والحساب']
 };
 
@@ -456,6 +457,7 @@ async function navigate(view) {
   if (S.statusTimer) { clearInterval(S.statusTimer); S.statusTimer = null; }
   if (S.ordersPollTimer) { clearInterval(S.ordersPollTimer); S.ordersPollTimer = null; }
   if (S.wahaTimer) { clearInterval(S.wahaTimer); S.wahaTimer = null; }
+  if (S.servicesTimer) { clearInterval(S.servicesTimer); S.servicesTimer = null; }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   revealNavGroup(view);
   const [title, subtitle] = TITLES[view] || ['', ''];
@@ -5025,6 +5027,88 @@ async function renderLogs() {
   $('#log-level').onchange = async (event) => { const res = await api(`/api/logs?level=${event.target.value}&limit=150`); $('#log-body').innerHTML = logRows(res.items); };
 }
 
+/* ----------------------------- services (unified startup) ----------------------------- */
+
+const SERVICE_STATUS_LABELS = {
+  running: ['تعمل', 'active'],
+  stopped: ['متوقفة', 'inactive'],
+  error: ['بها خطأ', 'error'],
+  unknown: ['غير معروفة', 'pending'],
+  'not-configured': ['غير مهيأة', 'pending']
+};
+
+function serviceRows(items) {
+  const canManage = hasPerm('settings.manage');
+  return items.map((s) => {
+    const [label, badge] = SERVICE_STATUS_LABELS[s.status] || SERVICE_STATUS_LABELS.unknown;
+    const controls = s.controllable && canManage
+      ? `<button class="btn sm" data-svc-start="${esc(s.id)}">تشغيل</button>
+         <button class="btn sm" data-svc-stop="${esc(s.id)}">إيقاف</button>
+         <button class="btn sm" data-svc-restart="${esc(s.id)}">إعادة تشغيل</button>`
+      : '<span class="small muted">جزء من الـBackend</span>';
+    return `<tr>
+      <td><strong>${esc(s.label)}</strong><div class="small muted">${esc(s.note || '')}</div></td>
+      <td><span class="badge ${badge}">${esc(label)}</span></td>
+      <td class="small">${esc(s.detail || '—')}${s.lastError && s.status === 'error' ? `<div class="error-text">${esc(s.lastError)}</div>` : ''}</td>
+      <td class="small">${esc(fmt(s.lastCheckedAt))}</td>
+      <td>${controls}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" class="empty">لا خدمات</td></tr>';
+}
+
+async function renderServices() {
+  const data = await api('/api/services');
+  const items = data.items || [];
+  const running = items.filter((s) => s.status === 'running').length;
+  const errors = items.filter((s) => s.status === 'error').length;
+  const canManage = hasPerm('settings.manage');
+  $('#content').innerHTML = `
+    <div class="stats-grid">
+      <div class="card stat"><div><div class="num">${running}</div><div class="lbl">خدمات تعمل</div></div></div>
+      <div class="card stat"><div><div class="num">${errors}</div><div class="lbl">بها خطأ</div></div></div>
+      <div class="card stat"><div><div class="num">${items.length}</div><div class="lbl">إجمالي الخدمات</div></div></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="toolbar"><h3>حالة الخدمات (فحص حقيقي عبر Health Check)</h3>
+        <div>
+          <button class="btn sm" id="svc-refresh">تحديث الحالة</button>
+          ${canManage ? `<button class="btn sm primary" id="svc-start-all">تشغيل الكل</button>
+          <button class="btn sm" id="svc-boot">إقلاع موحد</button>
+          <button class="btn sm danger" id="svc-stop-all">إيقاف الكل</button>` : ''}
+        </div>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>الخدمة</th><th>الحالة</th><th>التفاصيل</th><th>آخر فحص</th><th>التحكم</th></tr></thead>
+      <tbody id="svc-body">${serviceRows(items)}</tbody></table></div>
+      <div class="note" style="margin-top:8px">الإقلاع الموحد يفحص المنافذ أولًا فلا تتكرر العمليات؛ WAHA لا يُشغَّل إلا إن لم يستجب على منفذه، وجلسة واتساب وقاعدة البيانات لا تُمسّان أبدًا. لا تُشغَّل خدمات مدفوعة تلقائيًا. آخر فحص شامل: ${esc(fmt(data.checkedAt))}</div>
+    </div>`;
+  const refreshBody = async () => {
+    try {
+      const fresh = await api('/api/services');
+      const body = $('#svc-body');
+      if (body) body.innerHTML = serviceRows(fresh.items || []);
+    } catch { /* يبقى المحتوى الحالي عند فشل تحديث صامت */ }
+  };
+  const act = async (path, okMsg) => {
+    try {
+      await api(path, { method: 'POST' });
+      toast(okMsg, 'ok');
+    } catch (error) { toast(error.message, 'error'); }
+    await refreshBody();
+  };
+  $('#svc-refresh').onclick = () => refreshBody();
+  $$('[data-svc-start]').forEach((b) => { b.onclick = () => act(`/api/services/${b.dataset.svcStart}/start`, 'تم التشغيل'); });
+  $$('[data-svc-stop]').forEach((b) => { b.onclick = () => act(`/api/services/${b.dataset.svcStop}/stop`, 'تم الإيقاف'); });
+  $$('[data-svc-restart]').forEach((b) => { b.onclick = () => act(`/api/services/${b.dataset.svcRestart}/restart`, 'تمت إعادة التشغيل'); });
+  const startAll = $('#svc-start-all');
+  if (startAll) startAll.onclick = () => act('/api/services/start-all', 'تم تشغيل الخدمات القابلة للتحكم');
+  const boot = $('#svc-boot');
+  if (boot) boot.onclick = () => act('/api/services/boot', 'تم الإقلاع الموحد');
+  const stopAll = $('#svc-stop-all');
+  if (stopAll) stopAll.onclick = () => act('/api/services/stop-all', 'تم إيقاف الخدمات القابلة للتحكم بأمان');
+  if (S.servicesTimer) clearInterval(S.servicesTimer);
+  S.servicesTimer = setInterval(() => { if (S.view === 'services') void refreshBody(); }, 10000);
+}
+
 function logRows(items) {
   return items.map((l) => `<tr><td class="small">${fmt(l.created_at)}</td><td><span class="badge ${l.level === 'error' ? 'error' : l.level === 'warn' ? 'pending' : 'inactive'}">${esc(l.level)}</span></td><td>${esc(l.source)}</td><td>${esc(l.message)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا سجلات</td></tr>';
 }
@@ -5623,6 +5707,7 @@ const RENDERERS = {
   logs: renderLogs,
   reports: renderReports,
   backup: renderBackup,
+  services: renderServices,
   settings: renderSettings
 };
 

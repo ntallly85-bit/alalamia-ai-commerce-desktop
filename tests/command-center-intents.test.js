@@ -1,6 +1,7 @@
 'use strict';
 
 process.env.ALALAMIA_ADMIN_PASSWORD = 'test-admin-pass';
+process.env.ALALAMIA_DISABLE_AUTO_BOOT = '1'; // supervisor boot timer must not fire after test DB close
 
 const test = require('node:test');
 const assert = require('node:assert');

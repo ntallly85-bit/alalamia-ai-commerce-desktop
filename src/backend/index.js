@@ -401,6 +401,9 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
       if (closing && typeof closing.catch === 'function') closing.catch(() => {});
     } catch { /* MCP shutdown must not block the rest of the stop path */ }
     services.relayPoller?.close();
+    // Supervisor loop stops first; WAHA child + DB are handled below and
+    // their persisted data (sessions, sqlite file) is never touched here.
+    try { services.supervisor?.close?.(); } catch { /* shutdown must not block */ }
     try { services.waha?.manager?.stop?.()?.catch?.(() => {}); } catch { /* WAHA child stop must not block shutdown */ }
     background.stop();
     api.close();
