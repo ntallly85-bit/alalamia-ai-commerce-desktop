@@ -49,7 +49,7 @@ test('default profile is general with all services and full menu', async (t) => 
   const profile = normalizeProfile({});
   assert.equal(profile.mode, 'general');
   assert.deepEqual(profile.services, [...SERVICE_KEYS]);
-  assert.equal(profile.menu.length, 9);
+  assert.equal(profile.menu.length, 10);
   assert.equal(promptOverlay(profile), '');
   assert.ok(buildListMessage(profile));
   assert.equal(numbers.serviceKeys.length, 12);
@@ -131,12 +131,14 @@ test('invalid custom menu/service input is rejected', async (t) => {
   assert.throws(() => normalizeProfile({ mode: 'custom', services: 'products' }), /مصفوفة/);
 });
 
-test('owner numeric menu 1-9 and 0 main menu map to visible rows', () => {
+test('owner numeric menu 1-10 and 0 main menu map to visible rows', () => {
   const profile = normalizeProfile({});
   assert.equal(menuIntentForText('1', profile), 'products');
   assert.equal(menuIntentForText('2', profile), 'order_tracking');
   assert.equal(menuIntentForText('3', profile), 'shipping');
   assert.equal(menuIntentForText('9', profile), 'about_store');
+  assert.equal(menuIntentForText('10', profile), 'employee');
+  assert.equal(menuIntentForText('١٠', profile), 'employee');
   assert.equal(menuIntentForText('0', profile), 'main_menu');
   assert.equal(menuIntentForText('القائمة الرئيسية', profile), 'main_menu');
   // Arabic-Indic digits
@@ -144,6 +146,17 @@ test('owner numeric menu 1-9 and 0 main menu map to visible rows', () => {
   // free text is never forced into the menu
   assert.equal(menuIntentForText('سؤال حر عن الشحن', profile), null);
   assert.equal(menuIntentForText('أريد عسلًا', profile), null);
+});
+
+test('department contacts text shows owner numbers for sales/delivery/wholesale only', () => {
+  const { departmentContactsText, DEFAULT_DEPARTMENTS } = require('../src/backend/services/whatsapp-numbers');
+  const text = departmentContactsText();
+  assert.match(text, /المبيعات: \+967778881199/);
+  assert.match(text, /التوصيل: \+967781899911/);
+  assert.match(text, /مبيعات الجملة: \+967771277221/);
+  assert.doesNotMatch(text, /الدعم الفني/);
+  assert.equal(departmentContactsText({}), '');
+  assert.equal(DEFAULT_DEPARTMENTS.sales, '+967778881199');
 });
 
 test('departments default to owner numbers and persist via settings', async (t) => {

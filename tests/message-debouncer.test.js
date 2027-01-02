@@ -192,6 +192,8 @@ function fakeWhatsAppNumbers() {
   return {
     profileForChannelId: () => ({ mode: 'general', menuEnabled: true }),
     activeMenuItems: () => items,
+    getDepartments: () => ({ sales: '+967778881199', delivery: '+967781899911', wholesale: '+967771277221', support: '' }),
+    departmentContactsText: (d) => `المبيعات: ${d.sales}\nالتوصيل: ${d.delivery}\nمبيعات الجملة: ${d.wholesale}`,
     menuIntentForText(text) {
       const value = String(text).trim();
       if (value === '0') return 'main_menu';
@@ -215,6 +217,10 @@ test('رسالة 0 على قناة غير تفاعلية ترد بالقائمة
   assert.match(result.reply.content, /2\) مساعد المبيعات الذكي/);
   assert.match(result.reply.content, /3\) الشحن والتوصيل/);
   assert.match(result.reply.content, /0\) القائمة الرئيسية/);
+  assert.match(result.reply.content, /أرقام التواصل مع أقسامنا/);
+  assert.match(result.reply.content, /\+967778881199/);
+  assert.match(result.reply.content, /\+967781899911/);
+  assert.match(result.reply.content, /\+967771277221/);
   manager.close();
 });
 

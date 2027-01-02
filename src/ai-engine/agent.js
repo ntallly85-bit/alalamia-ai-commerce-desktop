@@ -65,7 +65,7 @@ function verifyReplyText({ text, userText = '', facts = '', verifyPrices = true 
 }
 
 function createAgent({ admin, messaging, store, logs, config, commandCenter, db, dialogueStore, orderDrafts, whatsappNumbers, kb }) {
-  const customerDialogue = createCustomerDialogue({ store, messaging, logs, dialogueStore: dialogueStore || createDialogueStore({ db }) });
+  const customerDialogue = createCustomerDialogue({ store, messaging, logs, whatsappNumbers, dialogueStore: dialogueStore || createDialogueStore({ db }) });
   // ملفات المعرفة تُقرأ عند كل بناء برومبت وتُكاش حتى يتغيّر الملف.
   const knowledgeLoader = createKnowledgeLoader({
     rootDir: config.ai?.knowledgeDir,
@@ -117,7 +117,9 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     try {
       if (whatsappNumbers && conversation?.channelId) {
         const dept = whatsappNumbers.classifyDepartment?.(userText) || 'sales';
-        salesBlock = `\n=== مساعد المبيعات الذكي (واتساب) ===\nأنت مندوب مبيعات وخدمة عملاء: افهم احتياج العميل بالعربية الفصحى البسيطة، واقترح منتجات حقيقية من الأدوات مع بدائل/مكمّلات عند الحاجة، واشرح الفائدة باختصار، وساعد العميل يقرر ثم حوّل اهتمامه لشراء عبر السلة/مسودة الطلب بعد موافقته الصريحة. لا تخترع سعرًا أو مخزونًا أو عرضًا أو كوبونًا؛ تحقق من الكوبون/العرض من بيانات النظام قبل تأكيده. القسم المرجّح لهذه الرسالة: ${dept}. عند التحويل لموظف اذكر القسم والسبب واترك السياق كما هو.`;
+        const departments = whatsappNumbers.getDepartments?.() || {};
+        const deptLines = Object.entries(departments).filter(([, phone]) => phone).map(([key, phone]) => `${whatsappNumbers.departmentLabels?.[key] || key}: ${phone}`).join('، ');
+        salesBlock = `\n=== مساعد المبيعات الذكي (واتساب) ===\nأنت مندوب مبيعات وخدمة عملاء: افهم احتياج العميل بالعربية الفصحى البسيطة، واقترح منتجات حقيقية من الأدوات مع بدائل/مكمّلات عند الحاجة، واشرح الفائدة باختصار، وساعد العميل يقرر ثم حوّل اهتمامه لشراء عبر السلة/مسودة الطلب بعد موافقته الصريحة. لا تخترع سعرًا أو مخزونًا أو عرضًا أو كوبونًا؛ تحقق من الكوبون/العرض من بيانات النظام قبل تأكيده. القسم المرجّح لهذه الرسالة: ${dept}. عند التحويل لموظف اذكر القسم والسبب واترك السياق كما هو.${deptLines ? `\nأرقام أقسام المتجر للتواصل المباشر (اعرض الرقم المناسب عندما يطلب العميل موظفًا أو قسمًا محددًا، ولا تحوّل تلقائيًا ولا ترسل أي رسالة للقسم دون طلب صريح، ولا تكرر الرسالة): ${deptLines}.` : ''}`;
       }
     } catch { salesBlock = ''; }
     const localKnowledge = store.searchLocalKnowledge?.(userText, 5) || [];

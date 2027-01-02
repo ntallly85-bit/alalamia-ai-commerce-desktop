@@ -10,6 +10,7 @@ const { createMessagingService } = require('../src/backend/services/messaging');
 const { createDialogueStore, normalizeText } = require('../src/ai-engine/dialogue');
 const { createCustomerDialogue } = require('../src/ai-engine/customer-dialogue');
 const { createAgent } = require('../src/ai-engine/agent');
+const { createWhatsAppNumbersService } = require('../src/backend/services/whatsapp-numbers');
 
 const PRODUCTS = [
   { id: 40, name: 'شوكو رويال صغير', unit_price: 3500, unit_price_formatted: 'YER3,500', current_stock: 12, colors: [], choice_options: [], variation: [] },
@@ -58,9 +59,10 @@ async function fixture(t, { name } = {}) {
   for (const method of ['getCart', 'ensureCart', 'addToCart', 'updateCartQuantity', 'removeCartItem', 'checkoutLink', 'getCheckoutLink', 'updateProduct', 'archiveProduct', 'updateOrderStatus', 'listOrders', 'salesSummary', 'request', 'createOrder', 'cancelOrder']) store[method] = throwExternal(`store.${method}`);
   const dialogueStore = createDialogueStore({ db });
   const engine = createCustomerDialogue({ store, messaging, dialogueStore, logs });
+  const whatsappNumbers = createWhatsAppNumbersService({ channels: { listChannels: () => [], getChannel: () => null, updateChannel: () => {} }, logs, db });
   const admin = { listAiProviders: throwExternal('admin.listAiProviders'), getActiveAiPrompt: throwExternal('admin.getActiveAiPrompt') };
   const commandCenter = { agents: throwExternal('commandCenter.agents'), execute: throwExternal('commandCenter.execute') };
-  const agent = createAgent({ store, messaging, dialogueStore, db, logs, admin, commandCenter, config: { ai: {} } });
+  const agent = createAgent({ store, messaging, dialogueStore, db, logs, admin, commandCenter, whatsappNumbers, config: { ai: {} } });
   const conversation = messaging.createSimulatorConversation({ name });
   const settingKey = (id = conversation.id) => `dialogue.v1:customer:${id}:default`;
   async function turn(text, id = conversation.id) {
@@ -420,4 +422,15 @@ test('خدمات القائمة (شحن/ولاء/دفع/استرجاع/عن ال
   const browse = await h.turn('أريد تصفح المنتجات والأسعار');
   assert.match(browse.text, /منتجات من المتجر/);
   assert.doesNotMatch(browse.text, /لم أجد منتجًا مطابقًا/);
+});
+
+test('طلب التحدث مع موظف يعرض أرقام الأقسام الثلاثة دون إرسال أي رسالة لقسم', async (t) => {
+  const h = await fixture(t);
+  const reply = await h.turn('أريد التحدث مع موظف بشري');
+  assert.match(reply.text, /المبيعات: \+967778881199/);
+  assert.match(reply.text, /التوصيل: \+967781899911/);
+  assert.match(reply.text, /مبيعات الجملة: \+967771277221/);
+  assert.match(reply.text, /لم تُرسل أي رسالة لأي قسم/);
+  assert.equal(h.context().handoff.status, 'requested');
+  assert.equal(h.messaging.getConversation(h.conversation.id).aiEnabled, true);
 });

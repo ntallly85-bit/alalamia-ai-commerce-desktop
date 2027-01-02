@@ -151,7 +151,7 @@ function detectIntent(analysis, slots, state) {
   return 'unknown';
 }
 
-function createCustomerDialogue({ store, messaging, dialogueStore = createDialogueStore(), logs } = {}) {
+function createCustomerDialogue({ store, messaging, dialogueStore = createDialogueStore(), logs, whatsappNumbers } = {}) {
   if (!store || !messaging) throw new Error('Customer dialogue requires store and messaging');
 
   function conversationFor(id) {
@@ -386,8 +386,17 @@ function createCustomerDialogue({ store, messaging, dialogueStore = createDialog
         if (intent === 'reset') { await invoke('simulator_reset'); return mutationText('أُعيد ضبط السياق والسلة والطلبات التجريبية المحلية. ما المنتج الذي تبحث عنه؟'); }
         if (intent === 'greeting') return 'أهلًا بك في محاكي العميل. أقرأ منتجات المتجر وأسعارها، وأجهز سلة وطلبًا تجريبيًا دون شراء أو إرسال حقيقي. ما الذي تبحث عنه؟';
         if (intent === 'thanks') return 'العفو. هل تحتاج منتجًا آخر أو متابعة طلبك التجريبي؟';
-        if (['handoff', 'complaint'].includes(intent)) {
-          await invoke('simulator_handoff', { reason: intent === 'complaint' ? `شكوى العميل: ${text.slice(0, 400)}` : 'طلب العميل موظفًا' });
+        if (intent === 'handoff') {
+          // Talk-to-human: the sales assistant shows the approved department
+          // numbers for direct contact. Nothing is auto-sent to any
+          // department (no duplicate messages); the customer chooses.
+          let contacts = '';
+          try { contacts = whatsappNumbers?.departmentContactsText?.(whatsappNumbers.getDepartments?.()) || ''; } catch { contacts = ''; }
+          await invoke('simulator_handoff', { reason: 'طلب العميل التحدث مع موظف — عُرضت عليه أرقام الأقسام للتواصل المباشر' });
+          return mutationText(`تمام، تقدر تتحدث مع موظف مباشرة عبر رقم القسم المناسب.\n${contacts || 'أرقام الأقسام غير مهيأة حاليًا في الإعدادات.'}\nسُجل طلبك محليًا في المحاكي التجريبي فقط؛ لم تُرسل أي رسالة لأي قسم.`);
+        }
+        if (intent === 'complaint') {
+          await invoke('simulator_handoff', { reason: `شكوى العميل: ${text.slice(0, 400)}` });
           return mutationText('سُجل طلب متابعة مع موظف محليًا في المحاكي التجريبي فقط؛ لم يُرسل تنبيه أو رسالة لموظف فعلي.');
         }
         if (intent === 'shipping') { state.pending = null; return 'الشحن والتوصيل يعتمد على مدينتك ومنطقتك وعنوان التسليم. اكتب عنوان التسليم وسأتحقق من بيانات الشحن في النظام، ولا أؤكد رسومًا أو مدة غير موثقة. تحب أحوّلك لقسم التوصيل؟'; }
