@@ -561,6 +561,10 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/whatsapp\/numbers$/, PERMISSIONS.CHANNELS_VIEW, () => ({ items: services.whatsappNumbers.listNumbers(), serviceKeys: services.whatsappNumbers.serviceKeys, defaultMenu: services.whatsappNumbers.defaultMenu }));
   route('GET', /^\/api\/whatsapp\/numbers\/(\d+)$/, PERMISSIONS.CHANNELS_VIEW, ({ params }) => services.whatsappNumbers.getNumber(Number(params[0])));
   route('PUT', /^\/api\/whatsapp\/numbers\/(\d+)\/profile$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => services.whatsappNumbers.updateNumberProfile(Number(params[0]), body || {}));
+  // Department routing numbers (sales/delivery/wholesale/support): editable
+  // settings only — never auto-forwarded, never assumed to be live sessions.
+  route('GET', /^\/api\/whatsapp\/departments$/, PERMISSIONS.CHANNELS_VIEW, () => ({ departments: services.whatsappNumbers.getDepartments(), keys: services.whatsappNumbers.departmentKeys }));
+  route('PUT', /^\/api\/whatsapp\/departments$/, PERMISSIONS.CHANNELS_MANAGE, ({ body }) => ({ departments: services.whatsappNumbers.updateDepartments(body || {}) }));
   route('POST', /^\/api\/whatsapp\/numbers\/(\d+)\/menu-preview$/, PERMISSIONS.CHANNELS_MANAGE, ({ params, body }) => {
     const number = services.whatsappNumbers.getNumber(Number(params[0]));
     const profile = body?.profile ? services.whatsappNumbers.updateNumberProfile(Number(params[0]), body.profile).profile : number.profile;
@@ -826,6 +830,7 @@ function createApiServer({ config, db, services, logs, events }) {
     return undefined;
   });
   route('GET', /^\/api\/waha\/status$/, PERMISSIONS.CHANNELS_VIEW, async () => services.waha.status());
+  route('GET', /^\/api\/waha\/sessions$/, PERMISSIONS.CHANNELS_VIEW, async () => ({ items: await services.waha.listSessions() }));
   // تشغيل/فحص عملية WAHA من الخادم نفسه (يعمل على Termux دون Electron):
   // يبدأ الحزمة المحلية المكتشفة أو يكتفي بفحص جلسة قائمة. بدون حزمة
   // مثبّتة يرجع reason واضحًا دون أي تأثير على بقية النظام.

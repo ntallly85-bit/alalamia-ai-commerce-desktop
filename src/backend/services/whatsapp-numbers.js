@@ -19,22 +19,34 @@ const { badRequest, notFound } = require('../../shared/errors');
 
 const SERVICE_KEYS = Object.freeze([
   'products',      // المنتجات والأسعار
-  'suggestions',   // اقتراح المنتجات المناسبة
-  'new_order',     // إنشاء طلب جديد
+  'suggestions',   // اقتراح المنتجات المناسبة (يُطوى داخل مساعد المبيعات)
+  'new_order',     // إنشاء طلب جديد (يُطوى داخل المنتجات/المبيعات)
   'order_tracking',// متابعة الطلبات والشحن
-  'payment_help',  // الاستفسار عن الدفع
+  'payment_help',  // الاستفسار عن الدفع والفواتير
   'returns',       // الاستبدال والاسترجاع
-  'employee'       // التحدث مع موظف
+  'employee',      // التحدث مع موظف
+  'shipping',      // الشحن والتوصيل
+  'offers',        // العروض والخصومات
+  'loyalty',       // نقاط الولاء
+  'sales_assistant',// مساعد المبيعات الذكي
+  'about_store'    // عن المتجر
 ]);
 
+// Owner menu (2027-01-02): 1 products, 2 tracking, 3 shipping, 4 payment,
+// 5 returns, 6 offers, 7 loyalty, 8 smart sales assistant, 9 about store.
+// "0" / back-to-main-menu is handled by menuIntentForText (not a service row).
+// Older services (suggestions/new_order/employee) stay valid for stored
+// custom profiles and free text; they are simply not default menu rows.
 const DEFAULT_MENU = Object.freeze([
-  { key: 'products', title: 'المنتجات والأسعار', description: 'تصفح منتجات المتجر وأسعارها', enabled: true },
-  { key: 'suggestions', title: 'اقتراح منتج مناسب', description: 'أخبرنا باحتياجك ونقترح عليك', enabled: true },
-  { key: 'new_order', title: 'إنشاء طلب جديد', description: 'اطلب منتجًا مباشرة من هنا', enabled: true },
-  { key: 'order_tracking', title: 'متابعة الطلبات والشحن', description: 'حالة طلبك وشحنتك', enabled: true },
-  { key: 'payment_help', title: 'الاستفسار عن الدفع', description: 'طرق الدفع وخطواته', enabled: true },
+  { key: 'products', title: 'المنتجات والأسعار', description: 'منتجات حقيقية بالأسعار والمخزون', enabled: true },
+  { key: 'order_tracking', title: 'متابعة الطلب', description: 'حالة طلبك بعد التحقق من هويتك', enabled: true },
+  { key: 'shipping', title: 'الشحن والتوصيل', description: 'مناطق ورسوم ومدة التوصيل', enabled: true },
+  { key: 'payment_help', title: 'الدفع والفواتير', description: 'طرق الدفع وخطواته', enabled: true },
   { key: 'returns', title: 'الاستبدال والاسترجاع', description: 'سياسة الاستبدال والاسترجاع', enabled: true },
-  { key: 'employee', title: 'التحدث مع موظف', description: 'حوّل محادثتك لموظف بشري', enabled: true }
+  { key: 'offers', title: 'العروض والخصومات', description: 'العروض المنشورة حاليًا في المتجر', enabled: true },
+  { key: 'loyalty', title: 'نقاط الولاء', description: 'نقاطك وكيف تكسبها وتستبدلها', enabled: true },
+  { key: 'sales_assistant', title: 'مساعد المبيعات الذكي', description: 'أخبرنا باحتياجك ونقترح الأنسب', enabled: true },
+  { key: 'about_store', title: 'عن المتجر', description: 'الفروع وساعات العمل وبيانات التواصل', enabled: true }
 ]);
 
 const SERVICE_INTENTS = Object.freeze({
@@ -44,7 +56,12 @@ const SERVICE_INTENTS = Object.freeze({
   order_tracking: { keywords: ['طلباتي', 'حالة الطلب', 'الشحن', 'وصل', 'تتبع', 'طلبي'], prompt: 'تابع حالة الطلب والشحن من بيانات النظام فقط، ولا تؤكد حالة دون تحقق.' },
   payment_help: { keywords: ['دفع', 'ادفع', 'جيب', 'jeeb', 'تحويل', 'كاش', 'عند الاستلام'], prompt: 'اشرح طرق الدفع المتاحة وخطوات الدفع عبر محفظة جيب عند توفرها، دون ادعاء تنفيذ أي عملية دفع.' },
   returns: { keywords: ['استبدال', 'استرجاع', 'ارجاع', 'إرجاع', 'استرداد', 'بدل'], prompt: 'اشرح سياسة الاستبدال والاسترجاع من قاعدة المعرفة، وحوّل للموظف عند الحاجة.' },
-  employee: { keywords: ['موظف', 'بشري', 'شخص', 'ممثل', 'اتصل', 'تواصل مع'], prompt: 'حوّل المحادثة إلى موظف بشري عبر أداة التحويل عند طلب العميل.' }
+  employee: { keywords: ['موظف', 'بشري', 'شخص', 'ممثل', 'اتصل', 'تواصل مع'], prompt: 'حوّل المحادثة إلى موظف بشري عبر أداة التحويل عند طلب العميل.' },
+  shipping: { keywords: ['شحن', 'توصيل', 'رسوم الشحن', 'مدة التوصيل', 'مناطق الشحن'], prompt: 'أجب عن الشحن من بيانات المتجر/قاعدة المعرفة فقط (مناطق ورسوم ومدة موثقة). إن لم تتوفر المعلومة في النظام فلا تخترع رسومًا أو مدة، واسأل سؤالًا توضيحيًا أو حوّل لقسم التوصيل عند الحاجة.' },
+  offers: { keywords: ['عرض', 'عروض', 'خصم', 'كوبون', 'قسيمة', 'تخفيض'], prompt: 'اعرض العروض المنشورة من أدوات المتجر فقط مع شروطها إن توفرت، وتحقق من الكوبون عبر النظام قبل تأكيد أي خصم؛ لا تخترع كوبونًا أو نسبة خصم.' },
+  loyalty: { keywords: ['نقاط', 'ولاء', 'مكافآت', 'نقاطي'], prompt: 'اشرح نقاط الولاء من بيانات النظام/قاعدة المعرفة فقط بعد التحقق من هوية العميل، ولا تخترع رصيد نقاط أو قواعد استبدال غير موثقة.' },
+  sales_assistant: { keywords: ['مساعد', 'تساعدني أختار', 'محتار', 'احتياجي'], prompt: 'تصرّف كمساعد مبيعات: افهم احتياج العميل، اسأل سؤالًا توضيحيًا واحدًا عند الحاجة، اقترح وقارن منتجات حقيقية من الأدوات مع فوائدها وأسعارها، واعرض عروض المتجر الحقيقية فقط، وساعد العميل يقرر دون ضغط. حوّل لموظف عند طلب العميل أو عند تعذر الحل.' },
+  about_store: { keywords: ['عن المتجر', 'فروع', 'ساعات العمل', 'أوقات الدوام', 'تواصل معكم'], prompt: 'أجب عن معلومات المتجر (فروع/ساعات/تواصل) من قاعدة المعرفة/بيانات النظام فقط، ولا تخترع فرعًا أو ساعة عمل غير موثقة.' }
 });
 
 const CUSTOMER_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -130,10 +147,26 @@ function activeMenuItems(profile) {
 // Text the customer sends when tapping a menu row (list_reply id/title) or
 // typing a menu keyword. Free text is never blocked: unknown text falls
 // through to the normal bot.
+const MAIN_MENU_KEY = 'main_menu';
+
+function normalizeMenuDigits(text) {
+  return String(text || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
+
 function menuIntentForText(text, profile) {
   const raw = String(text || '').trim();
   if (!raw) return null;
   const items = activeMenuItems(profile);
+  // Owner numeric menu: "0" (or back-to-main wording) returns the main menu;
+  // "1".."9" pick the visible row in order. Free text is never blocked.
+  const digits = normalizeMenuDigits(raw);
+  if (/^(0+|القائمة الرئيسية|العودة للقائمة|رجوع للقائمة|main menu)$/i.test(digits)) return MAIN_MENU_KEY;
+  if (/^[1-9]$/.test(digits)) {
+    const picked = items[Number(digits) - 1];
+    if (picked) return picked.key;
+  }
   const byId = items.find((item) => raw === item.key || raw.toLowerCase() === `menu:${item.key}`);
   if (byId) return byId.key;
   const byTitle = items.find((item) => item.title && raw === item.title);
@@ -195,7 +228,46 @@ function isWithinCustomerServiceWindow(lastInboundAt, nowMs = Date.now()) {
   return nowMs - at <= CUSTOMER_SERVICE_WINDOW_MS && nowMs >= at;
 }
 
-function createWhatsAppNumbersService({ channels, logs } = {}) {
+// Department routing targets (owner settings, editable from the dashboard).
+// These numbers are routing labels only: they are NOT assumed to be linked
+// WhatsApp sessions, and customer data is never auto-forwarded to them.
+const DEPARTMENT_KEYS = Object.freeze(['sales', 'delivery', 'wholesale', 'support']);
+const DEFAULT_DEPARTMENTS = Object.freeze({
+  sales: '+967778881199',
+  delivery: '+967781899911',
+  wholesale: '+967771277221',
+  support: ''
+});
+const DEPARTMENTS_SETTING_KEY = 'whatsapp.departments';
+
+function normalizeDepartmentPhone(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D+/g, '');
+  if (digits.length < 9 || digits.length > 15) throw badRequest(`رقم قسم غير صالح: ${raw}`);
+  return `+${digits}`;
+}
+
+function normalizeDepartments(input = {}) {
+  const out = { ...DEFAULT_DEPARTMENTS };
+  for (const key of DEPARTMENT_KEYS) {
+    if (input && Object.prototype.hasOwnProperty.call(input, key)) {
+      out[key] = normalizeDepartmentPhone(input[key]);
+    }
+  }
+  return out;
+}
+
+// Lightweight routing classification for handoff records (no auto-forwarding).
+function classifyDepartment(text) {
+  const t = String(text || '');
+  if (/(جملة|كميات كبيرة|تاجر|موزع|أسعار الجملة|اسعار الجملة|wholesale)/i.test(t)) return 'wholesale';
+  if (/(شحن|توصيل|طرد|سائق|مندوب التوصيل|وصل الطلب|تأخر التوصيل)/i.test(t)) return 'delivery';
+  if (/(عطل|تقني|مشكلة في التطبيق|لا يعمل الموقع|خطأ تقني|technical)/i.test(t)) return 'support';
+  return 'sales';
+}
+
+function createWhatsAppNumbersService({ channels, logs, db } = {}) {
   if (!channels?.listChannels || !channels?.updateChannel) {
     throw new Error('whatsapp-numbers requires channels service');
   }
@@ -241,6 +313,21 @@ function createWhatsAppNumbersService({ channels, logs } = {}) {
     return getNumber(channel.id) || { channelId: channel.id, profile: next };
   }
 
+  function getDepartments() {
+    try {
+      const raw = db?.getSetting?.(DEPARTMENTS_SETTING_KEY, null);
+      if (!raw) return { ...DEFAULT_DEPARTMENTS };
+      return normalizeDepartments(JSON.parse(raw));
+    } catch { return { ...DEFAULT_DEPARTMENTS }; }
+  }
+
+  function updateDepartments(patch = {}) {
+    const next = normalizeDepartments({ ...getDepartments(), ...(patch || {}) });
+    if (db?.setSetting) db.setSetting(DEPARTMENTS_SETTING_KEY, JSON.stringify(next));
+    logs?.info?.('whatsapp_numbers', 'تحديث أرقام أقسام واتساب', { departments: Object.keys(next) });
+    return next;
+  }
+
   function profileForChannelId(channelId) {
     if (!channelId) return normalizeProfile({});
     const channel = channels.getChannel(Number(channelId));
@@ -261,6 +348,12 @@ function createWhatsAppNumbersService({ channels, logs } = {}) {
     activeMenuItems,
     serviceKeys: SERVICE_KEYS,
     defaultMenu: DEFAULT_MENU,
+    mainMenuKey: MAIN_MENU_KEY,
+    departmentKeys: DEPARTMENT_KEYS,
+    defaultDepartments: DEFAULT_DEPARTMENTS,
+    getDepartments,
+    updateDepartments,
+    classifyDepartment,
     customerServiceWindowMs: CUSTOMER_SERVICE_WINDOW_MS
   };
 }
@@ -279,5 +372,11 @@ module.exports = {
   isWithinCustomerServiceWindow,
   enabledServices,
   activeMenuItems,
-  digitsOnly
+  digitsOnly,
+  MAIN_MENU_KEY,
+  DEPARTMENT_KEYS,
+  DEFAULT_DEPARTMENTS,
+  normalizeDepartments,
+  normalizeDepartmentPhone,
+  classifyDepartment
 };

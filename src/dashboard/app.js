@@ -1548,6 +1548,9 @@ async function renderWhatsapp() {
     <div class="card" style="margin-top:14px"><div class="toolbar"><h3>أرقام WhatsApp Business — البوت الموحد</h3></div>
     <div class="note">بوت واحد لجميع الأرقام: الوضع العام يقدم كل الخدمات، والوضع المخصص يحدد خدمات وشخصية وترحيب وقائمة كل رقم. الرد دائمًا من نفس الرقم المستقبِل، وداخل نافذة خدمة العملاء المجانية فقط — لا حملات ولا قوالب مدفوعة في هذه المرحلة.</div>
     <div id="wa-numbers-box" class="note">جارٍ تحميل الأرقام…</div></div>
+    <div class="card" style="margin-top:14px"><div class="toolbar"><h3>أرقام أقسام التوجيه — مساعد المبيعات الذكي</h3></div>
+    <div class="note">مساعد المبيعات يعمل داخل البوت الحالي وببيانات المتجر الحقيقية فقط. القائمة الرقمية: 1 منتجات، 2 متابعة طلب، 3 شحن، 4 دفع، 5 استرجاع، 6 عروض، 7 ولاء، 8 مساعد مبيعات، 9 عن المتجر، 0 القائمة الرئيسية — والكتابة الحرة دائمًا مسموحة.</div>
+    <div id="wa-departments-box" class="note">جارٍ تحميل أرقام الأقسام…</div></div>
     <div class="card" style="margin-top:14px"><div class="toolbar"><h3>جسر واتساب (Relay)</h3><button class="btn" id="relay-poll">سحب رسالة الآن</button>
       <button class="btn" id="relay-poller-toggle">تشغيل السحب التلقائي</button></div>
     <div id="relay-status" class="note">جارٍ فحص الإعداد…</div>
@@ -1558,6 +1561,7 @@ async function renderWhatsapp() {
     <div id="waha-qr" style="margin-top:10px"></div></div>`;
   $('#open-whatsapp-web').onclick = openWhatsappWebManually;
   loadWahaStatus();
+  loadWaDepartments();
   loadWhatsappNumbers();
   $('#waha-ensure').onclick = async () => {
     try {
@@ -1599,7 +1603,29 @@ async function renderWhatsapp() {
   loadRelayPoller();
 }
 
-const WA_SERVICE_LABELS = { products: 'المنتجات والأسعار', suggestions: 'اقتراح المنتجات', new_order: 'إنشاء طلب جديد', order_tracking: 'متابعة الطلبات والشحن', payment_help: 'الاستفسار عن الدفع', returns: 'الاستبدال والاسترجاع', employee: 'التحدث مع موظف' };
+const WA_SERVICE_LABELS = { products: 'المنتجات والأسعار', suggestions: 'اقتراح المنتجات', new_order: 'إنشاء طلب جديد', order_tracking: 'متابعة الطلبات والشحن', payment_help: 'الدفع والفواتير', returns: 'الاستبدال والاسترجاع', employee: 'التحدث مع موظف', shipping: 'الشحن والتوصيل', offers: 'العروض والخصومات', loyalty: 'نقاط الولاء', sales_assistant: 'مساعد المبيعات الذكي', about_store: 'عن المتجر' };
+const WA_DEPT_LABELS = { sales: 'المبيعات', delivery: 'التوصيل', wholesale: 'الجملة', support: 'الدعم الفني' };
+
+async function loadWaDepartments() {
+  const box = $('#wa-departments-box');
+  if (!box) return;
+  try {
+    const data = await api('/api/whatsapp/departments');
+    const d = data.departments || {};
+    box.innerHTML = `<div class="form-grid">${Object.entries(WA_DEPT_LABELS).map(([key, label]) => `<label class="field">${esc(label)}<input dir="ltr" data-wa-dept="${esc(key)}" value="${esc(d[key] || '')}" placeholder="+967..."></label>`).join('')}</div>
+    <div class="note">أرقام توجيه فقط: تُستخدم لتوجيه المحادثات للأقسام وتسجيلها، ولا تُفترض جلسات واتساب مرتبطة ولا يُحوَّل أي بيانات عميل تلقائيًا.</div>
+    <div style="margin-top:8px"><button type="button" class="btn sm primary" id="wa-dept-save">حفظ أرقام الأقسام</button></div><div class="note" id="wa-dept-result" hidden></div>`;
+    box.querySelector('#wa-dept-save')?.addEventListener('click', async () => {
+      try {
+        const body = {};
+        box.querySelectorAll('[data-wa-dept]').forEach((el) => { body[el.dataset.waDept] = el.value || ''; });
+        await api('/api/whatsapp/departments', { method: 'PUT', body });
+        toast('تم حفظ أرقام الأقسام', 'ok');
+        loadWaDepartments();
+      } catch (error) { toast(error.message, 'error'); }
+    });
+  } catch (error) { box.textContent = error.message; }
+}
 
 async function loadWhatsappNumbers() {
   const box = $('#wa-numbers-box');
@@ -1763,8 +1789,18 @@ async function loadWahaStatus() {
     return;
   }
   const labels = { WORKING: 'متصلة وتعمل (WORKING)', SCAN_QR_CODE: 'بانتظار مسح QR من الهاتف', STARTING: 'جارٍ بدء التشغيل…', STOPPED: 'متوقفة — عملية WAHA غير مشغّلة', FAILED: 'فشل تشغيل الجلسة (FAILED)', UNKNOWN: 'حالة غير معروفة' };
+  let sessionsHtml = '';
+  if (status.up) {
+    try {
+      const s = window.alalamia?.waha?.sessions ? await window.alalamia.waha.sessions() : await api('/api/waha/sessions');
+      const items = s.items || s || [];
+      if (Array.isArray(items) && items.length) {
+        sessionsHtml = `<br>الجلسات المكتشفة: ${items.map((x) => `${esc(x.name)} (${esc(labels[x.status] || x.status)}${x.me?.pushName ? ` — ${esc(x.me.pushName)}` : ''})`).join(' · ')}`;
+      }
+    } catch { /* discovery is best-effort (WAHA-Go shape may differ) */ }
+  }
   box.innerHTML = status.up
-    ? `الحالة: <strong>${esc(labels[status.status] || status.status)}</strong>${status.me?.pushName ? ` — ${esc(status.me.pushName)}` : ''}`
+    ? `الحالة: <strong>${esc(labels[status.status] || status.status)}</strong>${status.me?.pushName ? ` — ${esc(status.me.pushName)}` : ''}${sessionsHtml}`
     : 'عملية WAHA غير مشغّلة بعد. اضغط «تشغيل/فحص WAHA» — إن لم تكن حزمة WAHA مثبّتة في هذا التثبيت ستبقى معطّلة دون تأثير على بقية النظام.';
   if (S.wahaTimer) { clearInterval(S.wahaTimer); S.wahaTimer = null; }
   if (status.needsQr) {

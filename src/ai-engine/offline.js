@@ -53,6 +53,15 @@ function createOfflineEngine({ tools, store, readOnly = false }) {
       if (link.checkout_url) return { text: `تقدر تكمل الشراء من هذا الرابط:\n${link.checkout_url}`, checkoutUrl: link.checkout_url, products: [] };
       return { text: link.result?.message || 'تعذر تجهيز رابط الشراء حاليًا.', products: [] };
     }
+    if (intent === 'shipping') {
+      return { text: 'الشحن والتوصيل يعتمد على مدينتك ومنطقتك. اكتب عنوان التسليم وسأتحقق من بيانات الشحن في النظام، ولا أؤكد رسومًا أو مدة غير موثقة. تحب أحوّلك لقسم التوصيل؟', products: [] };
+    }
+    if (intent === 'loyalty') {
+      return { text: 'نقاط الولاء تُعرض بعد التحقق من هويتك من بيانات النظام. تحب أحوّلك لموظف يساعدك في حسابك؟', products: [] };
+    }
+    if (intent === 'about') {
+      return { text: 'معلومات الفروع وساعات العمل تُؤخذ من بيانات المتجر الموثقة فقط. اكتب لي سؤالك تحديدًا وسأتحقق من النظام قبل الإجابة.', products: [] };
+    }
     if (intent === 'offers') {
       const offers = (await tools('list_offers', { limit: 6 }))?.products || [];
       if (!offers.length) return { text: 'ما فيه عروض أو خصومات منشورة في المتجر حاليًا. تحب أدور لك على منتج معين؟', products: [] };

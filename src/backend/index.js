@@ -167,7 +167,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   })();
   waha.manager = wahaManager;
   const channels = createChannelsService({ db, key, logs, events, waha });
-  const whatsappNumbers = createWhatsAppNumbersService({ channels, logs });
+  const whatsappNumbers = createWhatsAppNumbersService({ channels, logs, db });
   const conversionsApi = createConversionsApiService({ db, key, logs });
   const metaAds = createMetaAdsService({ db, key, logs });
   const backup = createBackupService({ db, dataDir: resolvedDataDir, logs, keep: config.maintenance.backupKeep });

@@ -73,6 +73,28 @@ function createChannelManager({ db, channels, messaging, agent, logs, events, co
     let profile = null;
     try { profile = whatsappNumbers?.profileForChannelId?.(channelId) || null; } catch { profile = null; }
     const menuKey = profile ? whatsappNumbers.menuIntentForText(text, profile) : null;
+    if (menuKey === 'main_menu') {
+      const channel = channelId ? channels.getChannel?.(channelId) : null;
+      if (channel?.type === 'whatsapp_cloud' && whatsappNumbers.buildListMessage) {
+        try {
+          const payload = whatsappNumbers.buildListMessage(profile);
+          if (payload && channels.sendInteractiveList) {
+            const delivery = await channels.sendInteractiveList(channel, phone, payload);
+            const saved = messaging.addMessage(conversationId, 'assistant', 'القائمة الرئيسية — اختر خدمة أو اكتب سؤالك مباشرة.', { menu: true, provider: 'whatsapp_cloud', messageId: delivery?.messageId || null });
+            events.emit('message.created', { conversationId, id: saved.id, role: 'assistant' });
+            return { replied: true, reply: saved, delivery, provider: 'whatsapp_cloud', menu: true };
+          }
+        } catch (error) {
+          logs.warn('channels', 'تعذر إعادة إرسال القائمة الرئيسية', { error: error.message, channelId });
+        }
+      }
+      const result = await agent.generateReply(conversationId, 'أريد القائمة الرئيسية لخدمات المتجر');
+      const saved = messaging.addMessage(conversationId, 'assistant', result.text, { provider: result.provider, products: result.products || [], menu: true });
+      const channel2 = channelId ? channels.getChannel?.(channelId) : null;
+      const delivery = await deliver(channel2, phone, result.text, { simulator: messaging.isSimulatorConversation?.(fresh) === true });
+      events.emit('message.created', { conversationId, id: saved.id, role: 'assistant' });
+      return { replied: true, reply: saved, delivery, provider: result.provider, menu: true };
+    }
     const effectiveText = menuKey ? `أريد خدمة: ${menuKey}` : text;
     const result = await agent.generateReply(conversationId, effectiveText);
     const simulator = messaging.isSimulatorConversation?.(fresh) === true;

@@ -92,6 +92,24 @@ function createWahaService({ baseUrl, apiKey: initialApiKey, webhookSecret: init
     return { mimetype: data.mimetype || 'image/png', data: data.data };
   }
 
+  async function listSessions() {
+    // Discovery only: official WAHA exposes GET /api/sessions; WAHA-Go may
+    // differ. Never assume — return [] when the shape is unknown so the
+    // dashboard still works, and never delete/modify any session here.
+    try {
+      const res = await request('/api/sessions');
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => null);
+      const rows = Array.isArray(data) ? data : (data?.sessions || data?.data || []);
+      if (!Array.isArray(rows)) return [];
+      return rows.map((row) => ({
+        name: row.name || row.session || row.id || null,
+        status: row.status || 'UNKNOWN',
+        me: row.me || null
+      })).filter((row) => row.name);
+    } catch { return []; }
+  }
+
   async function sendSeen(chatId, messageIds) {
     const res = await request('/api/sendSeen', {
       method: 'POST',
@@ -152,7 +170,7 @@ function createWahaService({ baseUrl, apiKey: initialApiKey, webhookSecret: init
   }
 
   const service = {
-    ping, getStatus, getQrBase64, sendSeen, sendText, parseWebhook, verifyWebhook,
+    ping, getStatus, getQrBase64, listSessions, sendSeen, sendText, parseWebhook, verifyWebhook,
     baseUrl: base, session,
     // Credentials are read through these accessors so post-construction
     // injection (index.js local secrets file) takes effect immediately.
