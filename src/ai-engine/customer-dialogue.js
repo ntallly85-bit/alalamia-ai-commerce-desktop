@@ -123,6 +123,13 @@ function detectIntent(analysis, slots, state) {
   if (/(?:احذف|شيل|ازل|الغ|remove).*(?:سله|عربه|cart)/.test(n)) return 'remove_cart';
   if (/(?:عدل|غير|خليها|صحح|تعديل).*(?:كميه|سله|cart)|(?:^|\s)خليها\s+\d/.test(n) && state.cart.length) return 'modify_cart';
   if (/وين\s*(?:طلبي|الطلب)|اين\s*(?:طلبي|الطلب)|حاله.*طلب|تتبع|طلباتي|طلبي|order.*status|status.*order/.test(n) || analysis.intent === 'order_status') return 'order_status';
+  if (/استبدال|استرجاع|ارجاع|إرجاع|استرداد/.test(n)) return 'returns';
+  if (/استفسار.*(?:دفع|ادفع)|طرق الدفع|كيف ادفع|كيف أدفع|payment/.test(n)) return 'payment_help';
+  if (/شحن|توصيل|رسوم الشحن|مده التوصيل|مدة التوصيل|مناطق الشحن/.test(n)) return 'shipping';
+  if (/نقاط|ولاء|مكافات|مكافآت/.test(n)) return 'loyalty';
+  if (/عن المتجر|فروع|ساعات العمل|اوقات الدوام|أوقات الدوام|عنوان المتجر/.test(n)) return 'about';
+  if (/مساعد مبيعات|مساعد المبيعات|اختار المنتج المناسب|يساعدني اختار|ساعدني اختار|اقترح لي منتج|اقترح منتج/.test(n)) return 'sales_assistant';
+  if (/تصفح المنتجات|تصفح.*(?:المنتجات|الاسعار)|اعرض المنتجات|عرض المنتجات|قائمه المنتجات|قائمة المنتجات/.test(n)) return 'browse_products';
   if (/اتمام|اكمل.*(?:شراء|طلب)|checkout|الدفع|ادفع|انش[ئء].*طلب|انشاء.*طلب|ثبت.*طلب|اكد.*طلب/.test(n)) return 'checkout';
   if (/اضف|ضيف|اضيف|حط.*(?:سله|عربه)|add.*cart|اشتري|اطلب/.test(n)) return 'add_to_cart';
   if (analysis.intent === 'cart') return 'cart';
@@ -382,6 +389,19 @@ function createCustomerDialogue({ store, messaging, dialogueStore = createDialog
         if (['handoff', 'complaint'].includes(intent)) {
           await invoke('simulator_handoff', { reason: intent === 'complaint' ? `شكوى العميل: ${text.slice(0, 400)}` : 'طلب العميل موظفًا' });
           return mutationText('سُجل طلب متابعة مع موظف محليًا في المحاكي التجريبي فقط؛ لم يُرسل تنبيه أو رسالة لموظف فعلي.');
+        }
+        if (intent === 'shipping') { state.pending = null; return 'الشحن والتوصيل يعتمد على مدينتك ومنطقتك وعنوان التسليم. اكتب عنوان التسليم وسأتحقق من بيانات الشحن في النظام، ولا أؤكد رسومًا أو مدة غير موثقة. تحب أحوّلك لقسم التوصيل؟'; }
+        if (intent === 'loyalty') { state.pending = null; return 'نقاط الولاء تُعرض بعد التحقق من هويتك من بيانات النظام، ولا أقدر أأكد رصيد نقاط دون تحقق. تحب أحوّلك لموظف يساعدك في حسابك؟'; }
+        if (intent === 'about') { state.pending = null; return 'معلومات الفروع وساعات العمل تُؤخذ من بيانات المتجر الموثقة فقط. اكتب لي سؤالك تحديدًا (فرع، ساعات عمل، تواصل) وسأتحقق من النظام قبل الإجابة.'; }
+        if (intent === 'payment_help') { state.pending = null; return 'طرق الدفع المتاحة تُعرض من بيانات المتجر عند إتمام الطلب، ولا أنفّذ أي عملية دفع من المحادثة. تحب أساعدك في تجهيز طلبك أولًا ثم أكمل خطوات الدفع؟'; }
+        if (intent === 'returns') { state.pending = null; return 'الاستبدال والاسترجاع يكون حسب سياسة المتجر الموثقة وحالة طلبك بعد التحقق من هويتك. اكتب رقم طلبك وسبب الاستبدال أو الاسترجاع وسأساعدك، أو أحوّلك لموظف.'; }
+        if (intent === 'sales_assistant') { state.pending = null; return 'أنا مساعد المبيعات الذكي في متجر العالمية. صف لي احتياجك أو نوع المنتج الذي تبحث عنه (الاستخدام والميزانية إن حببت)، وسأقترح لك من منتجات المتجر الحقيقية وأسعارها دون تخمين. اكتب «0» في أي وقت للقائمة الرئيسية.'; }
+        if (intent === 'browse_products') {
+          state.pending = null;
+          const result = await invoke('search_products', { query: '' });
+          const list = (result?.products || []).filter((product) => validId(idOf(product)) && product.name).slice(0, 6);
+          state.products = list;
+          return list.length ? `إليك منتجات من المتجر:\n${list.map((item, index) => productLine(item, index)).join('\n')}\nاكتب اسم المنتج أو رقمه في القائمة لاختياره، أو اكتب سؤالك مباشرة.` : 'لا توجد منتجات متاحة حاليًا في المتجر. اكتب اسم المنتج أو نوعه وسأبحث لك.';
         }
         if (intent === 'cart') { const cart = await invoke('simulator_get_cart'); return cartText(cart.items); }
         if (['categories', 'brands', 'vendors', 'offers'].includes(intent)) {

@@ -7,6 +7,33 @@ const { createMessageDebouncer } = require('./message-debouncer');
 const FALLBACK_TEXT = 'تعذر تجهيز رد الآن بسبب مشكلة مؤقتة في المحرك الآلي. تحب أحوّلك لموظف بشري يكمل معك؟';
 const MAX_SUGGESTIONS = 200;
 
+// Natural Arabic phrasing for a menu pick, so both the grounded agent and
+// the customer simulator dialogue understand it (never a raw service key).
+const MENU_NATURAL_TEXT = Object.freeze({
+  products: 'أريد تصفح المنتجات والأسعار',
+  suggestions: 'اقترح لي منتجًا مناسبًا لاحتياجي',
+  new_order: 'أريد إنشاء طلب جديد',
+  order_tracking: 'أريد متابعة حالة طلبي',
+  payment_help: 'أريد الاستفسار عن طرق الدفع وكيف أدفع',
+  returns: 'أريد الاستفسار عن الاستبدال والاسترجاع',
+  employee: 'أريد التحدث مع موظف بشري',
+  shipping: 'أريد الاستفسار عن الشحن والتوصيل ورسومه ومدته',
+  offers: 'أريد رؤية العروض والخصومات الحالية',
+  loyalty: 'أريد الاستفسار عن نقاط الولاء',
+  sales_assistant: 'أحتاج مساعد مبيعات ذكيًا يساعدني أختار المنتج المناسب لاحتياجي',
+  about_store: 'أريد معلومات عن المتجر وفروعه وساعات عمله'
+});
+
+// Textual numbered menu for non-interactive channels (WAHA, simulator,
+// manual): same rows/order as the interactive list, plus 0 = main menu.
+// Free text stays allowed — this is only the reply to a menu pick / "0".
+function menuTextForProfile(profile, whatsappNumbers) {
+  const items = whatsappNumbers?.activeMenuItems?.(profile) || [];
+  if (!items.length) return null;
+  const lines = items.map((item, index) => `${index + 1}) ${item.title}${item.description ? ` — ${item.description}` : ''}`);
+  return `القائمة الرئيسية:\n${lines.join('\n')}\n0) القائمة الرئيسية\nاختر رقم الخدمة، أو اكتب سؤالك مباشرة وسأجيبك.`;
+}
+
 function createChannelManager({ db, channels, messaging, agent, logs, events, config, whatsappNumbers }) {
   const debouncer = createMessageDebouncer({
     delayMs: config?.channels?.messageDebounceMs ?? config?.ai?.messageDebounceMs,
@@ -88,6 +115,16 @@ function createChannelManager({ db, channels, messaging, agent, logs, events, co
           logs.warn('channels', 'تعذر إعادة إرسال القائمة الرئيسية', { error: error.message, channelId });
         }
       }
+      // Non-interactive channel (WAHA / simulator / manual): answer with the
+      // numbered menu text directly — never a product search for "0".
+      const textMenu = menuTextForProfile(profile, whatsappNumbers);
+      if (textMenu) {
+        const saved = messaging.addMessage(conversationId, 'assistant', textMenu, { provider: 'menu', menu: true });
+        const channel2 = channelId ? channels.getChannel?.(channelId) : null;
+        const delivery = await deliver(channel2, phone, textMenu, { simulator: messaging.isSimulatorConversation?.(fresh) === true });
+        events.emit('message.created', { conversationId, id: saved.id, role: 'assistant' });
+        return { replied: true, reply: saved, delivery, provider: 'menu', menu: true };
+      }
       const result = await agent.generateReply(conversationId, 'أريد القائمة الرئيسية لخدمات المتجر');
       const saved = messaging.addMessage(conversationId, 'assistant', result.text, { provider: result.provider, products: result.products || [], menu: true });
       const channel2 = channelId ? channels.getChannel?.(channelId) : null;
@@ -95,7 +132,7 @@ function createChannelManager({ db, channels, messaging, agent, logs, events, co
       events.emit('message.created', { conversationId, id: saved.id, role: 'assistant' });
       return { replied: true, reply: saved, delivery, provider: result.provider, menu: true };
     }
-    const effectiveText = menuKey ? `أريد خدمة: ${menuKey}` : text;
+    const effectiveText = menuKey ? (MENU_NATURAL_TEXT[menuKey] || `أريد خدمة: ${menuKey}`) : text;
     const result = await agent.generateReply(conversationId, effectiveText);
     const simulator = messaging.isSimulatorConversation?.(fresh) === true;
     if (replyMode() === 'copilot') {

@@ -124,7 +124,7 @@ test('أخطاء الرد المجمّع تمر إلى onError دون كسر ا�
   assert.deepStrictEqual(errors, ['فشل الرد']);
 });
 
-function buildManager({ replyMode = 'auto', debounceMs = 20 } = {}) {
+function buildManager({ replyMode = 'auto', debounceMs = 20, whatsappNumbers = null } = {}) {
   const conversation = {
     id: 7,
     channelId: 3,
@@ -177,10 +177,57 @@ function buildManager({ replyMode = 'auto', debounceMs = 20 } = {}) {
     agent,
     logs,
     events,
+    whatsappNumbers,
     config: { ai: { replyMode, messageDebounceMs: debounceMs, messageDebounceMaxMs: debounceMs * 3 } }
   });
   return { manager, conversation, calls };
 }
+
+function fakeWhatsAppNumbers() {
+  const items = [
+    { key: 'products', title: 'المنتجات والأسعار', description: 'تصفح منتجات المتجر' },
+    { key: 'sales_assistant', title: 'مساعد المبيعات الذكي', description: 'يساعدك تختار المناسب' },
+    { key: 'shipping', title: 'الشحن والتوصيل', description: 'رسوم الشحن ومدته' }
+  ];
+  return {
+    profileForChannelId: () => ({ mode: 'general', menuEnabled: true }),
+    activeMenuItems: () => items,
+    menuIntentForText(text) {
+      const value = String(text).trim();
+      if (value === '0') return 'main_menu';
+      if (value === '1') return 'products';
+      if (value === '2') return 'sales_assistant';
+      if (value === '3') return 'shipping';
+      return null;
+    }
+  };
+}
+
+test('رسالة 0 على قناة غير تفاعلية ترد بالقائمة النصية المرقمة مباشرة دون استدعاء الوكيل', async () => {
+  const { manager, calls } = buildManager({ debounceMs: 0, whatsappNumbers: fakeWhatsAppNumbers() });
+  const result = await manager.handleInbound({ channelId: 3, phone: '967700000000', text: '0', debounce: false });
+  assert.strictEqual(result.replied, true);
+  assert.strictEqual(result.menu, true);
+  assert.strictEqual(result.provider, 'menu');
+  assert.strictEqual(calls.agent.length, 0, 'القائمة تُبنى مباشرة ولا تذهب لبحث منتجات');
+  assert.match(result.reply.content, /القائمة الرئيسية/);
+  assert.match(result.reply.content, /1\) المنتجات والأسعار/);
+  assert.match(result.reply.content, /2\) مساعد المبيعات الذكي/);
+  assert.match(result.reply.content, /3\) الشحن والتوصيل/);
+  assert.match(result.reply.content, /0\) القائمة الرئيسية/);
+  manager.close();
+});
+
+test('اختيار رقم خدمة من القائمة يتحول لنص عربي طبيعي يفهمه الوكيل والمحاكي', async () => {
+  const { manager, calls } = buildManager({ debounceMs: 0, whatsappNumbers: fakeWhatsAppNumbers() });
+  await manager.handleInbound({ channelId: 3, phone: '967700000000', text: '2', debounce: false });
+  assert.strictEqual(calls.agent.length, 1);
+  assert.match(calls.agent[0], /مساعد مبيعات/);
+  assert.doesNotMatch(calls.agent[0], /sales_assistant/);
+  await manager.handleInbound({ channelId: 3, phone: '967700000000', text: '3', debounce: false });
+  assert.match(calls.agent[1], /الشحن والتوصيل/);
+  manager.close();
+});
 
 test('المدير يجمع رسائل العميل المتتالية ويرد مرة واحدة', async () => {
   const { manager, calls } = buildManager({ debounceMs: 15 });
