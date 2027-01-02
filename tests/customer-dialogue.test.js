@@ -396,3 +396,28 @@ test('persisted dialogue and local order survive Database close/reopen without s
     assert.equal(status.diagnostics.capability, 'simulator_get_order');
   } finally { second.close(); }
 });
+
+test('خدمات القائمة (شحن/ولاء/دفع/استرجاع/عن المتجر/مساعد مبيعات/تصفح) تجيب مباشرة دون بحث منتجات', async (t) => {
+  const h = await fixture(t);
+  const shipping = await h.turn('أريد الاستفسار عن الشحن والتوصيل ورسومه ومدته');
+  assert.match(shipping.text, /الشحن والتوصيل يعتمد/);
+  assert.doesNotMatch(shipping.text, /لم أجد منتجًا مطابقًا/);
+  const loyalty = await h.turn('أريد الاستفسار عن نقاط الولاء');
+  assert.match(loyalty.text, /نقاط الولاء/);
+  assert.doesNotMatch(loyalty.text, /لم أجد منتجًا مطابقًا/);
+  const payment = await h.turn('أريد الاستفسار عن طرق الدفع وكيف أدفع');
+  assert.match(payment.text, /طرق الدفع/);
+  assert.doesNotMatch(payment.text, /لم أجد منتجًا مطابقًا/);
+  const returns = await h.turn('أريد الاستفسار عن الاستبدال والاسترجاع');
+  assert.match(returns.text, /الاستبدال والاسترجاع/);
+  assert.doesNotMatch(returns.text, /لم أجد منتجًا مطابقًا/);
+  const about = await h.turn('أريد معلومات عن المتجر وفروعه وساعات عمله');
+  assert.match(about.text, /الفروع وساعات العمل/);
+  assert.doesNotMatch(about.text, /لم أجد منتجًا مطابقًا/);
+  const sales = await h.turn('أحتاج مساعد مبيعات ذكيًا يساعدني أختار المنتج المناسب لاحتياجي');
+  assert.match(sales.text, /مساعد المبيعات الذكي/);
+  assert.doesNotMatch(sales.text, /لم أجد منتجًا مطابقًا/);
+  const browse = await h.turn('أريد تصفح المنتجات والأسعار');
+  assert.match(browse.text, /منتجات من المتجر/);
+  assert.doesNotMatch(browse.text, /لم أجد منتجًا مطابقًا/);
+});
