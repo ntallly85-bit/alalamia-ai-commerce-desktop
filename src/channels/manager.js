@@ -31,7 +31,9 @@ function menuTextForProfile(profile, whatsappNumbers) {
   const items = whatsappNumbers?.activeMenuItems?.(profile) || [];
   if (!items.length) return null;
   const lines = items.map((item, index) => `${index + 1}) ${item.title}${item.description ? ` — ${item.description}` : ''}`);
-  return `القائمة الرئيسية:\n${lines.join('\n')}\n0) القائمة الرئيسية\nاختر رقم الخدمة، أو اكتب سؤالك مباشرة وسأجيبك.`;
+  let contacts = '';
+  try { contacts = whatsappNumbers.departmentContactsText?.(whatsappNumbers.getDepartments?.()) || ''; } catch { contacts = ''; }
+  return `القائمة الرئيسية:\n${lines.join('\n')}\n0) القائمة الرئيسية\nاختر رقم الخدمة، أو اكتب سؤالك مباشرة وسأجيبك.${contacts ? `\n\nأرقام التواصل مع أقسامنا:\n${contacts}` : ''}`;
 }
 
 function createChannelManager({ db, channels, messaging, agent, logs, events, config, whatsappNumbers }) {
