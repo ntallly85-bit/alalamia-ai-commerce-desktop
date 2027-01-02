@@ -219,6 +219,20 @@ function createApiServer({ config, db, services, logs, events }) {
     return services.channelManager.rejectSuggestion(params[0], employee, body?.reason);
   });
 
+  // قاعدة المعرفة: مدخلات يديرها مدير المتجر ويستشيرها البوت الحالي عند الرد.
+  route('GET', /^\/api\/kb\/entries$/, PERMISSIONS.AI_VIEW, ({ query }) => services.kb.listEntries({
+    category: query.category, status: query.status, q: query.q, page: query.page, limit: query.limit
+  }));
+  route('GET', /^\/api\/kb\/stats$/, PERMISSIONS.AI_VIEW, () => ({ ...services.kb.stats(), categories: services.kb.categories }));
+  route('POST', /^\/api\/kb\/entries$/, PERMISSIONS.AI_MANAGE, ({ body, employee }) => services.kb.createEntry(body || {}, employee));
+  route('GET', /^\/api\/kb\/entries\/(\d+)$/, PERMISSIONS.AI_VIEW, ({ params }) => services.kb.getEntry(Number(params[0])));
+  route('PUT', /^\/api\/kb\/entries\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params, body }) => services.kb.updateEntry(Number(params[0]), body || {}));
+  route('DELETE', /^\/api\/kb\/entries\/(\d+)$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.kb.archiveEntry(Number(params[0])));
+  route('POST', /^\/api\/kb\/entries\/(\d+)\/publish$/, PERMISSIONS.AI_MANAGE, ({ params }) => services.kb.publishEntry(Number(params[0])));
+  route('POST', /^\/api\/kb\/import$/, PERMISSIONS.AI_MANAGE, ({ body }) => services.kb.importEntries(body?.items || body));
+  route('GET', /^\/api\/kb\/export$/, PERMISSIONS.AI_MANAGE, ({ query }) => ({ items: services.kb.exportEntries({ status: query.status }) }));
+  route('POST', /^\/api\/kb\/search$/, PERMISSIONS.AI_VIEW, ({ body }) => ({ items: services.kb.retrieve(body?.q || body?.text || '', { limit: body?.limit || 3 }) }));
+
   // مسودات الطلبات المحادثية وإحصاءات البوت.
   route('GET', /^\/api\/order-drafts$/, PERMISSIONS.CONVERSATIONS_VIEW, ({ query }) => services.orderDrafts.list({
     status: query.status, phone: query.phone, limit: query.limit
@@ -484,6 +498,54 @@ function createApiServer({ config, db, services, logs, events }) {
   route('GET', /^\/api\/whatsapp\/relay\/poller$/, PERMISSIONS.CHANNELS_VIEW, () => relayPoller.status());
   route('POST', /^\/api\/whatsapp\/relay\/poller\/start$/, PERMISSIONS.CHANNELS_MANAGE, () => relayPoller.start());
   route('POST', /^\/api\/whatsapp\/relay\/poller\/stop$/, PERMISSIONS.CHANNELS_MANAGE, () => relayPoller.stop());
+  // Unified service supervisor: one-click startup + dashboard control over
+  // the EXISTING services (background workers, WAHA via waha-manager,
+  // relay poller). Health = real HTTP/state checks, never "spawned".
+  // Auto-start at boot only when the relay is actually configured; WAHA
+  // ensure() pings first so an already-running WAHA (port 3000) is never
+  // duplicated and its session login is preserved.
+  const { createServiceSupervisor } = require('./services/service-supervisor');
+  const supervisor = createServiceSupervisor({
+    getBackground: () => services.background,
+    getWaha: () => services.waha,
+    getWahaManager: () => services.waha?.manager || null,
+    getRelayPoller: () => relayPoller,
+    isRelayConfigured: () => services.whatsappRelay?.status?.().configured === true,
+    dbHealth: () => Boolean(db?.db),
+    botHealth: () => services.agent?.status?.() || null,
+    ollamaHealth: async () => {
+      try {
+        const res = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1500) });
+        if (!res.ok) return { ok: false };
+        const data = await res.json().catch(() => ({}));
+        const count = (data.models || []).length;
+        return { ok: true, detail: count ? `متصل · ${count} نموذج` : 'متصل بلا نماذج منزّلة' };
+      } catch { return { ok: false }; }
+    },
+    logs,
+    events,
+    port: Number(config?.server?.port) || 4711
+  });
+  services.supervisor = supervisor;
+  route('GET', /^\/api\/services$/, PERMISSIONS.SETTINGS_VIEW, () => supervisor.refreshAll());
+  route('POST', /^\/api\/services\/start-all$/, PERMISSIONS.SETTINGS_MANAGE, () => supervisor.startAll());
+  route('POST', /^\/api\/services\/stop-all$/, PERMISSIONS.SETTINGS_MANAGE, () => supervisor.stopAll());
+  route('POST', /^\/api\/services\/boot$/, PERMISSIONS.SETTINGS_MANAGE, () => supervisor.bootAll());
+  route('POST', /^\/api\/services\/([\w-]+)\/start$/, PERMISSIONS.SETTINGS_MANAGE, ({ params }) => supervisor.start(params[0]));
+  route('POST', /^\/api\/services\/([\w-]+)\/stop$/, PERMISSIONS.SETTINGS_MANAGE, ({ params }) => supervisor.stop(params[0]));
+  route('POST', /^\/api\/services\/([\w-]+)\/restart$/, PERMISSIONS.SETTINGS_MANAGE, ({ params }) => supervisor.restart(params[0]));
+  // One-click boot sequence (best-effort, ordered, health-verified).
+  // Background workers are started by index.js right after listen();
+  // here we ensure WAHA + relay poller (only when configured) without
+  // blocking the first response, and start the bounded supervisor loop.
+  // Tests boot many throwaway servers; the 1.5s timer would fire after
+  // their DB is closed. Opt out with ALALAMIA_DISABLE_AUTO_BOOT=1 (tests).
+  if (process.env.ALALAMIA_DISABLE_AUTO_BOOT !== '1') {
+    setTimeout(() => {
+      supervisor.bootAll().catch((error) => logs.warn('services', 'فشل الإقلاع الموحد', { error: error.message }));
+      supervisor.startSupervisor();
+    }, 1500).unref?.();
+  }
   route('DELETE', /^\/api\/channels\/(\d+)$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => { services.channels.deleteChannel(Number(params[0])); return { ok: true }; });
   route('POST', /^\/api\/channels\/(\d+)\/test$/, PERMISSIONS.CHANNELS_MANAGE, ({ params }) => services.channels.testChannel(Number(params[0])));
   // قوالب واتساب المعتمدة من ميتا: قراءة وإرسال قالب فقط.

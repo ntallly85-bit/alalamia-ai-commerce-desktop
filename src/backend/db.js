@@ -1134,6 +1134,30 @@ const MIGRATIONS = [
       updated_at TEXT NOT NULL
     );
   ` }
+  ,{ version: 35, name: 'kb-entries', sql: `
+    CREATE TABLE IF NOT EXISTS kb_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT NOT NULL,
+      subcategory TEXT,
+      title TEXT NOT NULL,
+      question_variants TEXT,
+      answer TEXT NOT NULL,
+      keywords TEXT,
+      product_sku TEXT,
+      attachments TEXT,
+      language TEXT NOT NULL DEFAULT 'ar',
+      priority INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'published',
+      effective_from TEXT,
+      effective_to TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS idx_kb_entries_status ON kb_entries(status, category, priority DESC);
+    CREATE INDEX IF NOT EXISTS idx_kb_entries_sku ON kb_entries(product_sku);
+  ` }
 ];
 
 class Database {

@@ -1,4 +1,5 @@
 'use strict';
+process.env.ALALAMIA_DISABLE_AUTO_BOOT = '1'; // supervisor boot timer must not fire after test DB close
 
 // توافق قدرات الهاتف: لا يُدرج الخادم أمرًا لا يدعمه إصدار التطبيق،
 // ورسالة الرفض القديمة UNSUPPORTED_CAPABILITY تُترجم إلى إجراء واضح.

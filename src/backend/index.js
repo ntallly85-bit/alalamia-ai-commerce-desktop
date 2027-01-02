@@ -50,6 +50,7 @@ const { createDialogueStore } = require('../ai-engine/dialogue');
 const { createCapabilitiesService } = require('./services/capabilities');
 const { createAutomationCenter } = require('./services/automation-center');
 const { createChannelManager } = require('../channels/manager');
+const { createKbService } = require('./services/kb');
 const { createApiServer } = require('./server');
 const { createBackground } = require('./background');
 const { createExecutionEngine } = require('./services/execution-engine');
@@ -266,7 +267,8 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
   }));
   const dialogueStore = createDialogueStore({ db });
   const adminDialogue = createAdminDialogue({ db, commandCenter, capabilities, admin, store, messaging, dialogueStore, scheduler, logs, executionRouter, environments, aiSettings, sshConnections, audience, reminders, eventCalendar, marketingPreflight, marketingTasks, mcp, mcpSelector });
-  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter, orderDrafts, whatsappNumbers });
+  const kb = createKbService({ db, logs });
+  const agent = createAgent({ db, dialogueStore, admin, messaging, store, logs, config, commandCenter, orderDrafts, whatsappNumbers, kb });
   let aiStatusRefreshTimer = null;
   aiStatusShim.__refresh = () => {
     try {
@@ -299,7 +301,7 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
     mcp,
     mcpSelector,
     provisioning,
-    channelManager, waha, whatsappNumbers,
+    channelManager, waha, whatsappNumbers, kb,
     async aiProviderModels(providerId) {
       const row = admin.listAiProviders(true).find((item) => item.id === Number(providerId));
       if (!row) throw notFound('المزود غير موجود');
@@ -399,6 +401,9 @@ async function start({ dataDir, port, backgroundEnabled = true } = {}) {
       if (closing && typeof closing.catch === 'function') closing.catch(() => {});
     } catch { /* MCP shutdown must not block the rest of the stop path */ }
     services.relayPoller?.close();
+    // Supervisor loop stops first; WAHA child + DB are handled below and
+    // their persisted data (sessions, sqlite file) is never touched here.
+    try { services.supervisor?.close?.(); } catch { /* shutdown must not block */ }
     try { services.waha?.manager?.stop?.()?.catch?.(() => {}); } catch { /* WAHA child stop must not block shutdown */ }
     background.stop();
     api.close();

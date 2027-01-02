@@ -1,4 +1,5 @@
 'use strict';
+process.env.ALALAMIA_DISABLE_AUTO_BOOT = '1'; // supervisor boot timer must not fire after test DB close
 
 // يضمن أن مسارات عملاء/مبيعات المتجر الحقيقية مسجّلة فعلاً (401 لا 404)، لأن 404 يعني خادمًا قديمًا.
 const test = require('node:test');

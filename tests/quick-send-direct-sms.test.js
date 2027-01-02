@@ -1,4 +1,5 @@
 'use strict';
+process.env.ALALAMIA_DISABLE_AUTO_BOOT = '1'; // supervisor boot timer must not fire after test DB close
 
 // إرسال سريع مباشر: بدون موافقة، ويُدرج أمر SMS على جهاز أندرويد محدد (مثل الجهاز #8).
 const test = require('node:test');

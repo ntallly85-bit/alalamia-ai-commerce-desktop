@@ -1,4 +1,5 @@
 'use strict';
+process.env.ALALAMIA_DISABLE_AUTO_BOOT = '1'; // supervisor boot timer must not fire after test DB close
 
 // تمييز قناتين: WhatsApp Business API (Meta Cloud) مقابل واتساب التطبيق (إرسال من الهاتف).
 const test = require('node:test');

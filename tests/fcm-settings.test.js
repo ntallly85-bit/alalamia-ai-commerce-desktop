@@ -1,4 +1,5 @@
 'use strict';
+process.env.ALALAMIA_DISABLE_AUTO_BOOT = '1'; // supervisor boot timer must not fire after test DB close
 
 // إعدادات إشعارات Firebase من لوحة التحكم: حفظ فوري، بلا إعادة تشغيل، مع عدّاد توكنات الأجهزة.
 const test = require('node:test');
