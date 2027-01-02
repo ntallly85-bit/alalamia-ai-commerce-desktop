@@ -41,7 +41,10 @@ const INTENTS = {
   stock: /(متوفر|متوفرة|متاح|متاحة|موجود|موجودة|مخزون|نفد|خلص|انتهى|stock|available)/i,
   price: /(سعر|بكم|بكام|تكلفة|ثمن|price|cost)/i,
   greeting: /^(مرحبا|مرحباً|هلا|هلا والله|أهلا|اهلا|السلام عليكم|سلام|صباح الخير|مساء الخير|hi|hello)[\s!،.؟]*$/i,
-  thanks: /(شكرا|شكراً|مشكور|يعطيك العافية|جزاك الله)/i
+  thanks: /(شكرا|شكراً|مشكور|يعطيك العافية|جزاك الله)/i,
+  shipping: /(شحن|توصيل|رسوم الشحن|كم رسوم التوصيل|مدة التوصيل|مناطق الشحن|يوصل|delivery|shipping)/i,
+  loyalty: /(نقاط|ولاء|مكافآت|نقاطي|رصيد النقاط)/i,
+  about: /(عن المتجر|فروعكم|فروع المتجر|ساعات العمل|أوقات الدوام|اوقات الدوام|وين موقعكم|عنوان المتجر|بيانات التواصل)/i
 };
 
 function normalizeArabic(text) {
@@ -103,6 +106,9 @@ function detectIntent(text) {
   if (INTENTS.offers.test(message)) return { kind: 'offers' };
   if (INTENTS.stock.test(message)) return { kind: 'stock' };
   if (INTENTS.price.test(message)) return { kind: 'price' };
+  if (INTENTS.shipping.test(message)) return { kind: 'shipping' };
+  if (INTENTS.loyalty.test(message)) return { kind: 'loyalty' };
+  if (INTENTS.about.test(message)) return { kind: 'about' };
   return { kind: 'search' };
 }
 
@@ -161,6 +167,9 @@ function directAnswer({ intent, products = [], query, total = 0, cart = null, ch
   if (intent === 'order') {
     return 'حالة الطلبات تحتاج التحقق من هويتك أولًا، وهذه الخدمة غير مفعّلة بعد. تحب أحوّلك لموظف يتابع طلبك؟';
   }
+  if (intent === 'shipping') return 'الشحن والتوصيل يعتمد على منطقتك وعنوان التسليم. اكتب مدينتك ومنطقتك وسأتحقق من بيانات الشحن في النظام، ولا أؤكد رسومًا أو مدة غير موثقة. تحب أحوّلك لقسم التوصيل؟';
+  if (intent === 'loyalty') return 'نقاط الولاء تُعرض بعد التحقق من هويتك من بيانات النظام، ولا أقدر أأكد رصيد نقاط دون تحقق. تحب أحوّلك لموظف يساعدك في حسابك؟';
+  if (intent === 'about') return 'معلومات الفروع وساعات العمل تُؤخذ من بيانات المتجر الموثقة فقط. اكتب لي سؤالك تحديدًا (فرع، ساعات عمل، تواصل) وسأتحقق من النظام قبل الإجابة.';
   if (intent === 'handoff') return 'تم تحويل محادثتك لموظف وسيتواصل معك في أقرب وقت.';
   if (intent === 'complaint') return 'نعتذر عن الإزعاج. حوّلنا شكواك إلى موظف بشري ليتابعها معك شخصيًا في أقرب وقت.';
   if (intent === 'cart') {
@@ -251,7 +260,7 @@ function createGrounder({ tools, memory, readOnly = false }) {
     const intent = detectIntent(text).kind;
     const result = { intent, products: [], facts: '', directText: null, query: null };
 
-    if (['greeting', 'thanks', 'order', 'empty'].includes(intent)) {
+    if (['greeting', 'thanks', 'order', 'empty', 'shipping', 'loyalty', 'about'].includes(intent)) {
       result.directText = directAnswer({ intent });
       return result;
     }

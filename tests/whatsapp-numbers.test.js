@@ -24,7 +24,7 @@ async function fixture(t) {
   const db = await new Database(dir).init();
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const channels = createChannelsService({ db, key: null, logs: quietLogs, events: { emit() {} } });
-  const numbers = createWhatsAppNumbersService({ channels, logs: quietLogs });
+  const numbers = createWhatsAppNumbersService({ channels, logs: quietLogs, db });
   return { db, channels, numbers };
 }
 
@@ -49,10 +49,10 @@ test('default profile is general with all services and full menu', async (t) => 
   const profile = normalizeProfile({});
   assert.equal(profile.mode, 'general');
   assert.deepEqual(profile.services, [...SERVICE_KEYS]);
-  assert.equal(profile.menu.length, 7);
+  assert.equal(profile.menu.length, 9);
   assert.equal(promptOverlay(profile), '');
   assert.ok(buildListMessage(profile));
-  assert.equal(numbers.serviceKeys.length, 7);
+  assert.equal(numbers.serviceKeys.length, 12);
 });
 
 test('custom profile limits services, persona and menu; overlay enters bot prompt', async (t) => {
@@ -129,4 +129,45 @@ test('invalid custom menu/service input is rejected', async (t) => {
     /غير معروف/
   );
   assert.throws(() => normalizeProfile({ mode: 'custom', services: 'products' }), /مصفوفة/);
+});
+
+test('owner numeric menu 1-9 and 0 main menu map to visible rows', () => {
+  const profile = normalizeProfile({});
+  assert.equal(menuIntentForText('1', profile), 'products');
+  assert.equal(menuIntentForText('2', profile), 'order_tracking');
+  assert.equal(menuIntentForText('3', profile), 'shipping');
+  assert.equal(menuIntentForText('9', profile), 'about_store');
+  assert.equal(menuIntentForText('0', profile), 'main_menu');
+  assert.equal(menuIntentForText('القائمة الرئيسية', profile), 'main_menu');
+  // Arabic-Indic digits
+  assert.equal(menuIntentForText('٣', profile), 'shipping');
+  // free text is never forced into the menu
+  assert.equal(menuIntentForText('سؤال حر عن الشحن', profile), null);
+  assert.equal(menuIntentForText('أريد عسلًا', profile), null);
+});
+
+test('departments default to owner numbers and persist via settings', async (t) => {
+  const { numbers } = await fixture(t);
+  const d0 = numbers.getDepartments();
+  assert.equal(d0.sales, '+967778881199');
+  assert.equal(d0.delivery, '+967781899911');
+  assert.equal(d0.wholesale, '+967771277221');
+  const d1 = numbers.updateDepartments({ support: '967700000000' });
+  assert.equal(d1.support, '+967700000000');
+  assert.equal(numbers.getDepartments().support, '+967700000000');
+  assert.throws(() => numbers.updateDepartments({ sales: '123' }), /غير صالح/);
+});
+
+test('department classification routes wholesale/delivery/support/sales', () => {
+  const { classifyDepartment } = require('../src/backend/services/whatsapp-numbers');
+  assert.equal(classifyDepartment('أريد أسعار الجملة'), 'wholesale');
+  assert.equal(classifyDepartment('أين وصل الطلب والتوصيل؟'), 'delivery');
+  assert.equal(classifyDepartment('مشكلة تقنية في التطبيق'), 'support');
+  assert.equal(classifyDepartment('أريد عسلًا'), 'sales');
+});
+
+test('new menu services validate and appear in list payload', () => {
+  const profile = normalizeProfile({ mode: 'custom', services: ['shipping','offers','loyalty','sales_assistant','about_store'], menu: [{key:'shipping'},{key:'offers'},{key:'loyalty'},{key:'sales_assistant'},{key:'about_store'}] });
+  const list = buildListMessage(profile);
+  assert.deepEqual(list.interactive.action.sections[0].rows.map((r) => r.id), ['shipping','offers','loyalty','sales_assistant','about_store']);
 });

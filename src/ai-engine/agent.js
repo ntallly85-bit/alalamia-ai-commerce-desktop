@@ -109,6 +109,17 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
         numberOverlay = whatsappNumbers.promptOverlay(whatsappNumbers.profileForChannelId(conversation.channelId));
       }
     } catch { numberOverlay = ''; }
+    // Smart sales assistant block (owner prompt): applies to every WhatsApp
+    // conversation on top of the existing grounded rules — never invents
+    // price/stock/offer, suggests alternatives from real tools, verifies
+    // coupons via system data, hands off with department routing.
+    let salesBlock = '';
+    try {
+      if (whatsappNumbers && conversation?.channelId) {
+        const dept = whatsappNumbers.classifyDepartment?.(userText) || 'sales';
+        salesBlock = `\n=== مساعد المبيعات الذكي (واتساب) ===\nأنت مندوب مبيعات وخدمة عملاء: افهم احتياج العميل بالعربية الفصحى البسيطة، واقترح منتجات حقيقية من الأدوات مع بدائل/مكمّلات عند الحاجة، واشرح الفائدة باختصار، وساعد العميل يقرر ثم حوّل اهتمامه لشراء عبر السلة/مسودة الطلب بعد موافقته الصريحة. لا تخترع سعرًا أو مخزونًا أو عرضًا أو كوبونًا؛ تحقق من الكوبون/العرض من بيانات النظام قبل تأكيده. القسم المرجّح لهذه الرسالة: ${dept}. عند التحويل لموظف اذكر القسم والسبب واترك السياق كما هو.`;
+      }
+    } catch { salesBlock = ''; }
     const localKnowledge = store.searchLocalKnowledge?.(userText, 5) || [];
     const knowledgeLine = localKnowledge.length
       ? `\nمعلومات موثوقة من قاعدة معرفة المتجر (استخدمها عند انطباقها):\n${localKnowledge.map((doc) => `### ${doc.title}\n${doc.content}`).join('\n').slice(0, 8000)}`
@@ -128,6 +139,7 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
       `\nإعدادات الشخصية: اللغة العربية، اللهجة ${persona.dialect || 'fusha'}، الأسلوب ${persona.tone || 'professional'}، مستوى التفصيل ${persona.verbosity || 'concise'}.\nقاعدة العملاء: ${persona.customerRules || 'لا تخترع الأسعار أو المخزون.'}`,
       agentInstruction ? `\nتعليمات وكيل خدمة العملاء:\n${agentInstruction}` : '',
       numberOverlay,
+      salesBlock,
       knowledgeLine,
       kbBlock,
       fileKnowledge ? `\n${fileKnowledge}` : '',
@@ -177,7 +189,7 @@ function createAgent({ admin, messaging, store, logs, config, commandCenter, db,
     const providers = usableProviders();
     // Cart/checkout confirmations must state exactly what happened, so they are
     // never left to the model to paraphrase.
-    if (['add', 'cart', 'checkout', 'handoff', 'complaint'].includes(ground.intent) && ground.directText) {
+    if (['add', 'cart', 'checkout', 'handoff', 'complaint', 'shipping', 'loyalty', 'about'].includes(ground.intent) && ground.directText) {
       return {
         text: ground.directText,
         products: dedupeProducts(ground.products),

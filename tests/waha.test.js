@@ -293,3 +293,13 @@ test('backend waha-manager: ping ناجح => ensure يفحص الجلسة دون
   assert.ok(calls.some((c) => /\/ping$/.test(c.url)), 'ping probed');
   assert.ok(calls.some((c) => /\/api\/sessions$/.test(c.url)), 'session list probed');
 });
+
+test('listSessions discovers sessions tolerantly and never throws', async () => {
+  const svc = createWahaService({ fetchImpl: fakeFetch([{ body: [{ name: 'default', status: 'WORKING', me: { pushName: 'المتجر' } }] }]) });
+  const rows = await svc.listSessions();
+  assert.deepEqual(rows, [{ name: 'default', status: 'WORKING', me: { pushName: 'المتجر' } }]);
+  const bad = createWahaService({ fetchImpl: fakeFetch([{ ok: false, status: 404, body: {} }]) });
+  assert.deepEqual(await bad.listSessions(), []);
+  const weird = createWahaService({ fetchImpl: fakeFetch([{ body: { hello: 'world' } }]) });
+  assert.deepEqual(await weird.listSessions(), []);
+});
