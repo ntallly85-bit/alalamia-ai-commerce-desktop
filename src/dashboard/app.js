@@ -3764,6 +3764,27 @@ async function renderCommandCenter() {
     <div id="command-result" class="note" style="margin-top:8px;${S.lastCommandStatus ? '' : 'display:none'}">${esc(S.lastCommandStatus)}</div>
   </form>`;
   const extras = `<section class="ac-extras">
+    <details class="ac-extra" ${pendingApprovals.length ? 'open' : ''} id="pending-approvals-box">
+      <summary>الموافقات المعلّقة (${pendingApprovals.length})<span class="small muted">كل الأوامر بانتظار موافقتك — وافق أو ارفض من هنا مباشرة</span></summary>
+      <div class="ac-extra-body">
+        ${pendingApprovals.length ? pendingApprovals.map((command) => `
+          <div class="approval-card" style="margin-bottom:10px">
+            <div class="approval-title">أمر #${esc(command.id)} · ${esc(fmt(command.createdAt))} · بانتظار الموافقة</div>
+            <div class="approval-row"><span>العملية</span><strong>${esc(command.result?.capability || command.intent || '—')}</strong></div>
+            <div class="approval-row"><span>الوصف</span><strong>${esc(command.result?.summary || command.text || '—')}</strong></div>
+            <div class="approval-row"><span>البيئة</span><strong>${esc(ENV_LABELS[command.result?.environment] || command.result?.environment || '—')}</strong></div>
+            <div class="approval-row"><span>الجهاز/الخدمة</span><strong>${esc(command.result?.service || command.result?.deviceName || '—')}</strong></div>
+            <div class="approval-row"><span>المستلم</span><strong>${esc(command.result?.recipient || '—')}</strong></div>
+            <div class="approval-row"><span>نص الرسالة</span><strong>${esc(command.result?.messageText || '—')}</strong></div>
+            <div class="approval-row"><span>مستوى الخطورة</span><strong>${esc(riskLabel[command.result?.risk] || command.result?.risk || '—')}</strong></div>
+            <div class="approval-actions">
+              <button type="button" class="btn sm primary" data-approve-command="${esc(command.id)}">موافقة وتنفيذ</button>
+              <button type="button" class="btn sm danger" data-reject-command="${esc(command.id)}">رفض</button>
+              <button type="button" class="btn sm" data-cancel-command="${esc(command.id)}">إلغاء</button>
+            </div>
+          </div>`).join('') : '<div class="empty">لا توجد أوامر بانتظار الموافقة حاليًا</div>'}
+      </div>
+    </details>
     <details class="ac-extra" open>
       <summary>خطط الإشعارات المحلية (FCM)<span class="small muted">موافقة مستقلة وتأكيد قبل أي إرسال</span></summary>
       ${fcmPlansHtml(fcmPlans, fcmData == null)}
